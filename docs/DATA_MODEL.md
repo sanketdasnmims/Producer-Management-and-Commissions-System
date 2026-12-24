@@ -298,6 +298,10 @@ erDiagram
     jsonb terms
     text resume_hash
     jsonb corrections
+    text signature_kind
+    text initials
+    text invited_name
+    timestamptz name_confirmed_at
   }
   onboarding_disclosure {
     uuid case_id PK

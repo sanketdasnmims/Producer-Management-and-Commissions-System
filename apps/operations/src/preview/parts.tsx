@@ -11,7 +11,7 @@ import {
   showDate,
   useAct,
 } from '@pmc/ui';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 export const Sim = () => (
   <span className="sim" title="Sample answers. No outside service is called.">
@@ -19,6 +19,10 @@ export const Sim = () => (
   </span>
 );
 
+/**
+ * FIX-45: keeps every letter at once in the box itself, and tells the list a moment later. The list
+ * and the address used to write back into the box, which dropped letters typed quickly.
+ */
 export const Find = ({
   label,
   hint,
@@ -29,16 +33,36 @@ export const Find = ({
   readonly hint: string;
   readonly value: string;
   readonly change: (text: string) => void;
-}) => (
-  <input
-    className="search"
-    type="search"
-    aria-label={label}
-    placeholder={hint}
-    value={value}
-    onChange={(event) => change(event.target.value)}
-  />
-);
+}) => {
+  const [text, setText] = useState(value);
+  const sent = useRef(value);
+  const send = useRef(change);
+  send.current = change;
+  useEffect(() => {
+    // Changed from outside, such as by a saved view.
+    if (value === sent.current) return;
+    sent.current = value;
+    setText(value);
+  }, [value]);
+  useEffect(() => {
+    if (text === sent.current) return;
+    const timer = window.setTimeout(() => {
+      sent.current = text;
+      send.current(text);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return (
+    <input
+      className="search"
+      type="search"
+      aria-label={label}
+      placeholder={hint}
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+    />
+  );
+};
 
 export const LineTable = ({
   lines,

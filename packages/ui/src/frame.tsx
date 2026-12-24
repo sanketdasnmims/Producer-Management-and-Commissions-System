@@ -55,7 +55,9 @@ const AccountMenu = () => {
         <span className="avatar" aria-hidden>
           {initials}
         </span>
-        <span className="account-name">{session.name}</span>
+        <span className="account-name" title={session.name}>
+          {session.name}
+        </span>
         <Icon name="down" />
       </button>
     </div>

@@ -711,7 +711,9 @@ const addHistory = async (
   }
   let days = 2;
   for (const id of parties.values()) {
-    const applied = addDays(start, days * 3);
+    // Every step comes before the contract starts, in the order it really happens.
+    const applied = addDays(start, -20 - (days % 9));
+    const decided = addDays(applied, (days % 7) + 3);
     await insert(tx, 'onboarding_case', {
       access_hash: `history-${id}`,
       party_id: id,
@@ -721,10 +723,14 @@ const addHistory = async (
       consent_at: applied,
       signed_at: applied,
       created_at: applied,
-      submitted_at: addDays(applied, days % 5),
-      decided_at: addDays(applied, (days % 7) + 1),
-      updated_at: addDays(applied, (days % 7) + 1),
+      submitted_at: addDays(applied, days % 3),
+      decided_at: decided,
+      updated_at: decided,
     });
+    await tx.query(
+      "UPDATE credential_check SET updated_at = $2 WHERE party_id = $1 AND kind IN ('BACKGROUND', 'SANCTIONS')",
+      [id, addDays(applied, 2)],
+    );
     days += 1;
   }
 };

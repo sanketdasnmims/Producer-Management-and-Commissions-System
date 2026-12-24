@@ -493,6 +493,8 @@ interface CaseDetail extends OnboardingView {
   readonly terms: Terms;
   /** Why this one needs a person, whatever the setting for automatic approval. */
   readonly needsPerson: string[];
+  readonly nameProblem: { readonly invited: string; readonly found: string } | null;
+  readonly nameConfirmed: boolean;
   readonly disclosures: {
     readonly question: string;
     readonly answer: boolean;
@@ -632,6 +634,15 @@ export const ApplicationPage = () => {
             }
           >
             <Problem error={act.error} />
+            {row.nameProblem ? (
+              <p className="note hold">
+                <strong>Check the NPN.</strong> They were invited as {row.nameProblem.invited}, but
+                NPN {row.npn} belongs to {row.nameProblem.found}.{' '}
+                {row.nameConfirmed
+                  ? 'The applicant says the number is theirs.'
+                  : 'The applicant has not answered yet.'}
+              </p>
+            ) : null}
             <Section title="Progress" icon="chart">
               <Stages stages={row.stages} />
               {isOpen(row) ? (

@@ -614,7 +614,13 @@ export const Load = <T,>({
   readonly path: string;
   readonly children: (data: T) => ReactNode;
 }) => {
-  const { data, error } = useQuery({ queryKey: [path], queryFn: () => get<T>(path) });
+  const { data, error } = useQuery({
+    queryKey: [path],
+    queryFn: () => get<T>(path),
+    // While a filter changes, the list it had stays, so nothing jumps and no search box is redrawn.
+    placeholderData: (before, query) =>
+      String(query?.queryKey[0]).split('?')[0] === path.split('?')[0] ? before : undefined,
+  });
   if (error) return <Problem error={error} />;
   if (data === undefined)
     return (

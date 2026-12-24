@@ -93,6 +93,9 @@ interface CaseRow {
   details_at: string | null;
   terms: CaseTerms;
   corrections: Correction[];
+  invited_name: string;
+  name_confirmed_at: string | null;
+  found: Record<string, string>;
   email: string | null;
   name: string;
   npn: string;
@@ -102,6 +105,26 @@ const CASE = `SELECT c.*, p.name, p.npn, p.kind, p.email, u.name AS owner, c.cre
     c.submitted_at::text AS submitted, c.decided_at::text AS decided,
     floor(extract(epoch FROM coalesce(c.decided_at, now()) - c.created_at) / 86400)::int AS days
   FROM onboarding_case c JOIN party p ON p.id = c.party_id LEFT JOIN app_user u ON u.id = c.owner_id`;
+
+/**
+ * FIX-47: true when the invited name does not fit the license record, which may mean the wrong NPN.
+ * Order, case, middle names and short forms such as Jon and Jonathan are not a difference.
+ */
+export const namesDiffer = (invited: string, found: string): boolean => {
+  const parts = (text: string): string[] => text.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+  const known = parts(found);
+  return (
+    known.length > 0 &&
+    parts(invited).some(
+      (word) =>
+        word.length > 1 && !known.some((other) => other.startsWith(word) || word.startsWith(other)),
+    )
+  );
+};
+const nameProblem = (row: CaseRow): { invited: string; found: string } | null =>
+  namesDiffer(row.invited_name, row.found.name ?? '')
+    ? { invited: row.invited_name, found: row.found.name ?? '' }
+    : null;
 
 /** ONB-1 to ONB-3: the NPN fills the profile, and a known NPN joins the existing record. */
 export const startOnboarding = async (
@@ -191,7 +214,8 @@ export const startOnboarding = async (
   const token = randomBytes(24).toString('base64url');
   const [created] = await tx.query<{ id: string }>(
     `INSERT INTO onboarding_case (access_hash, party_id, status, requested_states, requested_lines, source,
-       principal_name, principal_npn, found, terms) VALUES ($1, $2, 'IN_PROGRESS', $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+       principal_name, principal_npn, found, terms, invited_name)
+     VALUES ($1, $2, 'IN_PROGRESS', $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
     [
       hash(token),
       party.id,
@@ -202,6 +226,7 @@ export const startOnboarding = async (
       input.principal?.npn ?? null,
       JSON.stringify({ name: record?.name ?? '', ...record?.contact }),
       JSON.stringify(invitation?.terms ?? {}),
+      invitation?.name ?? '',
     ],
   );
   if (!created) throw new Error('The case was not created');
@@ -530,6 +555,7 @@ export const viewByToken = async (ctx: Ctx, token: string) => {
         )
       )[0] ?? null,
     signedName: found?.signed_name ?? null,
+    nameProblem: row.name_confirmed_at ? null : nameProblem(row),
     contract: contractText(row, null, ctx.today, await describeTerms(ctx, row)),
     terms: await describeTerms(ctx, row),
     stages: await stagesFor(ctx, row),
@@ -666,6 +692,9 @@ export interface CaseDetail extends OnboardingView {
   readonly disclosures: object[];
   /** Why automatic approval would not go through, or an empty list. */
   readonly needsPerson: string[];
+  /** The invitation and the license record name different people. */
+  readonly nameProblem: { readonly invited: string; readonly found: string } | null;
+  readonly nameConfirmed: boolean;
   readonly stages: Stage[];
   readonly answers: { readonly question: string; readonly answer: string }[];
 }
@@ -678,6 +707,8 @@ export const getCase = async (ctx: Ctx, id: string): Promise<CaseDetail> => {
     ...view,
     stages: await stagesFor(ctx, row),
     terms: row.terms,
+    nameProblem: nameProblem(row),
+    nameConfirmed: row.name_confirmed_at !== null,
     disclosures: await ctx.tx.query(
       `SELECT question, answer, CASE WHEN $2 THEN explanation ELSE '' END AS explanation,
               CASE WHEN $2 THEN details ELSE '{}' END AS details
@@ -915,7 +946,17 @@ export type OnboardingAnswer =
       readonly completedOn: string;
       readonly provider: string;
     }
-  | { readonly step: 'signature'; readonly signedName: string }
+  /** They say the license record is theirs, although the invitation used another name. */
+  | { readonly step: 'name'; readonly mine: true }
+  | {
+      readonly step: 'signature';
+      readonly signedName: string;
+      readonly initials?: string | undefined;
+      /** A drawn signature, or a picture of one. */
+      readonly picture?:
+        | { readonly kind: 'DRAWN' | 'IMAGE'; readonly mediaType: string; readonly base64: string }
+        | undefined;
+    }
   | { readonly step: 'question'; readonly key: string; readonly answer: string };
 
 /** Saves one step, then moves the case on if nothing is left (ONB-7, ONB-10). */
@@ -940,6 +981,11 @@ export const answerStep = async (
     throw conflict('You have signed. Contact the carrier to change this.');
   }
   switch (answer.step) {
+    case 'name':
+      await tx.query('UPDATE onboarding_case SET name_confirmed_at = now() WHERE id = $1', [
+        row.id,
+      ]);
+      break;
     case 'request':
       await tx.query(
         'UPDATE onboarding_case SET requested_states = $2, requested_lines = $3 WHERE id = $1',
@@ -1030,17 +1076,26 @@ export const answerStep = async (
       if (open.length > 0)
         throw conflict(`Finish this first: ${open.map((step) => step.label).join(', ')}.`);
       await tx.query(
-        'UPDATE onboarding_case SET signed_name = $2, signed_at = now() WHERE id = $1',
-        [row.id, answer.signedName],
+        `UPDATE onboarding_case SET signed_name = $2, signed_at = now(), signature_kind = $3, initials = $4
+         WHERE id = $1`,
+        [row.id, answer.signedName, answer.picture?.kind ?? 'TYPED', answer.initials ?? null],
       );
+      if (answer.picture) {
+        await addDocument(ctx, ports, {
+          partyId: row.party_id,
+          kind: 'SIGNATURE',
+          name: `Signature, ${row.name}.${answer.picture.mediaType === 'image/png' ? 'png' : 'jpg'}`,
+          mediaType: answer.picture.mediaType,
+          contents: Buffer.from(answer.picture.base64, 'base64'),
+          accepted: true,
+        });
+      }
       await addDocument(ctx, ports, {
         partyId: row.party_id,
         kind: 'SIGNED_CONTRACT',
         name: `Producer contract, ${row.name}.txt`,
         mediaType: 'text/plain',
-        contents: Buffer.from(
-          contractText(row, answer.signedName, ctx.today, await describeTerms(ctx, row)),
-        ),
+        contents: Buffer.from(contractText(row, answer, ctx.today, await describeTerms(ctx, row))),
         accepted: true,
       });
       break;
@@ -1114,6 +1169,31 @@ export const returnCase = async (
     partyId: row.party_id,
     subject: 'Your application needs a correction',
     body: `${corrections.map((item, index) => `${labels[index] ?? ''}: ${item.note}`).join(' ')} Everything else is saved.`,
+  });
+};
+
+/** The number was not theirs. The invitation works again, so they can start with the right one. */
+export const abandonCase = async (ctx: Ctx, token: string): Promise<void> => {
+  const row = await byToken(ctx, token);
+  if (row.status !== 'IN_PROGRESS' || row.signed_at)
+    throw conflict('You have signed. Contact the carrier to change this.');
+  await ctx.tx.query(
+    `UPDATE onboarding_case SET status = 'DECLINED', decided_at = now(), updated_at = now(),
+       decision_reason = 'The applicant started with the wrong number' WHERE id = $1`,
+    [row.id],
+  );
+  await ctx.tx.query('UPDATE invitation SET case_id = NULL WHERE case_id = $1', [row.id]);
+  for (const type of [
+    'COMPLIANCE_REVIEW',
+    'CREDENTIAL',
+    'SYNC_FAILED',
+    'INSURANCE_REVIEW',
+  ] as const)
+    await closeWorkItem(ctx, type, row.party_id, 'Wrong number');
+  await audit(ctx, {
+    action: 'ONBOARDING_CLOSED',
+    subject: ['party', row.party_id],
+    summary: `The applicant said NPN ${row.npn} is not theirs`,
   });
 };
 
@@ -1203,7 +1283,7 @@ const saveDisclosures = async (
 /** The record of what was signed. The wording is a sample until counsel supplies the real one. */
 const contractText = (
   row: CaseRow,
-  signedName: string | null,
+  signed: Extract<OnboardingAnswer, { step: 'signature' }> | null,
   today: string,
   terms: Awaited<ReturnType<typeof describeTerms>>,
 ): string =>
@@ -1225,7 +1305,17 @@ const contractText = (
     '',
     'The producer may sell only where cleared. Commission follows the published schedule.',
     'Commission on policies that end early may be taken back.',
-    ...(signedName ? ['', `Signed electronically by ${signedName} on ${formatDate(today)}.`] : []),
+    ...(signed?.initials ? [`Initials beside the line above: ${signed.initials}`] : []),
+    ...(signed
+      ? [
+          '',
+          `Signed electronically by ${signed.signedName} on ${formatDate(today)}, ${
+            { TYPED: 'by typing the name', DRAWN: 'by drawing', IMAGE: 'with a picture' }[
+              signed.picture?.kind ?? 'TYPED'
+            ]
+          }.`,
+        ]
+      : []),
   ].join('\n');
 
 /** Moves a finished case to approval, or approves it when the carrier allows clean cases through. */
@@ -1280,6 +1370,11 @@ const reasonsForPerson = async (ctx: Ctx, row: CaseRow): Promise<string[]> => {
     ...(automatic ? [] : ['Automatic approval is off.']),
     ...(facts?.proven ? [] : ['There is no checked E&O certificate.']),
     ...(facts?.taxed ? [] : ['There is no W-9.']),
+    ...(nameProblem(row)
+      ? [
+          `They were invited as ${row.invited_name}, but the license record says ${row.found.name ?? ''}.`,
+        ]
+      : []),
     ...(facts?.finding ? ['A background check or answer needed a decision.'] : []),
   ];
 };

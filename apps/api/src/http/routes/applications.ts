@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { readInsurance } from '../../ai/documents.js';
 import type { Ctx } from '../../modules/context.js';
 import {
+  abandonCase,
   answerStep,
   approvedApplicant,
   attachCertificate,
@@ -94,7 +95,19 @@ const answer = z.discriminatedUnion('step', [
     key: z.string().max(60),
     answer: z.string().trim().min(1, 'Please answer this.').max(500),
   }),
-  z.object({ step: z.literal('signature'), signedName: z.string().trim().min(3).max(120) }),
+  z.object({ step: z.literal('name'), mine: z.literal(true) }),
+  z.object({
+    step: z.literal('signature'),
+    signedName: z.string().trim().min(3).max(120),
+    initials: z.string().trim().max(6).optional(),
+    picture: z
+      .object({
+        kind: z.enum(['DRAWN', 'IMAGE']),
+        mediaType: z.enum(['image/png', 'image/jpeg']),
+        base64: z.string().min(50).max(4_000_000),
+      })
+      .optional(),
+  }),
 ]);
 
 const nothing = { value: null, confidence: 0, quote: '' };
@@ -183,6 +196,12 @@ export const applicationRoutes = (
       demoPath: (await resumeApplication(ctx, services.ports, input)).path,
     }));
   });
+  app.post('/api/public/:slug/application/wrong-number', limited, (request) =>
+    forCarrier(request, async (ctx) => {
+      await abandonCase(ctx, tokenOf(request));
+      return { ok: true };
+    }),
+  );
   app.post('/api/public/:slug/application/sign-in', limited, async (request) => {
     const { password } = z.object({ password: newPassword }).parse(request.body);
     const { tenantId, person } = await forCarrier(request, async (ctx) => ({

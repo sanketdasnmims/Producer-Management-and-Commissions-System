@@ -974,6 +974,7 @@ describe('undoing the database change', () => {
     const read = (name: string): string =>
       readFileSync(new URL(`../src/db/migrations/${name}`, import.meta.url), 'utf8');
     try {
+      await fresh.db.system((tx) => tx.query(read('undo/010_signing_and_names.sql')));
       await fresh.db.system((tx) => tx.query(read('undo/009_safe_approval_and_changes.sql')));
       await fresh.db.system((tx) => tx.query(read('undo/008_record_workspace.sql')));
       const licenses = (): Promise<unknown> =>
@@ -981,6 +982,7 @@ describe('undoing the database change', () => {
       const before = await licenses();
       await fresh.db.system((tx) => tx.query(read('008_record_workspace.sql')));
       await fresh.db.system((tx) => tx.query(read('009_safe_approval_and_changes.sql')));
+      await fresh.db.system((tx) => tx.query(read('010_signing_and_names.sql')));
       expect(await licenses()).toEqual(before);
       const [known] = await fresh.db.system((tx) =>
         tx.query<{ n: string }>('SELECT count(*) AS n FROM simulated_registry'),

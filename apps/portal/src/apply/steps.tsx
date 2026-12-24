@@ -11,7 +11,7 @@ import {
 } from '@pmc/ui';
 import type { ProductLine } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useRef, useState } from 'react';
 import { type Application, type Carrier, LINES_FOR, type Step } from './types.js';
 
 export interface StepProps {
@@ -22,6 +22,8 @@ export interface StepProps {
   readonly step: Step;
   /** The answer is saved. Go to the next page. */
   readonly next: () => void;
+  /** Goes back to the first page, to begin with another number. */
+  readonly restart: () => void;
 }
 
 const useApplication = ({ slug, token, next }: Pick<StepProps, 'slug' | 'token' | 'next'>) => {
@@ -82,6 +84,18 @@ const Licenses = (props: StepProps) => {
   const { view, carrier } = props;
   const { answer } = useApplication(props);
   const [more, setMore] = useState('');
+  const wrong = useMutation({
+    mutationFn: () =>
+      api(
+        'POST',
+        `/public/${props.slug}/application/wrong-number`,
+        {},
+        {
+          'x-application-token': props.token,
+        },
+      ),
+    onSuccess: props.restart,
+  });
   const states = [...new Set([...view.licenses.map((item) => item.state), ...view.states])].sort();
   const covered = new Set(view.licenses.flatMap((item) => LINES_FOR[item.authority] ?? []));
   const lines = carrier.lines.filter((line) => covered.has(line) || view.lines.includes(line));
@@ -99,10 +113,8 @@ const Licenses = (props: StepProps) => {
         <button
           type="button"
           className="button main"
-          onClick={() => {
-            window.sessionStorage.clear();
-            window.location.reload();
-          }}
+          disabled={wrong.isPending}
+          onClick={() => wrong.mutate()}
         >
           Start with another number
         </button>
@@ -692,25 +704,156 @@ export const StepForm = (props: StepProps) => {
   return <Form {...props} />;
 };
 
-/** Shows the whole contract, which cannot be changed here, and takes the signature. */
+type Way = 'TYPED' | 'DRAWN' | 'IMAGE';
+const WAYS: Record<Way, string> = { TYPED: 'Type it', DRAWN: 'Draw it', IMAGE: 'Use a picture' };
+
+/** Shows the whole contract, which cannot be changed here, and takes the signature (FIX-20). */
 export const Sign = (props: Omit<StepProps, 'step'>) => {
   const { view } = props;
   const { answer } = useApplication(props);
+  const [way, setWay] = useState<Way>('TYPED');
+  const [drawn, setDrawn] = useState<string | null>(null);
+  const [name, setName] = useState('');
   const file = `data:text/plain;charset=utf-8,${encodeURIComponent(view.contract)}`;
+  const send = async (form: FormData): Promise<void> => {
+    const chosenFile = chosen(form, 'picture');
+    const picture =
+      way === 'DRAWN' && drawn
+        ? { kind: 'DRAWN', mediaType: 'image/png', base64: drawn }
+        : way === 'IMAGE' && chosenFile
+          ? { kind: 'IMAGE', ...(await readUpload(chosenFile)) }
+          : undefined;
+    answer.mutate({
+      step: 'signature',
+      signedName: text(form, 'signedName'),
+      initials: text(form, 'initials'),
+      ...(picture ? { picture } : {}),
+    });
+  };
   return (
-    <CheckedForm
-      submit={(form) => answer.mutate({ step: 'signature', signedName: text(form, 'signedName') })}
-    >
+    <CheckedForm submit={(form) => void send(form)}>
       <pre className="contract" tabIndex={0} aria-label="Your contract">
         {view.contract}
       </pre>
       <a href={file} download="producer-contract.txt">
         Download the contract
       </a>
-      <Field label="Type your full name to sign" name="signedName">
-        <input name="signedName" required minLength={3} title="Type your full name." />
+      <div className="note stack tight">
+        <p>Commission on policies that end early may be taken back.</p>
+        <Field label="Your initials, to show you read this line" name="initials">
+          <input
+            name="initials"
+            required
+            maxLength={6}
+            autoComplete="off"
+            title="Type your initials."
+            style={{ maxWidth: '8rem' }}
+          />
+        </Field>
+      </div>
+      <Field label="Your full name" name="signedName">
+        <input
+          name="signedName"
+          required
+          minLength={3}
+          autoComplete="name"
+          title="Type your full name."
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
       </Field>
-      <Save busy={answer.isPending} error={answer.error} label="Sign and send" />
+      <fieldset className="choices">
+        <legend>Your signature</legend>
+        {(Object.entries(WAYS) as [Way, string][]).map(([value, label]) => (
+          <label key={value}>
+            <input type="radio" name="way" checked={way === value} onChange={() => setWay(value)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {way === 'TYPED' ? (
+        <p className="signature-typed" aria-label="Your signature as typed">
+          {name || 'Your name'}
+        </p>
+      ) : null}
+      {way === 'DRAWN' ? <SignaturePad done={setDrawn} /> : null}
+      {way === 'IMAGE' ? (
+        <Field label="Picture of your signature" name="picture" hint="A PNG or JPG.">
+          <input
+            type="file"
+            name="picture"
+            accept="image/png,image/jpeg"
+            required
+            title="Choose a picture."
+          />
+        </Field>
+      ) : null}
+      <p className="quiet small">Signing here counts the same as signing on paper.</p>
+      <Save
+        busy={answer.isPending || (way === 'DRAWN' && !drawn)}
+        error={answer.error}
+        label="Sign and send"
+      />
     </CheckedForm>
+  );
+};
+
+/** Drawn with a finger, a pen or a mouse. Anyone who cannot draw can type instead. */
+const SignaturePad = ({ done }: { readonly done: (png: string | null) => void }) => {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const at = (event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number } => {
+    const box = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - box.left) * event.currentTarget.width) / box.width,
+      y: ((event.clientY - box.top) * event.currentTarget.height) / box.height,
+    };
+  };
+  return (
+    <div className="stack tight">
+      <canvas
+        ref={canvas}
+        className="signature-pad"
+        width={900}
+        height={270}
+        role="img"
+        aria-label="Draw your signature here"
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          last.current = at(event);
+        }}
+        onPointerMove={(event) => {
+          const pen = event.currentTarget.getContext('2d');
+          if (!last.current || !pen) return;
+          const next = at(event);
+          pen.lineWidth = 5;
+          pen.lineCap = 'round';
+          pen.strokeStyle = '#14202e';
+          pen.beginPath();
+          pen.moveTo(last.current.x, last.current.y);
+          pen.lineTo(next.x, next.y);
+          pen.stroke();
+          last.current = next;
+        }}
+        onPointerUp={(event) => {
+          last.current = null;
+          done(event.currentTarget.toDataURL('image/png').split(',')[1] ?? null);
+        }}
+      />
+      <div>
+        <button
+          type="button"
+          className="button text"
+          onClick={() => {
+            canvas.current
+              ?.getContext('2d')
+              ?.clearRect(0, 0, canvas.current.width, canvas.current.height);
+            done(null);
+          }}
+        >
+          Clear and draw again
+        </button>
+      </div>
+    </div>
   );
 };

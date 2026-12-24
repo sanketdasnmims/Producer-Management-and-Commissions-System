@@ -55,6 +55,8 @@ export interface Application extends OnboardingView {
   readonly reviewDays: number;
   readonly outcome: { readonly state: string; readonly text: string }[];
   readonly hasSignIn: boolean;
+  /** Set until the applicant says which of the two names is right. */
+  readonly nameProblem: { readonly invited: string; readonly found: string } | null;
 }
 export type Step = Application['steps'][number];
 

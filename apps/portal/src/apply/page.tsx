@@ -1,6 +1,6 @@
 import { LINE_NAMES, Problem, api, get, showDate } from '@pmc/ui';
 import { formatMoney } from '@pmc/domain';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { type Invited, Start } from './start.js';
@@ -13,22 +13,38 @@ const storeKey = (slug: string): string => `application-${slug}`;
 const fromLink = (name: string): string =>
   new URLSearchParams(window.location.hash.slice(1)).get(name) ?? '';
 
-const saved = (slug: string): string | null => {
-  const resumed = fromLink('resume');
+const keep = (key: string, value: string | null): void => {
   try {
-    if (resumed) {
-      sessionStorage.setItem(storeKey(slug), resumed);
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-    return resumed || sessionStorage.getItem(storeKey(slug));
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
   } catch {
-    return resumed || null;
+    // Private windows can refuse storage. The emailed link still brings people back.
   }
 };
+const kept = (key: string): string => {
+  try {
+    return sessionStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+};
+const inviteKey = (slug: string): string => `invitation-${slug}`;
 
-const useInvitation = (slug: string) => {
-  const [token] = useState(() => fromLink('invite'));
-  return useQuery({
+/** FIX-46: a link in the address always wins over what this tab held before. */
+const opened = (slug: string): { token: string | null; invite: string } => {
+  const resume = fromLink('resume');
+  const invite = fromLink('invite');
+  if (resume || invite) {
+    keep(storeKey(slug), resume || null);
+    keep(inviteKey(slug), invite || null);
+    // Out of the address, so a reload or a copied address does not open it again.
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+  return { token: kept(storeKey(slug)) || resume || null, invite: kept(inviteKey(slug)) || invite };
+};
+
+const useInvitation = (slug: string, token: string) =>
+  useQuery({
     queryKey: ['invitation', token],
     enabled: token !== '',
     queryFn: async (): Promise<Invited> => ({
@@ -41,7 +57,6 @@ const useInvitation = (slug: string) => {
       )),
     }),
   });
-};
 
 /** What was answered, in a line or two per section. */
 const answersOf = (view: Application, step: Step): ReactNode => {
@@ -144,17 +159,76 @@ const Review = ({
   );
 };
 
+/** FIX-47: the invitation and the license record name different people, so the number may be wrong. */
+const NameCheck = ({
+  slug,
+  token,
+  view,
+  restart,
+}: {
+  readonly slug: string;
+  readonly token: string;
+  readonly view: Application;
+  readonly restart: () => void;
+}) => {
+  const client = useQueryClient();
+  const headers = { 'x-application-token': token };
+  const mine = useMutation({
+    mutationFn: () =>
+      api<Application>(
+        'POST',
+        `/public/${slug}/application`,
+        { step: 'name', mine: true },
+        headers,
+      ),
+    onSuccess: (next) => client.setQueryData(['application', token], next),
+  });
+  const wrong = useMutation({
+    mutationFn: () => api('POST', `/public/${slug}/application/wrong-number`, {}, headers),
+    onSuccess: restart,
+  });
+  return (
+    <div className="note hold stack" role="alert">
+      <p>
+        <strong>Is this your number?</strong> The invitation is for {view.nameProblem?.invited}, but
+        NPN {view.npn} belongs to {view.nameProblem?.found}.
+      </p>
+      <Problem error={mine.error ?? wrong.error} />
+      <div className="row">
+        <button
+          type="button"
+          className="button"
+          disabled={mine.isPending}
+          onClick={() => mine.mutate()}
+        >
+          Yes, it is mine
+        </button>
+        <button
+          type="button"
+          className="button"
+          disabled={wrong.isPending}
+          onClick={() => wrong.mutate()}
+        >
+          No, use another number
+        </button>
+      </div>
+    </div>
+  );
+};
+
 /** One topic at a time, with a way back. Each answer is saved before the next page opens. */
 const Guided = ({
   slug,
   token,
   carrier,
   view,
+  restart,
 }: {
   readonly slug: string;
   readonly token: string;
   readonly carrier: Carrier;
   readonly view: Application;
+  readonly restart: () => void;
 }) => {
   const correcting = view.corrections.length > 0;
   const steps = view.steps.filter(
@@ -187,6 +261,7 @@ const Guided = ({
   };
   const title = step?.label ?? (key === 'review' ? 'Check your answers' : 'Read and sign');
   const props = {
+    restart,
     slug,
     token,
     carrier,
@@ -212,6 +287,9 @@ const Guided = ({
           </button>
         ) : null}
       </div>
+      {view.nameProblem ? (
+        <NameCheck slug={slug} token={token} view={view} restart={restart} />
+      ) : null}
       <h1 ref={heading} tabIndex={-1}>
         {title}
       </h1>
@@ -277,21 +355,26 @@ const Progress = (props: {
 /** ONB-1: an applicant needs no account. Their secret stays in this browser tab, and a link brings it back. */
 export const ApplyPage = () => {
   const { slug = '' } = useParams();
-  const [token, setToken] = useState(() => saved(slug));
+  const [link] = useState(() => opened(slug));
+  const [token, setToken] = useState(link.token);
+  // Another link opened in this same tab changes only the part after the #.
+  useEffect(() => {
+    const again = (): void => {
+      if (fromLink('invite') || fromLink('resume')) window.location.reload();
+    };
+    window.addEventListener('hashchange', again);
+    return () => window.removeEventListener('hashchange', again);
+  }, []);
   const { data, error } = useQuery({
     queryKey: ['carrier', slug],
     queryFn: () => get<Carrier>(`/public/${slug}`),
   });
-  const invitation = useInvitation(slug);
+  const invitation = useInvitation(slug, token ? '' : link.invite);
   useEffect(() => {
     if (data) document.title = `Apply to ${data.brand.displayName}`;
   }, [data]);
   const started = (value: string): void => {
-    try {
-      sessionStorage.setItem(storeKey(slug), value);
-    } catch {
-      // Private windows can refuse storage. The emailed link still brings people back.
-    }
+    keep(storeKey(slug), value);
     setToken(value);
   };
   if (error)
@@ -321,7 +404,7 @@ export const ApplyPage = () => {
               token={token}
               carrier={data}
               restart={() => {
-                sessionStorage.removeItem(storeKey(slug));
+                keep(storeKey(slug), null);
                 setToken(null);
               }}
             />

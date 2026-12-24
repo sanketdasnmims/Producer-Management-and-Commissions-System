@@ -10,6 +10,7 @@ export const DOCUMENT_KINDS = {
   W9: { label: 'W-9', sensitive: true },
   VOIDED_CHECK: { label: 'Voided check', sensitive: true },
   SIGNED_CONTRACT: { label: 'Signed contract', sensitive: false },
+  SIGNATURE: { label: 'Signature', sensitive: true },
   TRAINING: { label: 'Training certificate', sensitive: false },
   BACKGROUND: { label: 'Background report', sensitive: true },
   OTHER: { label: 'Other', sensitive: false },

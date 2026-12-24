@@ -371,6 +371,9 @@ input[type='file']::file-selector-button {
   align-items: center;
   gap: 0.6rem;
 }
+.side .name strong {
+  overflow-wrap: anywhere;
+}
 .side .name > span:last-child {
   display: grid;
   min-width: 0;
@@ -502,6 +505,7 @@ kbd {
 }
 .side-foot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.1rem;
   padding: 0.5rem 0.75rem;
   border-top: 1px solid var(--line);
@@ -526,6 +530,7 @@ kbd {
 }
 .account-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -818,14 +823,16 @@ a.figure:hover {
 }
 .stages {
   display: flex;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  row-gap: 0.6rem;
   padding-bottom: 0.25rem;
 }
 .stages li {
   position: relative;
   display: grid;
-  flex: 1 0 8rem;
-  padding: 1.35rem 0.75rem 0 0;
+  flex: 1 1 5rem;
+  min-width: 0;
+  padding: 1.35rem 0.4rem 0 0;
 }
 .stages li::before {
   content: '';

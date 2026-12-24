@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { namesDiffer } from '../src/modules/onboarding.js';
 import {
   type Client,
   type World,
@@ -374,6 +375,75 @@ describe('sending an application back (FIX-39)', () => {
     await person.details('Legal Name 70000141');
     expect(stepOf(await person.view(), 'signature')).toBe('TODO');
     expect((await person.sign()).status).toBe('REVIEW');
+  });
+});
+
+describe('the name on an invitation (FIX-47)', () => {
+  const invited = async (email: string, name: string, npn: string) => {
+    const { path } = await grace.post<{ path: string }>('/api/invitations', { email, name });
+    const invitation = path.split('invite=')[1]!;
+    return { invitation, person: await applicant(world, { npn, email, invitation }) };
+  };
+
+  it('accepts short names, middle names and any order as the same person', () => {
+    expect(namesDiffer('Jon Smith', 'SMITH, JONATHAN PAUL')).toBe(false);
+    expect(namesDiffer('Mary Smith', 'John Smith')).toBe(true);
+    expect(namesDiffer('', 'John Smith')).toBe(false);
+  });
+
+  it('tells the applicant and operations when the license record is someone else', async () => {
+    const { person } = await invited('mismatch@example.com', 'Ada Wong', '70000150');
+    expect(await person.view()).toMatchObject({
+      nameProblem: { invited: 'Ada Wong', found: 'Sample Producer 0150' },
+    });
+    await person.answer({ step: 'name', mine: true });
+    expect((await person.view()).nameProblem).toBeNull();
+    const seen = await grace.get<{
+      nameProblem: object;
+      nameConfirmed: boolean;
+      needsPerson: string[];
+    }>(`/api/applications/${person.id}`);
+    expect(seen.nameProblem).not.toBeNull();
+    expect(seen.nameConfirmed).toBe(true);
+    expect(seen.needsPerson.join(' ')).toContain('invited as Ada Wong');
+  });
+
+  it('lets someone with the wrong number start again with the same invitation', async () => {
+    const { invitation, person } = await invited('wrong@example.com', 'Ada Wong', '70000151');
+    expect((await person.send('/application/wrong-number', {})).status).toBe(200);
+    const again = await applicant(world, {
+      npn: '70000152',
+      email: 'wrong@example.com',
+      invitation,
+    });
+    expect(again.id).not.toBe(person.id);
+  });
+});
+
+describe('ways to sign (FIX-20)', () => {
+  it('keeps a drawn signature and the initials with the contract', async () => {
+    const person = await applicant(world, { npn: '70000160' });
+    await person.details();
+    await person.background();
+    await person.taxForm();
+    await person.cover();
+    await person.answer({ step: 'consent', agreed: true });
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await person.answer({
+      step: 'signature',
+      signedName: 'Test Person',
+      initials: 'TP',
+      picture: { kind: 'DRAWN', mediaType: 'image/png', base64: png },
+    });
+    const files = await grace.get<{ id: string; kind: string }[]>(
+      `/api/documents?partyId=${await partyFor('70000160')}`,
+    );
+    expect(files.map((file) => file.kind)).toContain('SIGNATURE');
+    const contract = files.find((file) => file.kind === 'SIGNED_CONTRACT');
+    const { text } = await grace.raw(`/api/documents/${contract?.id}/file`);
+    expect(text).toContain('by drawing');
+    expect(text).toContain('Initials beside the line above: TP');
   });
 });
 

@@ -25,6 +25,7 @@ export const DOCUMENT_NAMES: Record<string, string> = {
   W9: 'W-9',
   VOIDED_CHECK: 'Voided check',
   SIGNED_CONTRACT: 'Signed contract',
+  SIGNATURE: 'Signature',
   TRAINING: 'Training certificate',
   BACKGROUND: 'Background report',
   OTHER: 'Other',
