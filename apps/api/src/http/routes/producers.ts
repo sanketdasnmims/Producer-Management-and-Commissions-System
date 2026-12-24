@@ -11,7 +11,7 @@ import {
   verifyTraining,
 } from '../../modules/onboarding.js';
 import { getProducer, listProducers, setContract } from '../../modules/producers.js';
-import { claimWorkItem, listWorkItems } from '../../modules/work-items.js';
+import { claimWorkItem, finishWorkItem, listWorkItems } from '../../modules/work-items.js';
 import { type Services, byId, routesFor } from '../route.js';
 import { date, productLine, reason, state } from '../schemas.js';
 
@@ -123,5 +123,11 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => claimWorkItem(ctx, params.id),
+  });
+  route('POST', '/api/work-items/:id/done', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ reason }),
+    handle: (ctx, { params, body }) => finishWorkItem(ctx, params.id, body.reason),
   });
 };

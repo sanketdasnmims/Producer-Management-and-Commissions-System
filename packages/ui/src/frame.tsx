@@ -1,16 +1,21 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type CSSProperties, type ReactNode, useState } from 'react';
-import { NavLink } from 'react-router';
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { NavLink, useLocation } from 'react-router';
 import { api } from './api.js';
+import { Icon, type IconName } from './icons.js';
 import { useSession } from './session.js';
 
+export interface NavLinkItem {
+  readonly to: string;
+  readonly label: string;
+  readonly count?: number | undefined;
+  readonly icon?: IconName;
+}
 export interface NavGroup {
+  /** Left out for links that stand on their own, such as Home. */
   readonly title?: string;
-  readonly links: readonly {
-    readonly to: string;
-    readonly label: string;
-    readonly count?: number | undefined;
-  }[];
+  readonly icon?: IconName;
+  readonly links: readonly NavLinkItem[];
 }
 
 export interface View {
@@ -26,33 +31,89 @@ const AccountMenu = () => {
     mutationFn: () => api('DELETE', '/session'),
     onSuccess: () => client.resetQueries(),
   });
+  const initials = session.name
+    .split(' ')
+    .slice(0, 2)
+    .map((word) => word.charAt(0))
+    .join('');
   return (
-    <div className="menu">
-      <button type="button" className="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {session.name.split(' ')[0]}
-      </button>
+    <div className="account">
       {open ? (
-        <div className="stack">
-          <p>
-            <strong>{session.name}</strong>
-            <br />
-            <span className="quiet small">{session.roleLabel}</span>
-          </p>
+        <div className="account-menu stack tight">
+          <p className="quiet small">{session.roleLabel}</p>
           <button type="button" className="button" onClick={() => signOut.mutate()}>
             Sign out
           </button>
         </div>
       ) : null}
+      <button
+        type="button"
+        className="account-button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="avatar" aria-hidden>
+          {initials}
+        </span>
+        <span className="account-name">{session.name}</span>
+        <Icon name="down" />
+      </button>
     </div>
   );
 };
 
-/** The outside of both apps: a header, the two views, a sidebar for the open one, and the page. */
+const NavItem = ({ link }: { readonly link: NavLinkItem }) => (
+  <li>
+    <NavLink to={link.to} end={link.to.endsWith('/home') || link.to === '/'}>
+      {link.icon ? <Icon name={link.icon} /> : null}
+      <span>{link.label}</span>
+      {link.count ? <span className="count">{link.count}</span> : null}
+    </NavLink>
+  </li>
+);
+
+/** Opens by itself when it holds the current page, and otherwise stays as the person left it. */
+const Group = ({ group }: { readonly group: NavGroup }) => {
+  const { pathname } = useLocation();
+  const holds = group.links.some((link) => pathname.startsWith(link.to.split('?')[0] ?? link.to));
+  const [open, setOpen] = useState(holds);
+  const id = useId();
+  useEffect(() => {
+    if (holds) setOpen(true);
+  }, [holds]);
+  if (!group.title) {
+    return (
+      <ul>
+        {group.links.map((link) => (
+          <NavItem key={link.to} link={link} />
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <div className={holds ? 'group holds' : 'group'}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        {group.icon ? <Icon name={group.icon} /> : null}
+        <span>{group.title}</span>
+        <Icon name="down" />
+      </button>
+      <ul id={id} hidden={!open}>
+        {group.links.map((link) => (
+          <NavItem key={link.to} link={link} />
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+/** The outside of both apps: a sidebar with the two views, search and pages, and then the page. */
 export const Frame = ({
   name,
+  place,
   color,
   views = [],
   groups,
+  search,
   tools,
   panel,
   full = false,
@@ -60,62 +121,89 @@ export const Frame = ({
   children,
 }: {
   readonly name: string;
+  /** Which app this is, under the carrier's name. */
+  readonly place?: string;
   readonly color?: string;
   readonly views?: readonly View[];
   readonly groups: readonly NavGroup[];
+  readonly search?: ReactNode;
   readonly tools?: ReactNode;
   readonly panel?: ReactNode;
   readonly full?: boolean;
   /** Inside a preview there is no account to show. */
   readonly bare?: boolean;
   readonly children: ReactNode;
-}) => (
-  <div style={(color ? { '--accent': color } : {}) as CSSProperties}>
-    <header className="frame-top">
-      <div className="name">
-        <span className="mark" aria-hidden>
-          {name.charAt(0)}
-        </span>
+}) => {
+  const [menu, setMenu] = useState(false);
+  const { pathname } = useLocation();
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMenu(false), [pathname]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      setMenu(false);
+      button.current?.focus();
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [menu]);
+  const mark = (
+    <span className="mark" aria-hidden>
+      {name.charAt(0)}
+    </span>
+  );
+  return (
+    <div
+      className={`shell ${panel ? 'with-panel' : ''}`}
+      style={(color ? { '--accent': color } : {}) as CSSProperties}
+    >
+      <header className="phone-bar">
+        <button
+          ref={button}
+          type="button"
+          className="button"
+          aria-expanded={menu}
+          onClick={() => setMenu(!menu)}
+        >
+          <Icon name="menu" />
+          Menu
+        </button>
         <strong>{name}</strong>
-      </div>
-      {views.length > 0 ? (
-        <nav className="view-switch" aria-label="View">
-          <div className="switch">
-            {views.map((view) => (
-              <NavLink key={view.to} to={view.to}>
-                {view.label}
-              </NavLink>
-            ))}
+      </header>
+      {menu ? <div className="menu-shade" onClick={() => setMenu(false)} aria-hidden /> : null}
+      <div className={`side ${menu ? 'open' : ''}`}>
+        <div className="side-top">
+          <div className="name">
+            {mark}
+            <span>
+              <strong>{name}</strong>
+              {place ? <span className="quiet small">{place}</span> : null}
+            </span>
           </div>
-        </nav>
-      ) : null}
-      <div className="tools">
-        {tools}
-        {bare ? null : <AccountMenu />}
-      </div>
-    </header>
-    <div className={groups.length === 0 ? undefined : `frame ${panel ? 'with-panel' : ''}`}>
-      {groups.length === 0 ? null : (
-        <div className="side">
-          {groups.map((group, index) => (
-            <nav key={group.title ?? index} aria-label={group.title ?? 'Pages'}>
-              {group.title ? <h2>{group.title}</h2> : null}
-              <ul>
-                {group.links.map((link) => (
-                  <li key={link.to}>
-                    <NavLink to={link.to} end={link.to.endsWith('/home') || link.to === '/'}>
-                      {link.label}
-                      {link.count ? <span className="count">{link.count}</span> : null}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
+          {views.length > 0 ? (
+            <nav className="switch" aria-label="View">
+              {views.map((view) => (
+                <NavLink key={view.to} to={view.to}>
+                  {view.label}
+                </NavLink>
+              ))}
             </nav>
-          ))}
+          ) : null}
+          {search}
         </div>
-      )}
+        <nav className="side-links" aria-label="Pages">
+          {groups.map((group, index) => (
+            <Group key={group.title ?? index} group={group} />
+          ))}
+        </nav>
+        <div className="side-foot">
+          {tools}
+          {bare ? null : <AccountMenu />}
+        </div>
+      </div>
       <main className={full ? 'full' : undefined}>{children}</main>
       {panel}
     </div>
-  </div>
-);
+  );
+};

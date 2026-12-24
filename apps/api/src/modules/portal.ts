@@ -4,7 +4,16 @@ import { type Ctx, audit } from './context.js';
 
 const label = z.string().trim().min(1, 'Give it a name.').max(60);
 
-export const PAGE_KEYS = ['home', 'pay', 'business', 'credentials', 'team', 'questions'] as const;
+export const PAGE_KEYS = [
+  'home',
+  'pay',
+  'business',
+  'credentials',
+  'documents',
+  'team',
+  'questions',
+  'details',
+] as const;
 export const WIDGET_KEYS = [
   'alerts',
   'nextPay',
@@ -111,8 +120,10 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
     { key: 'pay', label: 'Pay', visible: true },
     { key: 'business', label: 'Business', visible: true },
     { key: 'credentials', label: 'Where I can sell', visible: true },
+    { key: 'documents', label: 'Documents', visible: true },
     { key: 'team', label: 'Team', visible: true },
     { key: 'questions', label: 'Questions', visible: true },
+    { key: 'details', label: 'My details', visible: true },
   ],
   home: [
     { key: 'alerts', title: 'Needs attention', visible: true, wide: true },
@@ -155,6 +166,15 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
   support: { email: '', phone: '' },
 });
 
+/** Settings saved before a page existed get that page at the end, so every old version still opens. */
+const complete = (saved: PortalSettings): PortalSettings => ({
+  ...saved,
+  pages: [
+    ...saved.pages,
+    ...defaultPortal('').pages.filter((page) => !saved.pages.some(({ key }) => key === page.key)),
+  ],
+});
+
 const carrierName = async (ctx: Ctx): Promise<string> =>
   (await ctx.tx.query<{ name: string }>('SELECT name FROM tenant'))[0]?.name ?? '';
 
@@ -163,7 +183,7 @@ export const livePortal = async (ctx: Ctx): Promise<PortalSettings> => {
   const [version] = await ctx.tx.query<{ settings: PortalSettings }>(
     'SELECT settings FROM portal_version ORDER BY number DESC LIMIT 1',
   );
-  return version?.settings ?? defaultPortal(await carrierName(ctx));
+  return version ? complete(version.settings) : defaultPortal(await carrierName(ctx));
 };
 
 export interface PortalState {
@@ -184,7 +204,7 @@ export const portalState = async (ctx: Ctx): Promise<PortalState> => {
   );
   return {
     live,
-    draft: draft?.settings ?? live,
+    draft: draft ? complete(draft.settings) : live,
     changed: draft !== undefined,
     versions: await ctx.tx.query(
       `SELECT number, published_by AS "publishedBy", published_at::text AS "publishedAt"
@@ -217,7 +237,7 @@ export const publishPortal = async (ctx: Ctx): Promise<PortalState> => {
   const [created] = await ctx.tx.query<{ id: string; number: number }>(
     `INSERT INTO portal_version (number, settings, published_by)
      SELECT coalesce(max(number), 0) + 1, $1, $2 FROM portal_version RETURNING id, number`,
-    [JSON.stringify(portalSchema.parse(draft.settings)), ctx.actor.name],
+    [JSON.stringify(portalSchema.parse(complete(draft.settings))), ctx.actor.name],
   );
   await ctx.tx.query('DELETE FROM portal_draft');
   await audit(ctx, {
@@ -235,7 +255,7 @@ export const restorePortal = async (ctx: Ctx, number: number): Promise<PortalSta
     [number],
   );
   if (!version) throw notFound('That version');
-  return savePortalDraft(ctx, version.settings);
+  return savePortalDraft(ctx, complete(version.settings));
 };
 
 /** Checks an answer to a question the carrier added. */

@@ -1,295 +1,128 @@
 import {
+  type Advance,
   ClearanceMap,
   type Configuration,
-  Drawer,
-  Field,
+  Details,
   LINE_NAMES,
   type Line,
   Load,
+  Money,
   Page,
+  type Payment,
   type Policy,
   PolicyTable,
   Problem,
   type Producer,
   Section,
+  type Standing,
+  StandingNote,
+  StatementDrawer,
+  type StoredDocument,
   Table,
   Tag,
-  post,
+  ActionMenu,
+  Figure,
+  MonthBars,
+  Meters,
+  plural,
   showDate,
+  useAct,
   useSession,
-  useToast,
   words,
 } from '@pmc/ui';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { NavLink, Navigate, useParams } from 'react-router';
-import { EditButton, useNextMonth } from '../configuration/shared.js';
+import { type ProductLine, formatMoney } from '@pmc/domain';
+import { type ReactNode, useState } from 'react';
+import { Link, NavLink, Navigate, useNavigate, useParams } from 'react-router';
 import { Tray } from '../configuration/draft.js';
-import { LineTable } from './producers.js';
+import { EditButton, useNextMonth } from '../configuration/shared.js';
+import { DebtDrawer } from './balances.js';
+import { DocumentTable } from './credentials.js';
+import { type Filing, FilingTable } from './filings.js';
+import { LineTable, Notes, Sim, changedValues } from './parts.js';
+import { type Opened, ProducerDrawer } from './producer-drawers.js';
+import { StatusTag } from './producers.js';
 
-type Opened =
-  | { readonly kind: 'contract' }
-  | { readonly kind: 'appoint' }
-  | { readonly kind: 'end'; readonly id: string; readonly state: string };
-
-const TITLES = {
-  contract: 'Change contract terms',
-  appoint: 'Appoint in a state',
-  end: 'End this appointment',
-} as const;
-
-const ActionDrawer = ({
-  producer,
-  opened,
-  close,
-}: {
-  readonly producer: Producer;
-  readonly opened: Opened;
-  readonly close: () => void;
-}) => {
-  const { today } = useSession();
-  const client = useQueryClient();
-  const toast = useToast();
-  const [contract] = producer.contracts;
-  const save = useMutation({
-    mutationFn: async (form: FormData): Promise<string> => {
-      const text = (name: string): string => String(form.get(name) ?? '');
-      switch (opened.kind) {
-        case 'contract':
-          await post(`/producers/${producer.id}/contract`, {
-            level: text('level').toUpperCase(),
-            advanceMonths: Number(text('advanceMonths')),
-            recoveryPct: Number(text('recoveryPct')),
-            effectiveFrom: text('effectiveFrom'),
-          });
-          return 'New contract terms saved';
-        case 'appoint': {
-          const answer = await post<{ filed: boolean; reason: string }>(
-            `/producers/${producer.id}/appointments`,
-            { state: text('state').toUpperCase(), lineOfAuthority: text('lineOfAuthority') },
-          );
-          return answer.reason;
-        }
-        case 'end':
-          await post(`/appointments/${opened.id}/end`, {
-            forCause: form.get('forCause') !== null,
-            reason: text('reason'),
-          });
-          return 'Appointment ended';
-      }
-    },
-    onSuccess: async (said) => {
-      toast(said);
-      close();
-      await client.invalidateQueries();
-    },
-  });
-  return (
-    <Drawer title={TITLES[opened.kind]} close={close}>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save.mutate(new FormData(event.currentTarget));
-        }}
-      >
-        {opened.kind === 'contract' ? (
-          <div className="form-grid">
-            <Field label="Level">
-              <input name="level" required defaultValue={contract?.level ?? ''} />
-            </Field>
-            <Field label="Starts" hint="Earlier sales keep the old terms.">
-              <input name="effectiveFrom" type="date" required defaultValue={today} />
-            </Field>
-            <Field label="Months of commission paid early">
-              <input
-                name="advanceMonths"
-                type="number"
-                min={0}
-                max={12}
-                required
-                defaultValue={contract?.advanceMonths ?? 0}
-              />
-            </Field>
-            <Field label="Most to recover from other pay, percent">
-              <input
-                name="recoveryPct"
-                type="number"
-                min={0}
-                max={100}
-                required
-                defaultValue={Number(contract?.recoveryPct ?? 50)}
-              />
-            </Field>
-          </div>
-        ) : null}
-        {opened.kind === 'appoint' ? (
-          <div className="form-grid">
-            <Field label="State">
-              <input name="state" maxLength={2} required />
-            </Field>
-            <Field label="For">
-              <select name="lineOfAuthority">
-                <option value="LIFE">Life and annuities</option>
-                <option value="PROPERTY_CASUALTY">Property and casualty</option>
-                <option value="HEALTH">Health and group</option>
-              </select>
-            </Field>
-          </div>
-        ) : null}
-        {opened.kind === 'end' ? (
-          <>
-            <p>They can no longer sell in {opened.state}. Pay already earned is not touched.</p>
-            <Field label="Reason">
-              <textarea name="reason" rows={3} required minLength={3} />
-            </Field>
-            <label className="check">
-              <input type="checkbox" name="forCause" />
-              For cause. Most states must be told why.
-            </label>
-          </>
-        ) : null}
-        <Problem error={save.error} />
-        <div>
-          <button className="button main" disabled={save.isPending}>
-            {opened.kind === 'end'
-              ? 'End appointment'
-              : opened.kind === 'appoint'
-                ? 'Appoint'
-                : 'Save terms'}
-          </button>
-        </div>
-      </form>
-    </Drawer>
-  );
-};
-
-const RESULT: Record<string, 'good' | 'wait' | 'bad'> = { CLEAR: 'good', FAILED: 'bad' };
-
-const Compliance = ({
-  producer,
-  open,
-}: {
+interface TabProps {
   readonly producer: Producer;
   readonly open: (opened: Opened) => void;
-}) => (
-  <div className="stack wide">
-    <Section title="Where they can sell">
-      <ClearanceMap cells={producer.clearance} />
-    </Section>
-    <Section
-      title="Appointments"
-      actions={
-        <button type="button" className="button" onClick={() => open({ kind: 'appoint' })}>
-          Appoint in a state
-        </button>
-      }
-    >
-      <Table
-        label="Appointments"
-        empty="No appointments."
-        rows={producer.appointments}
-        rowKey={(row) => row.id}
-        columns={[
-          { name: 'State', show: (row) => row.state },
-          { name: 'For', show: (row) => words(row.lineOfAuthority) },
-          {
-            name: 'Status',
-            show: (row) => (
-              <Tag tone={row.status === 'ACTIVE' ? 'good' : 'plain'}>{words(row.status)}</Tag>
-            ),
-          },
-          { name: 'From', show: (row) => showDate(row.effectiveFrom) },
-          {
-            name: 'Action',
-            show: (row) =>
-              row.status === 'ACTIVE' ? (
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => open({ kind: 'end', id: row.id, state: row.state })}
-                >
-                  End {row.state}
-                </button>
-              ) : null,
-          },
-        ]}
-      />
-    </Section>
-    <div className="even">
-      <Section title="Licenses">
-        <Table
-          label="Licenses"
-          empty="No license on file."
-          rows={producer.licenses}
-          rowKey={(row) => row.id}
-          columns={[
-            { name: 'State', show: (row) => row.state },
-            { name: 'For', show: (row) => words(row.lineOfAuthority) },
-            { name: 'Expires', show: (row) => showDate(row.expiresOn) },
-          ]}
-        />
-      </Section>
-      <Section title="Checks and training">
-        <Table
-          label="Checks and training"
-          empty="Nothing on file."
-          rows={[
-            ...producer.checks.map((check) => ({
-              key: check.kind,
-              name: words(check.kind),
-              tone: RESULT[check.result] ?? 'wait',
-              status: words(check.result),
-              detail: check.expiresOn ? `Until ${showDate(check.expiresOn)}` : check.detail,
-            })),
-            ...producer.training.map((course) => ({
-              key: course.id,
-              name: course.course,
-              tone: course.verified ? ('good' as const) : ('wait' as const),
-              status: course.verified ? 'Verified' : 'To check',
-              detail: showDate(course.completedOn),
-            })),
-          ]}
-          rowKey={(row) => row.key}
-          columns={[
-            { name: 'What', show: (row) => row.name },
-            { name: 'Result', show: (row) => <Tag tone={row.tone}>{row.status}</Tag> },
-            { name: 'Detail', show: (row) => row.detail },
-          ]}
-        />
-      </Section>
-    </div>
-  </div>
+}
+
+interface ChainStep {
+  readonly id: string;
+  readonly name: string;
+  readonly level: string | null;
+  readonly since: string | null;
+}
+interface Hierarchy {
+  readonly line: ProductLine;
+  readonly plan: string | null;
+  readonly from: string | null;
+  readonly level: string | null;
+  readonly advanceMonths: number;
+  readonly uplineSince: string | null;
+  readonly chain: ChainStep[];
+}
+
+/** From the top down to this producer, one step under the other. */
+export const Ladder = ({ chain }: { readonly chain: readonly ChainStep[] }) => (
+  <ol className="ladder">
+    {chain.map((step, index) => (
+      <li key={step.id}>
+        {index === chain.length - 1 ? (
+          <strong>{step.name}</strong>
+        ) : (
+          <Link to={`/production/producers/${step.id}`}>{step.name}</Link>
+        )}
+        <span className="quiet small">{step.level ?? 'No level'}</span>
+      </li>
+    ))}
+  </ol>
 );
 
-const Overview = ({
-  producer,
-  open,
-}: {
-  readonly producer: Producer;
-  readonly open: (opened: Opened) => void;
-}) => {
+const Profile = ({ producer, open }: TabProps) => {
   const [contract] = producer.contracts;
   const next = useNextMonth();
+  const hold = useAct();
   return (
-    <div className="stack wide">
-      <dl className="facts">
-        {[
-          ['NPN', producer.npn],
-          ['Email', producer.email],
-          ['Paid', words(producer.payFrequency)],
-          ['Bank account', producer.bankLast4 ? `Ending ${producer.bankLast4}` : 'Not on file'],
-          ['Under', producer.uplines.map((upline) => upline.name).join(', ') || 'No one'],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value ?? 'None'}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="even">
+    <div className="columns">
+      <div>
+        <Section
+          title="Details"
+          icon="people"
+          actions={
+            <button type="button" className="button" onClick={() => open({ kind: 'contact' })}>
+              Change
+            </button>
+          }
+        >
+          <Details
+            rows={[
+              ['Type', producer.kind === 'PERSON' ? 'Person' : 'Agency'],
+              ['NPN', producer.npn],
+              ['Works with us since', showDate(producer.since)],
+              ['Channel', words(producer.channel)],
+              ['Email', producer.email],
+              ['Phone', producer.phone],
+              [
+                'Address',
+                [
+                  producer.addressLine,
+                  producer.city,
+                  [producer.homeState, producer.postalCode].filter(Boolean).join(' '),
+                ]
+                  .filter(Boolean)
+                  .join(', '),
+              ],
+              [
+                'Best way to reach them',
+                { EMAIL: 'Email', TEXT: 'Text message', MAIL: 'Post' }[producer.contactBy],
+              ],
+            ]}
+          />
+        </Section>
         <Section
           title="Contract"
+          icon="file"
           actions={
             <button type="button" className="button" onClick={() => open({ kind: 'contract' })}>
               Change terms
@@ -297,24 +130,17 @@ const Overview = ({
           }
         >
           {contract ? (
-            <dl className="pairs">
-              <div>
-                <dt>Level</dt>
-                <dd>{contract.level}</dd>
-              </div>
-              <div>
-                <dt>Since</dt>
-                <dd>{showDate(contract.effectiveFrom)}</dd>
-              </div>
-              <div>
-                <dt>Commission paid early</dt>
-                <dd>{contract.advanceMonths > 0 ? `${contract.advanceMonths} months` : 'None'}</dd>
-              </div>
-              <div>
-                <dt>Most recovered from other pay</dt>
-                <dd>{Number(contract.recoveryPct)}%</dd>
-              </div>
-            </dl>
+            <Details
+              rows={[
+                ['Level', contract.level],
+                ['Since', showDate(contract.effectiveFrom)],
+                [
+                  'Commission paid early',
+                  contract.advanceMonths > 0 ? plural(contract.advanceMonths, 'month') : 'None',
+                ],
+                ['Most recovered from other pay', `${Number(contract.recoveryPct)}%`],
+              ]}
+            />
           ) : (
             <p className="quiet">No contract yet.</p>
           )}
@@ -360,75 +186,699 @@ const Overview = ({
               />
             </Section>
           )}
-        </Load>
+        </Load>{' '}
+      </div>
+      <div>
+        <Section title="Who is above them" icon="tree">
+          <Load<Hierarchy[]> path={`/producers/${producer.id}/hierarchies`}>
+            {([first]) => (first ? <Ladder chain={first.chain} /> : <p>No one.</p>)}
+          </Load>
+          <Link to={`/production/producers/${producer.id}/hierarchies`}>Every line and date</Link>
+        </Section>
+        <Section title="Pay" icon="money">
+          <Details
+            rows={[
+              ['Paid', words(producer.payFrequency)],
+              ['Bank account', producer.bankLast4 ? `Ending ${producer.bankLast4}` : 'Not on file'],
+              ['Changed on', showDate(producer.bankChangedOn)],
+              ['Advances owed', <Money key="owed" value={producer.owed} />],
+            ]}
+          />
+          {producer.payHold ? (
+            <div className="note hold stack tight">
+              <p>All pay is on hold: {producer.payHold}</p>
+              <Problem error={hold.error} />
+              <div>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={hold.isPending}
+                  onClick={() =>
+                    hold.mutate({
+                      method: 'PUT',
+                      path: `/producers/${producer.id}/pay-hold`,
+                      body: { reason: null },
+                      said: 'Hold released',
+                    })
+                  }
+                >
+                  Release the hold
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <div className="row">
+            <button type="button" className="button" onClick={() => open({ kind: 'bank' })}>
+              Change bank
+            </button>
+            {producer.payHold ? null : (
+              <button type="button" className="button" onClick={() => open({ kind: 'hold' })}>
+                Hold pay
+              </button>
+            )}
+          </div>
+        </Section>
       </div>
     </div>
   );
 };
 
-const TABS = [
-  ['overview', 'Overview'],
-  ['compliance', 'Compliance'],
-  ['policies', 'Policies'],
-  ['commission', 'Commission'],
-  ['activity', 'Activity'],
-] as const;
+const RESULT: Record<string, 'good' | 'wait' | 'bad'> = { CLEAR: 'good', FAILED: 'bad' };
+
+const Compliance = ({ producer, open }: TabProps) => {
+  const sync = useAct();
+  const { today, tenant } = useSession();
+  return (
+    <>
+      <div className="note row between">
+        <span>
+          {producer.syncProblem ? (
+            <>
+              <Tag tone="bad">Last check failed</Tag> {producer.syncProblem}
+            </>
+          ) : (
+            <>Licenses last checked {producer.syncedAt ? showDate(producer.syncedAt) : 'never'}.</>
+          )}{' '}
+          <Sim />
+        </span>
+        <span className="row">
+          {tenant.usesSampleData ? (
+            <button type="button" className="button" onClick={() => open({ kind: 'simulate' })}>
+              Open simulator
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="button"
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutate({ path: `/producers/${producer.id}/sync`, said: 'Licenses checked' })
+            }
+          >
+            Check now
+          </button>
+        </span>
+      </div>
+      <Problem error={sync.error} />
+      <Section title="Where they can sell" icon="shield">
+        <ClearanceMap cells={producer.clearance} />
+      </Section>
+      <Section
+        title="Appointments"
+        icon="file"
+        actions={
+          <button type="button" className="button" onClick={() => open({ kind: 'appoint' })}>
+            Appoint in a state
+          </button>
+        }
+      >
+        <Table
+          label="Appointments"
+          empty="No appointments."
+          rows={producer.appointments}
+          rowKey={(row) => row.id}
+          columns={[
+            { name: 'State', show: (row) => row.state },
+            { name: 'For', show: (row) => words(row.lineOfAuthority) },
+            {
+              name: 'Status',
+              show: (row) => (
+                <Tag tone={row.status === 'ACTIVE' ? 'good' : 'plain'}>{words(row.status)}</Tag>
+              ),
+            },
+            { name: 'From', show: (row) => showDate(row.effectiveFrom) },
+            { name: 'Renews', show: (row) => showDate(row.renewsOn) },
+            {
+              name: 'Action',
+              show: (row) =>
+                row.status === 'ACTIVE' ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => open({ kind: 'end', id: row.id, state: row.state })}
+                  >
+                    End {row.state}
+                  </button>
+                ) : null,
+            },
+          ]}
+        />
+      </Section>
+      <div className="even">
+        <Section title="Licenses" icon="file">
+          <Table
+            label="Licenses"
+            empty="No license on file."
+            rows={producer.licenses}
+            rowKey={(row) => row.id}
+            columns={[
+              { name: 'State', show: (row) => row.state },
+              { name: 'For', show: (row) => words(row.lineOfAuthority) },
+              {
+                name: 'Status',
+                show: (row) =>
+                  row.status === 'ACTIVE' && row.expiresOn >= today ? (
+                    <Tag tone="good">Active</Tag>
+                  ) : (
+                    <Tag tone="bad">Lapsed</Tag>
+                  ),
+              },
+              { name: 'Ends', show: (row) => showDate(row.expiresOn) },
+            ]}
+          />
+        </Section>
+        <Section title="Checks and training" icon="tasks">
+          <Table
+            label="Checks and training"
+            empty="Nothing on file."
+            rows={[
+              ...producer.checks.map((check) => ({
+                key: check.kind,
+                name: { BACKGROUND: 'Background', SANCTIONS: 'Sanctions', INSURANCE: 'E&O cover' }[
+                  check.kind
+                ],
+                tone: RESULT[check.result] ?? 'wait',
+                status: words(check.result),
+                detail: check.expiresOn ? `Until ${showDate(check.expiresOn)}` : check.detail,
+              })),
+              ...producer.training.map((course) => ({
+                key: course.id,
+                name: course.course,
+                tone: course.verified ? ('good' as const) : ('wait' as const),
+                status: course.verified ? 'Verified' : 'To check',
+                detail: showDate(course.completedOn),
+              })),
+            ]}
+            rowKey={(row) => row.key}
+            columns={[
+              { name: 'What', show: (row) => row.name },
+              { name: 'Result', show: (row) => <Tag tone={row.tone}>{row.status}</Tag> },
+              { name: 'Detail', show: (row) => row.detail },
+            ]}
+          />
+        </Section>
+        <Section
+          title="Education"
+          icon="book"
+          actions={
+            <button type="button" className="button" onClick={() => open({ kind: 'education' })}>
+              Add a course
+            </button>
+          }
+        >
+          <Table
+            label="Hours by state"
+            empty="No state asks for hours."
+            rows={producer.education}
+            rowKey={(row) => row.state}
+            columns={[
+              { name: 'State', show: (row) => row.state },
+              { name: 'Hours', number: true, show: (row) => `${row.done} of ${row.needed}` },
+              {
+                name: 'Status',
+                show: (row) =>
+                  row.short > 0 ? (
+                    <Tag tone="wait">{row.short} more needed</Tag>
+                  ) : (
+                    <Tag tone="good">Complete</Tag>
+                  ),
+              },
+              { name: 'Before', show: (row) => showDate(row.dueOn) },
+            ]}
+          />
+          {producer.courses.length > 0 ? (
+            <ul className="rows">
+              {producer.courses.map((course) => (
+                <li key={course.id}>
+                  <span className="grow">
+                    {course.course}, {course.provider}
+                  </span>
+                  <span className="quiet small">
+                    {course.state}, {plural(course.hours, 'hour')}, {showDate(course.completedOn)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Section>
+        <Section title="State filings" icon="mail" about={<Sim />}>
+          <Load<Filing[]> path={`/filings?partyId=${producer.id}`}>
+            {(filings) => <FilingTable filings={filings} named={false} />}
+          </Load>
+        </Section>
+      </div>
+    </>
+  );
+};
+
+const Hierarchies = ({ producer }: TabProps) => {
+  const { today } = useSession();
+  const [date, setDate] = useState(today);
+  return (
+    <>
+      <div className="row between">
+        <label className="row">
+          <strong>As it stood on</strong>
+          <input
+            className="search"
+            type="date"
+            value={date}
+            onChange={(event) => event.target.value && setDate(event.target.value)}
+          />
+        </label>
+        <Link className="button" to="/production/hierarchy">
+          Move in the hierarchy
+        </Link>
+      </div>
+      <Load<Hierarchy[]> path={`/producers/${producer.id}/hierarchies?date=${date}`}>
+        {(cards) => (
+          <div className="even">
+            {cards.map((card) => (
+              <Section key={card.line} title={LINE_NAMES[card.line]} icon="tree">
+                <Details
+                  rows={[
+                    ['Commission plan', card.plan],
+                    ['On this plan since', showDate(card.from)],
+                    ['Level', card.level],
+                    [
+                      'Paid early',
+                      card.advanceMonths > 0 ? plural(card.advanceMonths, 'month') : 'No',
+                    ],
+                    ['Under this upline since', showDate(card.uplineSince)],
+                  ]}
+                />
+                <Ladder chain={card.chain} />
+              </Section>
+            ))}
+          </div>
+        )}
+      </Load>
+    </>
+  );
+};
+
+interface Pay {
+  readonly next: { readonly amount: string; readonly date: string; readonly held: string };
+  readonly payments: Payment[];
+  readonly standings: Standing[];
+}
+
+const Statements = ({ id }: { readonly id: string }) => {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <Load<Pay> path={`/producers/${id}/pay`}>
+      {({ next, payments }) => (
+        <>
+          <div className="figures">
+            <Figure
+              label="Next payment"
+              value={<Money value={next.amount} />}
+              note={`around ${showDate(next.date)}`}
+            />
+            <Figure
+              label="Held"
+              value={<Money value={next.held} />}
+              note="until the reason is fixed"
+            />
+          </div>
+          <Table
+            label="Statements"
+            empty="Nothing has been paid yet."
+            rows={payments}
+            rowKey={(row) => row.id}
+            open={(row) => setOpen(row.id)}
+            columns={[
+              { name: 'Period to', show: (row) => showDate(row.periodEnd) },
+              {
+                name: 'Opening',
+                number: true,
+                show: (row) => <Money value={row.openingBalance} />,
+              },
+              { name: 'Activity', number: true, show: (row) => <Money value={row.activity} /> },
+              {
+                name: 'Carried forward',
+                number: true,
+                show: (row) => <Money value={row.closingBalance} />,
+              },
+              {
+                name: 'Net pay',
+                number: true,
+                show: (row) => (
+                  <strong>
+                    <Money value={row.paid} />
+                  </strong>
+                ),
+              },
+            ]}
+          />
+          {open ? (
+            <StatementDrawer path={`/statements/${open}`} close={() => setOpen(null)} />
+          ) : null}
+        </>
+      )}
+    </Load>
+  );
+};
+
+const Advances = ({ id }: { readonly id: string }) => {
+  const [open, setOpen] = useState<Advance | null>(null);
+  return (
+    <Load<Advance[]> path={`/advances?partyId=${id}`}>
+      {(advances) => (
+        <>
+          <Table
+            label="Advances"
+            empty="No advances."
+            rows={advances}
+            rowKey={(row) => row.id}
+            open={setOpen}
+            columns={[
+              { name: 'Policy', show: (row) => row.policyNumber },
+              {
+                name: 'Policy is',
+                show: (row) => (
+                  <Tag tone={row.policyStatus === 'ENDED' ? 'bad' : 'good'}>
+                    {row.policyStatus === 'ENDED' ? 'Ended' : 'In force'}
+                  </Tag>
+                ),
+              },
+              { name: 'Paid early', number: true, show: (row) => <Money value={row.advanced} /> },
+              { name: 'Earned back', number: true, show: (row) => <Money value={row.repaid} /> },
+              { name: 'Recovered', number: true, show: (row) => <Money value={row.recovered} /> },
+              { name: 'Still owed', number: true, show: (row) => <Money value={row.balance} /> },
+            ]}
+          />
+          {open ? <DebtDrawer advance={open} close={() => setOpen(null)} /> : null}
+        </>
+      )}
+    </Load>
+  );
+};
+
+const PAY = {
+  statements: 'Statements',
+  lines: 'Commission lines',
+  advances: 'Advances',
+  bonuses: 'Bonuses',
+} as const;
+
+const Compensation = ({ producer }: TabProps) => {
+  const { sub = 'statements' } = useParams();
+  const { id } = producer;
+  return (
+    <>
+      <nav className="sub-tabs" aria-label="Compensation">
+        {Object.entries(PAY).map(([key, label]) => (
+          <NavLink key={key} to={`/production/producers/${id}/pay/${key}`}>
+            {label}
+          </NavLink>
+        ))}
+      </nav>
+      {sub === 'statements' ? <Statements id={id} /> : null}
+      {sub === 'lines' ? (
+        <Load<Line[]> path={`/lines?partyId=${id}`}>{(lines) => <LineTable lines={lines} />}</Load>
+      ) : null}
+      {sub === 'advances' ? <Advances id={id} /> : null}
+      {sub === 'bonuses' ? (
+        <Load<Pay> path={`/producers/${id}/pay`}>
+          {({ standings }) =>
+            standings.length === 0 ? (
+              <p className="note quiet">No bonus program is open now.</p>
+            ) : (
+              <div className="even">
+                {standings.map((standing) => (
+                  <Section key={standing.program.id} title={standing.program.name}>
+                    <StandingNote standing={standing} named={false} />
+                  </Section>
+                ))}
+              </div>
+            )
+          }
+        </Load>
+      ) : null}
+    </>
+  );
+};
+
+interface Compared {
+  readonly value: string;
+  readonly change: string | null;
+}
+interface Scorecard {
+  readonly premium: Compared;
+  readonly policies: Compared;
+  readonly earned: Compared;
+  readonly persistency: string | null;
+  readonly chargebacks: string;
+  readonly debt: string;
+  readonly months: {
+    readonly month: string;
+    readonly premium: string;
+    readonly policies: number;
+    readonly earned: string;
+    readonly advanced: string;
+  }[];
+  readonly byLine: { readonly line: ProductLine; readonly amount: string }[];
+}
+
+const Insights = ({ producer }: TabProps) => (
+  <Load<Scorecard> path={`/producers/${producer.id}/scorecard`}>
+    {(card) => (
+      <>
+        <div className="figures">
+          <Figure
+            label="Premium sold, 12 months"
+            value={<Money value={card.premium.value} />}
+            change={card.premium.change}
+            note={card.premium.change ? 'on the year before' : 'no sales the year before'}
+          />
+          <Figure
+            label="Policies sold, 12 months"
+            value={card.policies.value}
+            change={card.policies.change}
+            note={card.policies.change ? 'on the year before' : 'no sales the year before'}
+          />
+          <Figure
+            label="Commission earned, 12 months"
+            value={<Money value={card.earned.value} />}
+            change={card.earned.change}
+            note={card.earned.change ? 'on the year before' : 'none the year before'}
+          />
+          <Figure
+            label="13-month persistency"
+            value={card.persistency ? `${card.persistency}%` : '–'}
+            note={card.persistency ? 'of premium lasted 13 months' : 'too early to measure'}
+          />
+          <Figure
+            label="Chargebacks, 12 months"
+            value={<Money value={card.chargebacks} />}
+            note="taken back"
+          />
+          <Figure label="Advances owed" value={<Money value={card.debt} />} note="today" />
+        </div>
+        <div className="even">
+          <Section title="Premium sold each month" icon="chart">
+            <MonthBars
+              label="Premium sold each month"
+              rows={card.months.map((row) => ({ month: row.month, amount: row.premium }))}
+            />
+          </Section>
+          <Section title="Commission earned each month" icon="chart">
+            <MonthBars
+              label="Commission earned each month"
+              rows={card.months.map((row) => ({ month: row.month, amount: row.earned }))}
+            />
+          </Section>
+        </div>
+        <Section title="Premium by line, 12 months">
+          {card.byLine.length === 0 ? (
+            <p className="quiet">No sales in this time.</p>
+          ) : (
+            <Meters
+              rows={card.byLine.map((row) => ({
+                label: LINE_NAMES[row.line],
+                value: Number(row.amount),
+                text: formatMoney(row.amount),
+              }))}
+            />
+          )}
+        </Section>
+      </>
+    )}
+  </Load>
+);
+
+const Policies = ({ producer }: TabProps) => {
+  const navigate = useNavigate();
+  return (
+    <Load<Policy[]> path={`/policies?partyId=${producer.id}`}>
+      {(policies) => (
+        <PolicyTable
+          policies={policies}
+          open={(policy) => void navigate(`/production/policies/${policy.id}`)}
+        />
+      )}
+    </Load>
+  );
+};
+
+const Activity = ({ producer }: TabProps) => (
+  <Table
+    label="Activity"
+    empty="Nothing recorded yet."
+    rows={producer.timeline.map((event, index) => ({ ...event, index }))}
+    rowKey={(event) => String(event.index)}
+    columns={[
+      {
+        name: 'What',
+        show: (event) => (
+          <>
+            {event.summary}
+            {changedValues(event.before, event.after)}
+          </>
+        ),
+      },
+      { name: 'Kind', show: (event) => words(event.action) },
+      {
+        name: 'Who',
+        show: (event) => (event.via === 'AGENT' ? `${event.actor}, using the agent` : event.actor),
+      },
+      { name: 'When', show: (event) => showDate(event.at) },
+    ]}
+  />
+);
+
+interface Message {
+  readonly id: string;
+  readonly recipient: string;
+  readonly subject: string;
+  readonly body: string;
+  readonly simulated: boolean;
+  readonly sentBy: string;
+  readonly sentAt: string;
+}
+
+const Messages = ({ producer, open }: TabProps) => (
+  <Section
+    title="Emails"
+    icon="mail"
+    actions={
+      <button type="button" className="button" onClick={() => open({ kind: 'message' })}>
+        Write an email
+      </button>
+    }
+  >
+    <Load<Message[]> path={`/producers/${producer.id}/messages`}>
+      {(messages) =>
+        messages.length === 0 ? (
+          <p className="quiet">No emails yet.</p>
+        ) : (
+          <ul className="rows">
+            {messages.map((message) => (
+              <li key={message.id}>
+                <details className="grow">
+                  <summary>
+                    <strong>{message.subject}</strong>
+                  </summary>
+                  <p style={{ whiteSpace: 'pre-wrap', marginTop: '0.5rem' }}>{message.body}</p>
+                </details>
+                <span className="quiet small">
+                  {message.sentBy} to {message.recipient}, {showDate(message.sentAt)}
+                </span>
+                {message.simulated ? <Sim /> : null}
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </Load>
+  </Section>
+);
+
+const TABS: Record<string, readonly [label: string, show: (props: TabProps) => ReactNode]> = {
+  overview: ['Profile', Profile],
+  compliance: ['Compliance', Compliance],
+  hierarchies: ['Hierarchies', Hierarchies],
+  policies: ['Policies', Policies],
+  pay: ['Compensation', Compensation],
+  insights: ['Insights', Insights],
+  activity: ['Activity', Activity],
+  messages: ['Emails', Messages],
+  notes: [
+    'Notes',
+    ({ producer }) => (
+      <Section title="Notes" icon="note" about="Only colleagues see these.">
+        <Notes type="party" id={producer.id} />
+      </Section>
+    ),
+  ],
+  documents: [
+    'Documents',
+    ({ producer, open }) => (
+      <Section
+        title="Documents"
+        icon="file"
+        actions={
+          <button type="button" className="button" onClick={() => open({ kind: 'document' })}>
+            Add a document
+          </button>
+        }
+      >
+        <Load<StoredDocument[]> path={`/documents?partyId=${producer.id}`}>
+          {(documents) => <DocumentTable documents={documents} />}
+        </Load>
+      </Section>
+    ),
+  ],
+};
 
 export const ProducerPage = () => {
   const { id = '', tab } = useParams();
   const [opened, setOpened] = useState<Opened | null>(null);
-  if (!tab) return <Navigate to={`/production/producers/${id}/overview`} replace />;
+  const base = `/production/producers/${id}`;
+  const Shown = tab ? TABS[tab]?.[1] : undefined;
+  if (!Shown) return <Navigate to={`${base}/overview`} replace />;
   return (
     <>
       <Load<Producer> path={`/producers/${id}`}>
         {(producer) => (
           <Page
             title={producer.name}
-            lead={producer.kind === 'PERSON' ? 'Producer' : 'Agency'}
-            actions={
-              <Tag tone={producer.status === 'ACTIVE' ? 'good' : 'wait'}>
-                {words(producer.status)}
-              </Tag>
+            back={{ to: '/production/producers', label: 'producers' }}
+            tags={
+              <>
+                <StatusTag status={producer.status} />
+                {producer.payHold ? <Tag tone="wait">Pay on hold</Tag> : null}
+                {producer.syncProblem ? <Tag tone="bad">License check failed</Tag> : null}
+              </>
             }
-          >
-            <nav className="tabs" aria-label="Producer">
-              {TABS.map(([key, label]) => (
-                <NavLink key={key} to={`/production/producers/${id}/${key}`}>
-                  {label}
-                </NavLink>
-              ))}
-            </nav>
-            {tab === 'overview' ? <Overview producer={producer} open={setOpened} /> : null}
-            {tab === 'compliance' ? <Compliance producer={producer} open={setOpened} /> : null}
-            {tab === 'policies' ? (
-              <Load<Policy[]> path={`/policies?partyId=${id}`}>
-                {(policies) => <PolicyTable policies={policies} />}
-              </Load>
-            ) : null}
-            {tab === 'commission' ? (
-              <Load<Line[]> path={`/lines?partyId=${id}`}>
-                {(lines) => <LineTable lines={lines} />}
-              </Load>
-            ) : null}
-            {tab === 'activity' ? (
-              <Table
-                label="Activity"
-                empty="Nothing recorded yet."
-                rows={producer.timeline.map((event, index) => ({ ...event, index }))}
-                rowKey={(event) => String(event.index)}
-                columns={[
-                  { name: 'What', show: (event) => event.summary },
-                  {
-                    name: 'Who',
-                    show: (event) =>
-                      event.via === 'AGENT' ? `${event.actor}, using the agent` : event.actor,
-                  },
-                  { name: 'When', show: (event) => showDate(event.at) },
+            facts={[
+              ['NPN', producer.npn ?? 'None'],
+              ['Level', producer.contracts[0]?.level ?? 'None'],
+              ['Under', producer.uplines.map((upline) => upline.name).join(', ') || 'No one'],
+              ['Email', producer.email ?? 'None'],
+            ]}
+            tabs={Object.entries(TABS).map(([key, [label]]) => ({ to: `${base}/${key}`, label }))}
+            actions={
+              <ActionMenu
+                label="Actions"
+                main
+                items={[
+                  { label: 'Write an email', act: () => setOpened({ kind: 'message' }) },
+                  { label: 'Appoint in a state', act: () => setOpened({ kind: 'appoint' }) },
+                  { label: 'Change contract terms', act: () => setOpened({ kind: 'contract' }) },
+                  { label: 'Add a document', act: () => setOpened({ kind: 'document' }) },
+                  { label: 'Change contact details', act: () => setOpened({ kind: 'contact' }) },
+                  ...(producer.payHold
+                    ? []
+                    : [{ label: 'Hold all pay', act: () => setOpened({ kind: 'hold' as const }) }]),
                 ]}
               />
-            ) : null}
+            }
+          >
+            <Shown producer={producer} open={setOpened} />
             {opened ? (
-              <ActionDrawer producer={producer} opened={opened} close={() => setOpened(null)} />
+              <ProducerDrawer producer={producer} opened={opened} close={() => setOpened(null)} />
             ) : null}
           </Page>
         )}

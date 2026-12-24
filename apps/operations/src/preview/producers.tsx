@@ -1,22 +1,13 @@
-import {
-  Drawer,
-  Load,
-  Money,
-  Page,
-  Table,
-  Tag,
-  Trace,
-  kindName,
-  showDate,
-  words,
-  type Line,
-} from '@pmc/ui';
+import { Load, ExportLink, Money, Page, Pills, Table, Tag, words } from '@pmc/ui';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { BulkAppointDrawer } from './filings.js';
+import { Find } from './parts.js';
 
-interface Row {
+export interface ProducerRow {
   readonly id: string;
   readonly name: string;
+  readonly kind: 'PERSON' | 'BUSINESS';
   readonly npn: string | null;
   readonly channel: string;
   readonly status: string;
@@ -26,102 +17,81 @@ interface Row {
   readonly premium: string;
 }
 
+export const StatusTag = ({ status }: { readonly status: string }) => (
+  <Tag tone={status === 'ACTIVE' ? 'good' : status === 'TERMINATED' ? 'bad' : 'wait'}>
+    {words(status)}
+  </Tag>
+);
+
+type Show = 'ALL' | 'PERSON' | 'BUSINESS' | 'OTHER';
+const SHOWS: Record<Show, readonly [label: string, test: (row: ProducerRow) => boolean]> = {
+  ALL: ['All', () => true],
+  PERSON: ['People', (row) => row.kind === 'PERSON'],
+  BUSINESS: ['Agencies', (row) => row.kind === 'BUSINESS'],
+  OTHER: ['Not active', (row) => row.status !== 'ACTIVE'],
+};
+
 export const ProducersPage = () => {
   const [search, setSearch] = useState('');
+  const [show, setShow] = useState<Show>('ALL');
+  const [appointing, setAppointing] = useState(false);
   const navigate = useNavigate();
+  const query = `search=${encodeURIComponent(search)}`;
   return (
     <Page
       title="Producers"
       actions={
-        <input
-          className="search"
-          type="search"
-          aria-label="Find by name or NPN"
-          placeholder="Name or NPN"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+        <>
+          <Find label="Find by name or NPN" hint="Name or NPN" value={search} change={setSearch} />
+          <ExportLink href={`/export/producers?${query}`} />
+          <button type="button" className="button" onClick={() => setAppointing(true)}>
+            Appoint many
+          </button>
+          <Link className="button main" to="/production/onboarding?invite=1">
+            Invite a producer
+          </Link>
+        </>
       }
     >
-      <Load<Row[]> path={`/producers?search=${encodeURIComponent(search)}`}>
+      <Load<ProducerRow[]> path={`/producers?${query}`}>
         {(rows) => (
-          <Table
-            label="Producers"
-            empty="No producer matches."
-            rows={rows}
-            rowKey={(row) => row.id}
-            open={(row) => void navigate(`/production/producers/${row.id}`)}
-            columns={[
-              { name: 'Name', show: (row) => row.name },
-              { name: 'NPN', show: (row) => row.npn },
-              { name: 'Level', show: (row) => row.level },
-              { name: 'Under', show: (row) => row.upline },
-              {
-                name: 'Status',
-                show: (row) => (
-                  <Tag tone={row.status === 'ACTIVE' ? 'good' : 'wait'}>{words(row.status)}</Tag>
-                ),
-              },
-              { name: 'Policies', number: true, show: (row) => row.policies },
-              {
-                name: 'Premium in force',
-                number: true,
-                show: (row) => <Money value={row.premium} />,
-              },
-            ]}
-          />
+          <>
+            <Pills
+              label="Show"
+              value={show}
+              choose={setShow}
+              options={(Object.keys(SHOWS) as Show[]).map((key) => ({
+                key,
+                label: SHOWS[key][0],
+                count: rows.filter(SHOWS[key][1]).length,
+              }))}
+            />
+            <Table
+              label="Producers"
+              empty="No producer matches."
+              rows={rows.filter(SHOWS[show][1])}
+              rowKey={(row) => row.id}
+              open={(row) => void navigate(`/production/producers/${row.id}`)}
+              columns={[
+                { name: 'Name', show: (row) => row.name },
+                { name: 'NPN', show: (row) => row.npn },
+                { name: 'Level', show: (row) => row.level },
+                { name: 'Under', show: (row) => row.upline },
+                { name: 'Status', show: (row) => <StatusTag status={row.status} /> },
+                { name: 'Policies', number: true, show: (row) => row.policies },
+                {
+                  name: 'Premium in force',
+                  number: true,
+                  show: (row) => <Money value={row.premium} />,
+                },
+              ]}
+            />
+            {appointing ? (
+              <BulkAppointDrawer producers={rows} close={() => setAppointing(false)} />
+            ) : null}
+          </>
         )}
       </Load>
     </Page>
-  );
-};
-
-export const LineTable = ({
-  lines,
-  showParty = false,
-}: {
-  readonly lines: Line[];
-  readonly showParty?: boolean;
-}) => {
-  const [open, setOpen] = useState<Line | null>(null);
-  return (
-    <>
-      <Table
-        label="Commission lines"
-        empty="No commission yet."
-        rows={lines}
-        rowKey={(line) => line.id}
-        open={setOpen}
-        columns={[
-          {
-            name: showParty ? 'Paid to' : 'Policy',
-            show: (line) => (showParty ? line.partyName : (line.policyNumber ?? 'No policy')),
-          },
-          { name: 'What', show: (line) => kindName(line.kind) },
-          { name: 'Earned', show: (line) => showDate(line.earnedOn) },
-          {
-            name: 'Status',
-            show: (line) =>
-              line.holdReason ? (
-                <Tag tone="wait">Held</Tag>
-              ) : (
-                <Tag tone={line.runId ? 'good' : 'plain'}>
-                  {line.runId ? 'In a run' : 'Next run'}
-                </Tag>
-              ),
-          },
-          { name: 'Amount', number: true, show: (line) => <Money value={line.amount} /> },
-        ]}
-      />
-      {open ? (
-        <Drawer
-          title={`${open.partyName}, ${open.policyNumber ?? kindName(open.kind)}`}
-          close={() => setOpen(null)}
-        >
-          {open.holdReason ? <p className="note hold">Held: {open.holdReason}</p> : null}
-          <Trace steps={open.trace} />
-        </Drawer>
-      ) : null}
-    </>
   );
 };

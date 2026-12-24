@@ -81,7 +81,8 @@ export const createServer = async (
       },
     },
   });
-  await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
+  // Everyone in one office shares an address. Sign-in, public forms and AI have their own, lower limits.
+  await app.register(rateLimit, { max: 3000, timeWindow: '1 minute' });
   await app.register(cookie, { secret: config.COOKIE_SECRET ?? randomBytes(32).toString('hex') });
 
   app.decorateRequest('signedIn', null);

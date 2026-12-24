@@ -9,7 +9,7 @@ import {
   withdrawFiling,
 } from '../../modules/appointments.js';
 import { listAdvances, listLines } from '../../modules/commissions.js';
-import { isOperations } from '../../modules/context.js';
+import type { Ctx } from '../../modules/context.js';
 import {
   DOCUMENT_KINDS,
   type DocumentKind,
@@ -47,6 +47,7 @@ import {
   listDebts,
   listHeld,
   listPayees,
+  payFor,
   scorecardFor,
   search,
 } from '../../modules/records.js';
@@ -298,6 +299,11 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     query: z.object({ date: date.optional() }),
     handle: (ctx, { params, query }) => hierarchiesFor(ctx, params.id, query.date ?? ctx.today),
   });
+  route('GET', '/api/producers/:id/pay', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => payFor(ctx, params.id),
+  });
   route('GET', '/api/producers/:id/scorecard', {
     for: ops,
     params: byId,
@@ -537,10 +543,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     string,
     {
       readonly columns: readonly string[];
-      readonly rows: (
-        ctx: Parameters<typeof isOperations>[0],
-        q: string,
-      ) => Promise<readonly object[]>;
+      readonly rows: (ctx: Ctx, q: string) => Promise<readonly object[]>;
     }
   >;
   type ExportKey = keyof typeof EXPORTS;

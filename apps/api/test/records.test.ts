@@ -848,7 +848,9 @@ describe('reports (REP-6, REP-7, E2E-29)', () => {
       'time-to-onboard',
       'year-end',
     ]) {
-      const report = await grace.get<Report>(`/api/reports/${key}?${period}`);
+      const report = await grace.get<Report>(
+        `/api/reports/${key}?${key === 'year-end' ? 'to=2026-12-24' : period}`,
+      );
       expect(report.rows.length, key).toBeGreaterThan(0);
     }
   });
@@ -915,4 +917,51 @@ describe('undoing the database change', () => {
       await fresh.close();
     }
   }, 60_000);
+});
+
+describe('what the record pages read (UX-16, INB-3)', () => {
+  it('closes a task that only needs a look, with a reason, and no other kind', async () => {
+    const conflict = (await grace.get<(Task & { id: string })[]>('/api/work-items')).find(
+      (item) => item.type === 'EVENT_CONFLICT',
+    );
+    expect(conflict).toBeDefined();
+    await grace.post(`/api/work-items/${conflict?.id}/done`, { reason: 'The source fixed it' });
+    const left = await grace.get<(Task & { id: string })[]>('/api/work-items');
+    expect(left.some((item) => item.id === conflict?.id)).toBe(false);
+    const held = left.find((item) => item.type !== 'LICENSE_LOST');
+    const refused = await grace.send('POST', `/api/work-items/${held?.id}/done`, { reason: 'No' });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('gives one producer their next payment, statements and bonus standing', async () => {
+    const pay = await grace.get<{ next: { amount: string }; payments: { partyId: string }[] }>(
+      `/api/producers/${idOf('Maya Chen')}/pay`,
+    );
+    expect(pay.payments.length).toBeGreaterThan(0);
+    expect(pay.payments.every((row) => row.partyId === idOf('Maya Chen'))).toBe(true);
+    const refused = await sam.raw(`/api/producers/${idOf('Maya Chen')}/pay`);
+    expect(refused.status).toBe(403);
+  });
+
+  it('lists policies of one product line', async () => {
+    const rows = await grace.get<{ productLine: string }[]>('/api/policies?line=ANNUITY');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((row) => row.productLine))).toEqual(new Set(['ANNUITY']));
+  });
+
+  it('gives portal settings saved before a page existed that page at the end', async () => {
+    const { live } = await grace.get<{ live: object }>('/api/portal');
+    await world.db.system((tx) =>
+      tx.query(
+        `INSERT INTO portal_draft (tenant_id, settings, saved_by)
+         SELECT t.id, jsonb_set($1::jsonb, '{pages}', '[{"key":"home","label":"Start","visible":true}]'), 'Test'
+         FROM tenant t WHERE t.slug = 'northfield'`,
+        [JSON.stringify(live)],
+      ),
+    );
+    const { draft } = await grace.get<{ draft: { pages: { key: string }[] } }>('/api/portal');
+    expect(draft.pages[0]?.key).toBe('home');
+    expect(draft.pages.map((page) => page.key)).toContain('details');
+    await grace.send('DELETE', '/api/portal/draft');
+  });
 });

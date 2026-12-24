@@ -45,18 +45,19 @@ const client = new QueryClient({
 });
 
 const LINKS = [
-  { to: '/configuration/look', label: 'Look and contact' },
-  { to: '/configuration/pages', label: 'Pages' },
-  { to: '/configuration/home-page', label: 'Home page' },
-  { to: '/configuration/onboarding', label: 'Onboarding' },
-  { to: '/configuration/statement', label: 'Statement' },
-  { to: '/configuration/assistant', label: 'Assistant' },
-  { to: '/configuration/versions', label: 'Versions' },
-];
+  { to: '/configuration/look', icon: 'gear', label: 'Look and contact' },
+  { to: '/configuration/pages', icon: 'plan', label: 'Pages' },
+  { to: '/configuration/home-page', icon: 'home', label: 'Home page' },
+  { to: '/configuration/onboarding', icon: 'people', label: 'Onboarding' },
+  { to: '/configuration/statement', icon: 'money', label: 'Statement' },
+  { to: '/configuration/assistant', icon: 'spark', label: 'Assistant' },
+  { to: '/configuration/versions', icon: 'data', label: 'Versions' },
+] as const;
 
 const OperationsView = ({ groups }: { readonly groups: Parameters<typeof Frame>[0]['groups'] }) => (
   <Frame
-    name={`${useSession().tenant.name} portal`}
+    name={useSession().tenant.name}
+    place="Producer portal"
     views={[
       { label: 'Configuration', to: '/configuration' },
       { label: 'Production preview', to: '/production' },
@@ -78,7 +79,7 @@ const OperationsView = ({ groups }: { readonly groups: Parameters<typeof Frame>[
 /** Operations configure the portal here and look at it as any producer. */
 const ConfigurePortal = () => (
   <Routes>
-    <Route element={<OperationsView groups={[{ title: 'Portal settings', links: LINKS }]} />}>
+    <Route element={<OperationsView groups={[{ links: LINKS }]} />}>
       <Route path="configuration">
         <Route index element={<Navigate to="look" replace />} />
         <Route path="look" element={<BrandPage />} />

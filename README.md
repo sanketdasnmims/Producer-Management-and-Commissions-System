@@ -18,15 +18,17 @@ Open http://localhost:4000 and choose an app. Then choose a person; the demo nee
 | **Producer portal** | http://localhost:4000/portal/     | Producers and agencies |
 | **Operations**      | http://localhost:4000/operations/ | The carrier            |
 
-Operations people see two views in each app, at the top of the page: **Configuration** to set it up, and **Production preview** to use it or see it as producers do.
+Operations people see two views in each app, at the top of the menu: **Configuration** to set it up, and **Production preview** to use it or see it as producers do.
 
 Good first steps:
 
 1. **Operations, as Grace Kim.** Open **Life heaped** to see the plan as a picture with a real calculation running through it. Change a rate, then use **Try it** to compare pay today and with your change.
-2. **Ask AI**, in Operations. Type: _Raise Life level by 1 point for all levels from 2026-11-01; set the minimum payment to $50_. Watch it work the screens, see who is affected, go live, then undo.
+2. **Ask AI**, in Operations. Type: _Raise Life level by 1 point for all levels from 2027-02-01; set the minimum payment to $50_. Watch it work the screens, see who is affected, go live, then undo.
 3. **Portal, as Grace Kim.** Change the color, reorder the home page or add an onboarding question. The preview follows as you type. Publish when it is right.
 4. **Portal, as Sam Rivera.** See the next payment, open a line to see how it was worked out, and question it.
-5. **Payment run.** Prepare one as Grace, then approve and pay it as Alex. Grace cannot approve her own.
+5. **A producer record**, in Production preview. Open Priya Natarajan and go through the tabs. Under **Compliance**, open the simulator, let a Texas license lapse and see what follows.
+6. **Onboarding.** Invite a producer, open their link, apply, and follow it on the application page.
+7. **Payment run.** Prepare one as Grace, then approve and pay it as Alex. Grace cannot approve her own.
 
 New producers apply at `/portal/apply/northfield`. The last digit of the NPN picks the case: 7 has a background finding, 8 a regulatory action, 9 is unknown.
 
@@ -56,6 +58,10 @@ npm run check             # format, lint, types, tests, build
 
 `npm test` starts its own PostgreSQL. Set `TEST_DATABASE_URL` to use another server.
 
+### Send data in
+
+Under **Configuration, Connections**, make a key for your policy or billing system. It sends policies to `POST /api/v1/policies` and events to `POST /api/v1/events`, with the key as a bearer token. `/api/v1/openapi.json` describes both. CSV files go in under **Data, Import a file**.
+
 ## Run it for real
 
 ```sh
@@ -70,7 +76,7 @@ docker compose exec -e ADMIN_PASSWORD app node apps/api/dist/cli/create-carrier.
   --slug acme --name "Acme Life" --admin "Pat Lee" --email pat@acme.com
 ```
 
-Add more people the same way. A payment run needs two operations people. For a producer or agency, add `--npn` to link the sign-in to their record.
+Add more people the same way. A payment run needs two operations people. For a producer or agency, add `--npn` to link the sign-in to their record. Add `--sensitive` for someone in operations who may open W-9s, voided checks and background findings.
 
 ```sh
 docker compose exec -e USER_PASSWORD app node apps/api/dist/cli/add-user.js \
@@ -81,7 +87,9 @@ A new carrier starts empty. In Operations, under Configuration, add products, pl
 
 Serve it over HTTPS. The sign-in cookie is not sent over plain HTTP in production.
 
-NIPR, background screening and bank payments are **sample stand-ins** that send nothing. Real ones implement the interfaces in [`apps/api/src/ports/registry.ts`](apps/api/src/ports/registry.ts).
+Keep `FILE_KEY` safe and backed up apart from the database. Without it, stored documents cannot be opened.
+
+NIPR, state filings, background screening, email and bank payments are **sample stand-ins** that send nothing. Real ones implement the interfaces in [`apps/api/src/ports/registry.ts`](apps/api/src/ports/registry.ts).
 
 ## AI
 

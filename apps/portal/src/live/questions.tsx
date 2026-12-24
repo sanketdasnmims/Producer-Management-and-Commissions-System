@@ -54,7 +54,8 @@ export const QuestionPage = () => {
         return (
           <Page
             title={dispute.policyNumber ? `Question about ${dispute.policyNumber}` : 'Question'}
-            actions={<DisputeStatus dispute={dispute} />}
+            back={{ to: '/questions', label: 'questions' }}
+            tags={<DisputeStatus dispute={dispute} />}
           >
             <Conversation dispute={dispute} />
             <form

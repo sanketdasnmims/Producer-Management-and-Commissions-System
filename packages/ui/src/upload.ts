@@ -1,3 +1,11 @@
+const TYPES: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  csv: 'text/csv',
+};
+
 /** Reads a chosen file into the shape the document reader expects. */
 export const readUpload = async (
   file: File,
@@ -8,11 +16,7 @@ export const readUpload = async (
   const lower = file.name.toLowerCase();
   return {
     name: file.name,
-    mediaType: lower.endsWith('.pdf')
-      ? 'application/pdf'
-      : lower.endsWith('.csv')
-        ? 'text/csv'
-        : 'text/plain',
+    mediaType: TYPES[/\.(\w+)$/.exec(lower)?.[1] ?? ''] ?? 'text/plain',
     base64: btoa(binary),
   };
 };

@@ -162,3 +162,16 @@ export const finalizeProgram = async (ctx: Ctx, programId: string): Promise<{ pa
   });
   return { paid: winners.length };
 };
+
+/** Where one producer stands in every program that is still open. */
+export const openStandings = async (
+  ctx: Ctx,
+  party: { readonly id: string; readonly name: string },
+) => {
+  const standings = [];
+  for (const program of (await listPrograms(ctx)).filter((item) => !item.finalizedOn)) {
+    const standing = await standingFor(ctx, program, party);
+    standings.push({ ...standing, payout: standing.payout.toFixed(2) });
+  }
+  return standings;
+};

@@ -33,13 +33,41 @@ interface Certificate {
 
 const storeKey = (slug: string): string => `application-${slug}`;
 
+interface Invited {
+  readonly token: string;
+  readonly name: string;
+  readonly email: string;
+}
+
+/** The secret part of the link sits after the #, which browsers never send to a server. */
+const useInvitation = (slug: string) => {
+  const [token] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1)).get('invite') ?? '',
+  );
+  return useQuery({
+    queryKey: ['invitation', token],
+    enabled: token !== '',
+    queryFn: async (): Promise<Invited> => ({
+      token,
+      ...(await api<{ name: string; email: string }>(
+        'GET',
+        `/public/${slug}/invitation`,
+        undefined,
+        { 'x-invitation': token },
+      )),
+    }),
+  });
+};
+
 const StartForm = ({
   slug,
   lines,
+  invited,
   started,
 }: {
   readonly slug: string;
   readonly lines: ProductLine[];
+  readonly invited: Invited | null;
   readonly started: (token: string) => void;
 }) => {
   const begin = useMutation({
@@ -62,6 +90,7 @@ const StartForm = ({
             .split(/[\s,]+/)
             .filter(Boolean),
           lines: form.getAll('lines'),
+          ...(invited ? { invitation: invited.token } : {}),
         });
       }}
     >
@@ -72,10 +101,22 @@ const StartForm = ({
         <input name="npn" inputMode="numeric" pattern="\d{5,10}" required />
       </Field>
       <Field label="Full name">
-        <input name="name" autoComplete="name" required minLength={2} />
+        <input
+          name="name"
+          autoComplete="name"
+          required
+          minLength={2}
+          defaultValue={invited?.name}
+        />
       </Field>
       <Field label="Email">
-        <input name="email" type="email" autoComplete="email" required />
+        <input
+          name="email"
+          type="email"
+          autoComplete="email"
+          required
+          defaultValue={invited?.email}
+        />
       </Field>
       <Field label="States you want to sell in" hint="Two-letter codes, such as TX, OH.">
         <input name="states" required />
@@ -331,6 +372,7 @@ export const ApplyPage = () => {
     queryKey: ['carrier', slug],
     queryFn: () => get<Carrier>(`/public/${slug}`),
   });
+  const invitation = useInvitation(slug);
   const started = (value: string): void => {
     try {
       sessionStorage.setItem(storeKey(slug), value);
@@ -359,7 +401,17 @@ export const ApplyPage = () => {
           {token ? (
             <Progress slug={slug} token={token} />
           ) : (
-            <StartForm slug={slug} lines={data.lines} started={started} />
+            <>
+              <Problem error={invitation.error} />
+              {invitation.isFetching ? null : (
+                <StartForm
+                  slug={slug}
+                  lines={data.lines}
+                  invited={invitation.data ?? null}
+                  started={started}
+                />
+              )}
+            </>
           )}
           {data.support.email || data.support.phone ? (
             <p className="quiet">

@@ -6,7 +6,7 @@ import { getLine, listAdvances, listLines } from '../../modules/commissions.js';
 import type { Ctx } from '../../modules/context.js';
 import { getDispute, listDisputes, raiseDispute, replyAsProducer } from '../../modules/disputes.js';
 import { loadLinks } from '../../modules/hierarchy.js';
-import { listPrograms, standingFor } from '../../modules/incentives.js';
+import { openStandings } from '../../modules/incentives.js';
 import { getProducer } from '../../modules/producers.js';
 import { listPayments, nextPay } from '../../modules/runs.js';
 import { listExpiries } from '../../modules/sync.js';
@@ -35,10 +35,6 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
         id,
       ]);
       if (!party) throw notFound('That producer');
-      const standings = [];
-      for (const program of (await listPrograms(ctx)).filter((item) => !item.finalizedOn)) {
-        standings.push(await standingFor(ctx, program, { id, name: party.name }));
-      }
       const expiring = (await listExpiries(ctx, { partyId: id })).filter(
         (item, index, all) =>
           item.kind !== 'APPOINTMENT' &&
@@ -49,10 +45,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
         name: party.name,
         pay: await nextPay(ctx, id),
         clearance: await clearanceMap(ctx, id),
-        standings: standings.map((standing) => ({
-          ...standing,
-          payout: standing.payout.toFixed(2),
-        })),
+        standings: await openStandings(ctx, { id, name: party.name }),
         expiring,
         payments: (await listPayments(ctx, { partyId: id }))
           .slice(0, 5)

@@ -1,8 +1,14 @@
-import { Frame, Panel, type PortalSettings, Questions } from '@pmc/ui';
+import { Frame, Icon, type IconName, Panel, type PortalSettings, Questions } from '@pmc/ui';
 import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
 import { ProducerHome } from './live/home.js';
-import { BusinessPage, CredentialsPage, TeamPage } from './live/pages.js';
+import {
+  BusinessPage,
+  CredentialsPage,
+  DetailsPage,
+  DocumentsPage,
+  TeamPage,
+} from './live/pages.js';
 import { PayPage } from './live/pay.js';
 import { QuestionPage, QuestionsPage } from './live/questions.js';
 import { SettingsProvider } from './settings.js';
@@ -13,6 +19,18 @@ const PAGES: Record<string, ReactNode> = {
   credentials: <CredentialsPage />,
   team: <TeamPage />,
   questions: <QuestionsPage />,
+  documents: <DocumentsPage />,
+  details: <DetailsPage />,
+};
+const ICONS: Record<string, IconName> = {
+  home: 'home',
+  pay: 'money',
+  business: 'file',
+  credentials: 'shield',
+  documents: 'note',
+  team: 'people',
+  questions: 'mail',
+  details: 'gear',
 };
 
 /** The producer portal itself. Live and preview both render this, so they cannot drift apart. */
@@ -30,6 +48,7 @@ export const PortalPages = ({
     <SettingsProvider value={settings}>
       <Frame
         name={settings.brand.displayName}
+        place="Producer portal"
         color={settings.brand.color}
         bare={preview}
         groups={[
@@ -37,6 +56,7 @@ export const PortalPages = ({
             links: pages.map((page) => ({
               to: page.key === 'home' ? '/' : `/${page.key}`,
               label: page.label,
+              ...(ICONS[page.key] ? { icon: ICONS[page.key] as IconName } : {}),
             })),
           },
         ]}
@@ -48,6 +68,7 @@ export const PortalPages = ({
               aria-expanded={asking}
               onClick={() => setAsking(!asking)}
             >
+              <Icon name="spark" />
               Ask AI
             </button>
           ) : null

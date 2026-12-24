@@ -2,6 +2,7 @@ import { dec, formatMoney } from '@pmc/domain';
 import {
   type ClearanceCell,
   ClearanceMap,
+  DOCUMENT_NAMES,
   Load,
   Money,
   MonthBars,
@@ -24,7 +25,12 @@ interface Home {
   readonly pay: NextPay;
   readonly clearance: ClearanceCell[];
   readonly standings: Standing[];
-  readonly expiring: { readonly state: string; readonly expiresOn: string }[];
+  readonly expiring: {
+    readonly kind: 'LICENSE' | 'INSURANCE' | 'DOCUMENT';
+    readonly state: string | null;
+    readonly detail: string;
+    readonly expiresOn: string;
+  }[];
   readonly payments: Payment[];
   readonly production: { readonly month: string; readonly premium: string }[];
 }
@@ -58,20 +64,31 @@ const NextPayment = ({ pay }: { readonly pay: NextPay }) => (
       <p className="quiet small">{formatMoney(pay.owed)} of advances is still to repay.</p>
     )}
     <p>
-      <Link to="/pay">See every line</Link>
+      <Link to="/pay?show=lines">See every line</Link>
     </p>
   </div>
 );
+
+const expiringName = (item: Home['expiring'][number]): string =>
+  item.kind === 'LICENSE'
+    ? `${item.state ?? ''} license`
+    : item.kind === 'INSURANCE'
+      ? 'E&O cover'
+      : (DOCUMENT_NAMES[item.detail] ?? 'document');
 
 /** Each piece can be moved, renamed or hidden in the portal's Configuration view. */
 const widgets: Record<string, (home: Home) => ReactNode> = {
   alerts: (home) =>
     home.expiring.length === 0
       ? null
-      : home.expiring.map((license) => (
-          <p key={license.state} className="note hold">
-            Your {license.state} license expires on {showDate(license.expiresOn)}. Renew it to keep
-            selling there.
+      : home.expiring.map((item) => (
+          <p key={`${item.kind}${item.state ?? item.detail}`} className="note hold">
+            Your {expiringName(item)} ends on {showDate(item.expiresOn)}.{' '}
+            {item.kind === 'LICENSE' ? (
+              'Renew it to keep selling there.'
+            ) : (
+              <Link to="/documents">Add the new one</Link>
+            )}
           </p>
         )),
   nextPay: (home) => <NextPayment pay={home.pay} />,

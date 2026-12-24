@@ -40,24 +40,32 @@ A lint rule stops `domain` importing from anything else.
 
 ## 3. Modules in the API
 
-| Module          | Owns                                           | Requirements            |
-| --------------- | ---------------------------------------------- | ----------------------- |
-| `identity`      | Sign-in, sessions, two roles                   | NFR-10, NFR-11          |
-| `producers`     | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
-| `onboarding`    | Cases and their steps                          | ONB                     |
-| `appointments`  | Filing rules and status                        | APT                     |
-| `hierarchy`     | Dated links, moves, previews                   | HIE                     |
-| `sales`         | Policies, sellers, premium events              | TXN, SPL                |
-| `commissions`   | Lines, advances, chargebacks, recalculation    | CAL, ADV, CHB           |
-| `incentives`    | Programs and results                           | INC                     |
-| `runs`          | Runs, payments, statements                     | PAY                     |
-| `disputes`      | Questions, answers, hand-off                   | DSP                     |
-| `workitems`     | The in-basket                                  | INB                     |
-| `portal`        | Portal settings: draft, publish, versions      | POR, CFG                |
-| `what-if`       | Pretend sales paid by the real calculator      | RAT                     |
-| `configuration` | Rates, parameters, change sets                 | RAT, CFG                |
-| `ai`            | Agent, assistant, document reading             | AI, CHT, AGT            |
-| `audit`         | Append-only history                            | NFR-12                  |
+| Module                | Owns                                           | Requirements            |
+| --------------------- | ---------------------------------------------- | ----------------------- |
+| `identity`            | Sign-in, sessions, two roles                   | NFR-10, NFR-11          |
+| `producers`           | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
+| `onboarding`          | Cases and their steps                          | ONB                     |
+| `appointments`        | Filing rules and status                        | APT                     |
+| `hierarchy`           | Dated links, moves, previews                   | HIE                     |
+| `sales`               | Policies, sellers, premium events              | TXN, SPL                |
+| `commissions`         | Lines, advances, chargebacks, recalculation    | CAL, ADV, CHB           |
+| `incentives`          | Programs and results                           | INC                     |
+| `runs`                | Runs, payments, statements                     | PAY                     |
+| `disputes`            | Questions, answers, hand-off                   | DSP                     |
+| `workitems`           | The in-basket                                  | INB                     |
+| `sync`                | License checks, daily job, expiries            | LIC                     |
+| `documents`           | Encrypted files and who may open them          | ONB                     |
+| `people`              | Contact, bank, education, access               | TRN, BNK, POR           |
+| `messages`            | Emails and notes                               | ONB                     |
+| `statements`          | Statements, year-end totals                    | PAY                     |
+| `imports`, `api-keys` | CSV files and other systems                    | TXN                     |
+| `scenarios`           | Past periods under other terms                 | RAT                     |
+| `records`, `reports`  | What pages and reports read                    | REP, UX                 |
+| `portal`              | Portal settings: draft, publish, versions      | POR, CFG                |
+| `what-if`             | Pretend sales paid by the real calculator      | RAT                     |
+| `configuration`       | Rates, parameters, change sets                 | RAT, CFG                |
+| `ai`                  | Agent, assistant, document reading             | AI, CHT, AGT            |
+| `audit`               | Append-only history                            | NFR-12                  |
 
 A module calls another through its service, never its tables.
 
@@ -107,21 +115,30 @@ AI never produces an amount or an eligibility result. Text from documents is pas
 
 ## 7. Security
 
-| Threat              | Control                                                                     |
-| ------------------- | --------------------------------------------------------------------------- |
-| Cross-tenant access | Row-level security, plus tests that try it                                  |
-| Stolen session      | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life |
-| Cross-site request  | SameSite=Strict and an Origin check on writes                               |
-| Password theft      | scrypt with a salt per user; sign-in rate limit                             |
-| Injection           | Parameterized SQL only; every input validated by schema                     |
-| Prompt injection    | Fixed tools, user rights, documents as data, suspicious text reported       |
-| Payment fraud       | Two people per run, bank-change hold, sanctions check                       |
+| Threat              | Control                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Cross-tenant access | Row-level security, plus tests that try it                                                                   |
+| Stolen session      | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life                                  |
+| Cross-site request  | SameSite=Strict and an Origin check on writes                                                                |
+| Password theft      | scrypt with a salt per user; sign-in rate limit                                                              |
+| Injection           | Parameterized SQL only; every input validated by schema                                                      |
+| Prompt injection    | Fixed tools, user rights, documents as data, suspicious text reported                                        |
+| Leaked document     | Files encrypted with a key outside the database; a separate right for sensitive ones; every opening recorded |
+| Leaked bank number  | Never stored: the provider keeps it, the database keeps four digits                                          |
+| Stolen system key   | Only a hash is kept; it can record policies and events, nothing else; it can be switched off                 |
+| Payment fraud       | Two people per run, bank-change hold, sanctions check                                                        |
 
-## 8. Running it
+## 8. Outside services
+
+Each outside service is an interface in `apps/api/src/ports/registry.ts`: licenses, state filings, screening, bank accounts, email, payment files and file storage. Today a simulator implements them all, and screens label what it answers. A real connection is a new implementation of the same interface, written from that provider's own documents and access.
+
+## 9. Running it
 
 Node 22 and PostgreSQL. Without a `DATABASE_URL`, the app starts the PostgreSQL that comes with it ([ADR-006](adr/006-one-database-engine.md)). [DATA_MODEL.md](DATA_MODEL.md) describes the tables.
 
-## 9. Coding standards
+A daily job checks licenses, collects state answers and sends expiry emails. The app looks every hour and runs it once per carrier per day.
+
+## 10. Coding standards
 
 - TypeScript strict, with unchecked index access and exact optional types on. No `any`.
 - Validate at the edge with Zod; trust types inside.

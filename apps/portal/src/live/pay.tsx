@@ -5,8 +5,10 @@ import {
   Load,
   Money,
   Page,
+  Pills,
   Problem,
   Section,
+  StatementDrawer,
   Table,
   Tag,
   Trace,
@@ -20,7 +22,7 @@ import {
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
 const LineDrawer = ({ line, close }: { readonly line: Line; readonly close: () => void }) => {
   const client = useQueryClient();
@@ -78,6 +80,13 @@ const LineDrawer = ({ line, close }: { readonly line: Line; readonly close: () =
   );
 };
 
+interface AdvanceStep {
+  readonly date: string;
+  readonly what: string;
+  readonly amount: string;
+  readonly balance: string;
+}
+
 const STATEMENT: Record<string, (row: Payment) => ReactNode> = {
   opening: (row) => <Money value={row.openingBalance} />,
   activity: (row) => <Money value={row.activity} />,
@@ -90,52 +99,97 @@ const STATEMENT: Record<string, (row: Payment) => ReactNode> = {
   note: (row) => row.holdReason ?? '',
 };
 
+const SHOWS = [
+  { key: 'statements', label: 'Statements' },
+  { key: 'lines', label: 'Every line' },
+  { key: 'advances', label: 'Advances' },
+] as const;
+
 export const PayPage = () => {
+  const [params, setParams] = useSearchParams();
+  const show = SHOWS.find((item) => item.key === params.get('show'))?.key ?? 'statements';
   const [open, setOpen] = useState<Line | null>(null);
+  const [statementId, setStatement] = useState<string | null>(null);
+  const [advance, setAdvance] = useState<Advance | null>(null);
   const title = usePageLabel('pay');
   const { statement } = useSettings();
   return (
     <Page title={title}>
-      <Load<Line[]> path="/me/lines">
-        {(lines) => (
-          <Section title="Every line">
-            <Table
-              label="Commission lines"
-              empty="Your first commission will show here after your first sale."
-              rows={lines}
-              rowKey={(line) => line.id}
-              open={setOpen}
-              columns={[
-                { name: 'Policy', show: (line) => line.policyNumber ?? 'No policy' },
-                { name: 'What', show: (line) => kindName(line.kind) },
-                { name: 'Product', show: (line) => line.product },
-                { name: 'Earned', show: (line) => showDate(line.earnedOn) },
-                {
-                  name: 'Status',
-                  show: (line) =>
-                    line.holdReason ? (
-                      <Tag tone="wait">Held</Tag>
-                    ) : line.runId ? (
-                      <Tag tone="good">In a payment</Tag>
-                    ) : (
-                      <Tag tone="plain">Next payment</Tag>
-                    ),
-                },
-                { name: 'Amount', number: true, show: (line) => <Money value={line.amount} /> },
-              ]}
-            />
-          </Section>
-        )}
-      </Load>
-      <Load<Advance[]> path="/me/advances">
-        {(advances) =>
-          advances.length > 0 ? (
+      <Pills
+        label="Show"
+        value={show}
+        choose={(key) => setParams({ show: key }, { replace: true })}
+        options={SHOWS}
+      />
+      {show === 'statements' ? (
+        <Load<Payment[]> path="/me/statements">
+          {(statements) => (
+            <Section title="Statements">
+              <Table
+                label="Statements"
+                empty="Your first statement appears after your first payment."
+                rows={statements}
+                rowKey={(row) => row.id}
+                open={(row) => setStatement(row.id)}
+                columns={[
+                  { name: 'Period to', show: (row) => showDate(row.periodEnd) },
+                  ...statement.columns
+                    .filter((column) => column.visible)
+                    .map((column) => ({
+                      name: column.label,
+                      number: column.key !== 'note',
+                      show: STATEMENT[column.key] ?? (() => null),
+                    })),
+                ]}
+              />
+              {statement.footnote ? <p className="quiet small">{statement.footnote}</p> : null}
+            </Section>
+          )}
+        </Load>
+      ) : null}
+      {show === 'lines' ? (
+        <Load<Line[]> path="/me/lines">
+          {(lines) => (
+            <Section title="Every line">
+              <Table
+                label="Commission lines"
+                empty="Your first commission will show here after your first sale."
+                rows={lines}
+                rowKey={(line) => line.id}
+                open={setOpen}
+                columns={[
+                  { name: 'Policy', show: (line) => line.policyNumber ?? 'No policy' },
+                  { name: 'What', show: (line) => kindName(line.kind) },
+                  { name: 'Product', show: (line) => line.product },
+                  { name: 'Earned', show: (line) => showDate(line.earnedOn) },
+                  {
+                    name: 'Status',
+                    show: (line) =>
+                      line.holdReason ? (
+                        <Tag tone="wait">Held</Tag>
+                      ) : line.runId ? (
+                        <Tag tone="good">In a payment</Tag>
+                      ) : (
+                        <Tag tone="plain">Next payment</Tag>
+                      ),
+                  },
+                  { name: 'Amount', number: true, show: (line) => <Money value={line.amount} /> },
+                ]}
+              />
+            </Section>
+          )}
+        </Load>
+      ) : null}
+      {show === 'advances' ? (
+        <Load<Advance[]> path="/me/advances">
+          {(advances) => (
             <Section title="Advances still to repay">
               <Table
                 label="Advances"
-                empty=""
+                empty="You owe no advances."
                 rows={advances}
-                rowKey={(advance) => advance.id}
+                rowKey={(item) => item.id}
+                open={setAdvance}
                 columns={[
                   { name: 'Policy', show: (item) => item.policyNumber },
                   {
@@ -158,32 +212,43 @@ export const PayPage = () => {
                 ]}
               />
             </Section>
-          ) : null
-        }
-      </Load>
-      <Load<Payment[]> path="/me/statements">
-        {(statements) => (
-          <Section title="Statements">
-            <Table
-              label="Statements"
-              empty="Your first statement appears after your first payment."
-              rows={statements}
-              rowKey={(row) => row.id}
-              columns={[
-                { name: 'Period to', show: (row) => showDate(row.periodEnd) },
-                ...statement.columns
-                  .filter((column) => column.visible)
-                  .map((column) => ({
-                    name: column.label,
-                    number: column.key !== 'note',
-                    show: STATEMENT[column.key] ?? (() => null),
-                  })),
-              ]}
-            />
-            {statement.footnote ? <p className="quiet small">{statement.footnote}</p> : null}
-          </Section>
-        )}
-      </Load>
+          )}
+        </Load>
+      ) : null}
+      {statementId ? (
+        <StatementDrawer
+          path={`/me/statements/${statementId}`}
+          close={() => setStatement(null)}
+          ask={(line) => {
+            setStatement(null);
+            setOpen(line);
+          }}
+        />
+      ) : null}
+      {advance ? (
+        <Drawer title={`Advance on ${advance.policyNumber}`} close={() => setAdvance(null)}>
+          <Load<AdvanceStep[]> path={`/me/advances/${advance.id}/history`}>
+            {(steps) => (
+              <Table
+                label="History of this advance"
+                empty="No steps yet."
+                rows={steps.map((step, index) => ({ ...step, key: String(index) }))}
+                rowKey={(step) => step.key}
+                columns={[
+                  { name: 'Date', show: (step) => showDate(step.date) },
+                  { name: 'What', show: (step) => step.what },
+                  { name: 'Amount', number: true, show: (step) => <Money value={step.amount} /> },
+                  {
+                    name: 'Owed after',
+                    number: true,
+                    show: (step) => <Money value={step.balance} />,
+                  },
+                ]}
+              />
+            )}
+          </Load>
+        </Drawer>
+      ) : null}
       {open ? <LineDrawer line={open} close={() => setOpen(null)} /> : null}
     </Page>
   );

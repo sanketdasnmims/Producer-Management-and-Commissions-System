@@ -1,9 +1,11 @@
 import {
   ApiError,
   Frame,
+  Icon,
   type NavGroup,
   Panel,
   Questions,
+  SearchBox,
   SessionGate,
   ToastProvider,
   type WorkItem,
@@ -17,19 +19,27 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
+import { AccessPage, ConnectionsPage } from './configuration/access.js';
 import { ChangePage, ChangesPage, HistoryPage } from './configuration/changes.js';
 import { DraftProvider } from './configuration/draft.js';
 import { PlanPage, PlansPage } from './configuration/plans.js';
 import { LimitsPage, ProductsPage, ProgramsPage, RulesPage } from './configuration/rules.js';
 import './operations.css';
-import { AdvancesPage } from './preview/advances.js';
-import { DashboardPage } from './preview/dashboard.js';
+import { DebtPage, HeldPage, PayeesPage } from './preview/balances.js';
+import { DocumentsPage, EducationPage, ExpiringPage } from './preview/credentials.js';
+import { DailyPage, ImportPage } from './preview/data.js';
+import { FilingsPage } from './preview/filings.js';
 import { HierarchyPage } from './preview/hierarchy.js';
-import { DisputePage, DisputesPage, RunPage, RunsPage } from './preview/money.js';
-import { OnboardingPage } from './preview/onboarding.js';
+import { HomePage } from './preview/home.js';
+import { DisputePage, DisputesPage, LedgerPage, RunPage, RunsPage } from './preview/money.js';
+import { ApplicationPage, OnboardingPage } from './preview/onboarding.js';
 import { PoliciesPage } from './preview/policies.js';
+import { PolicyPage } from './preview/policy.js';
 import { ProducerPage } from './preview/producer.js';
 import { ProducersPage } from './preview/producers.js';
+import { InsightsPage, ReportPage, ReportsPage } from './preview/reports.js';
+import { ScenarioPage, ScenariosPage } from './preview/scenarios.js';
+import { UnmatchedPage } from './preview/unmatched.js';
 import { TasksPage } from './preview/work.js';
 
 configureApi({ app: 'operations' });
@@ -47,6 +57,7 @@ const client = new QueryClient({
 const CONFIGURATION: readonly NavGroup[] = [
   {
     title: 'Pay',
+    icon: 'money',
     links: [
       { to: '/configuration/plans', label: 'Commission plans' },
       { to: '/configuration/programs', label: 'Bonus programs' },
@@ -55,6 +66,7 @@ const CONFIGURATION: readonly NavGroup[] = [
   },
   {
     title: 'Rules',
+    icon: 'shield',
     links: [
       { to: '/configuration/rules', label: 'Selling rules' },
       { to: '/configuration/limits', label: 'Limits' },
@@ -62,9 +74,12 @@ const CONFIGURATION: readonly NavGroup[] = [
   },
   {
     title: 'Control',
+    icon: 'gear',
     links: [
       { to: '/configuration/changes', label: 'Changes' },
       { to: '/configuration/history', label: 'History' },
+      { to: '/configuration/access', label: 'Access' },
+      { to: '/configuration/connections', label: 'Connections' },
     ],
   },
 ];
@@ -72,28 +87,64 @@ const CONFIGURATION: readonly NavGroup[] = [
 const production = (tasks: number): readonly NavGroup[] => [
   {
     links: [
-      { to: '/production/home', label: 'Home' },
-      { to: '/production/tasks', label: 'Tasks', count: tasks },
+      { to: '/production/home', label: 'Home', icon: 'home' },
+      { to: '/production/tasks', label: 'Tasks', icon: 'tasks', count: tasks },
     ],
   },
   {
     title: 'Producers',
+    icon: 'people',
     links: [
       { to: '/production/producers', label: 'All producers' },
       { to: '/production/onboarding', label: 'Onboarding' },
       { to: '/production/hierarchy', label: 'Hierarchy' },
+      { to: '/production/filings', label: 'State filings' },
+      { to: '/production/expiring', label: 'Expiring soon' },
+      { to: '/production/education', label: 'Education' },
+      { to: '/production/documents', label: 'Documents' },
+    ],
+  },
+  { links: [{ to: '/production/policies', label: 'Policies', icon: 'file' }] },
+  {
+    title: 'Compensation',
+    icon: 'money',
+    links: [
+      { to: '/production/runs', label: 'Payment runs' },
+      { to: '/production/held', label: 'Held commission' },
+      { to: '/production/debt', label: 'Debt' },
+      { to: '/production/payees', label: 'Payees' },
+      { to: '/production/questions', label: 'Pay questions' },
+      { to: '/production/ledger', label: 'Ledger' },
     ],
   },
   {
-    title: 'Pay',
+    title: 'Insights',
+    icon: 'chart',
     links: [
-      { to: '/production/policies', label: 'Policies' },
-      { to: '/production/runs', label: 'Payment runs' },
-      { to: '/production/advances', label: 'Advances' },
-      { to: '/production/questions', label: 'Pay questions' },
+      { to: '/production/insights', label: 'Overview' },
+      { to: '/production/reports', label: 'Reports' },
+      { to: '/production/scenarios', label: 'Scenarios' },
+    ],
+  },
+  {
+    title: 'Data',
+    icon: 'data',
+    links: [
+      { to: '/production/import', label: 'Import a file' },
+      { to: '/production/unmatched', label: 'Unmatched events' },
+      { to: '/production/daily', label: 'Daily checks' },
     ],
   },
 ];
+
+/** Search offers every page of both views, whichever one you are in. */
+const PAGES = [...production(0), ...CONFIGURATION].flatMap((group) => group.links);
+const FOUND: Record<string, (id: string) => string> = {
+  PRODUCER: (id) => `/production/producers/${id}`,
+  POLICY: (id) => `/production/policies/${id}`,
+  APPLICATION: (id) => `/production/onboarding/${id}`,
+  PLAN: (id) => `/configuration/plans/${encodeURIComponent(id)}`,
+};
 
 const Operations = () => {
   const session = useSession();
@@ -110,7 +161,14 @@ const Operations = () => {
         <p className="sample">Demo with fictional carriers and people. Nothing is sent or paid.</p>
       ) : null}
       <Frame
-        name={`${session.tenant.name} operations`}
+        name={session.tenant.name}
+        place="Operations"
+        search={
+          <SearchBox
+            pages={PAGES}
+            toPath={(found) => FOUND[found.kind]?.(found.id) ?? '/production/home'}
+          />
+        }
         views={[
           { label: 'Configuration', to: '/configuration' },
           { label: 'Production preview', to: '/production' },
@@ -118,17 +176,18 @@ const Operations = () => {
         groups={configuring ? CONFIGURATION : production(tasks?.length ?? 0)}
         tools={
           <>
-            <a className="button text" href="/portal/">
-              Open portal
-            </a>
             <button
               type="button"
               className="button"
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
+              <Icon name="spark" />
               Ask AI
             </button>
+            <a className="button text" href="/portal/">
+              Open portal
+            </a>
           </>
         }
         panel={
@@ -166,21 +225,40 @@ const Operations = () => {
             <Route path="changes" element={<ChangesPage />} />
             <Route path="changes/:id" element={<ChangePage />} />
             <Route path="history" element={<HistoryPage />} />
+            <Route path="access" element={<AccessPage />} />
+            <Route path="connections" element={<ConnectionsPage />} />
           </Route>
           <Route path="production">
             <Route index element={<Navigate to="home" replace />} />
-            <Route path="home" element={<DashboardPage />} />
+            <Route path="home" element={<HomePage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="producers" element={<ProducersPage />} />
-            <Route path="producers/:id/:tab?" element={<ProducerPage />} />
+            <Route path="producers/:id/:tab?/:sub?" element={<ProducerPage />} />
             <Route path="onboarding" element={<OnboardingPage />} />
+            <Route path="onboarding/:id" element={<ApplicationPage />} />
             <Route path="hierarchy" element={<HierarchyPage />} />
+            <Route path="filings" element={<FilingsPage />} />
+            <Route path="expiring" element={<ExpiringPage />} />
+            <Route path="education" element={<EducationPage />} />
+            <Route path="documents" element={<DocumentsPage />} />
             <Route path="policies" element={<PoliciesPage />} />
+            <Route path="policies/:id/:tab?" element={<PolicyPage />} />
             <Route path="runs" element={<RunsPage />} />
             <Route path="runs/:id" element={<RunPage />} />
-            <Route path="advances" element={<AdvancesPage />} />
+            <Route path="held" element={<HeldPage />} />
+            <Route path="debt" element={<DebtPage />} />
+            <Route path="payees" element={<PayeesPage />} />
+            <Route path="ledger" element={<LedgerPage />} />
             <Route path="questions" element={<DisputesPage />} />
             <Route path="questions/:id" element={<DisputePage />} />
+            <Route path="insights" element={<InsightsPage />} />
+            <Route path="reports" element={<ReportsPage />} />
+            <Route path="reports/:name" element={<ReportPage />} />
+            <Route path="scenarios" element={<ScenariosPage />} />
+            <Route path="scenarios/:id" element={<ScenarioPage />} />
+            <Route path="import" element={<ImportPage />} />
+            <Route path="unmatched" element={<UnmatchedPage />} />
+            <Route path="daily" element={<DailyPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/configuration" replace />} />
         </Routes>

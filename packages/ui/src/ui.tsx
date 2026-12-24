@@ -9,7 +9,10 @@ import {
   useRef,
   useState,
 } from 'react';
+import { Link, NavLink } from 'react-router';
 import { get } from './api.js';
+import { showDate } from './format.js';
+import { Icon, type IconName } from './icons.js';
 
 export const Money = ({ value }: { readonly value: Numeric }) => (
   <span className={dec(value).isNegative() && !dec(value).isZero() ? 'debit' : undefined}>
@@ -22,14 +25,25 @@ export const Tag = ({ tone, children }: { readonly tone: Tone; readonly children
   <span className={`tag ${tone}`}>{children}</span>
 );
 
+/** The top of every page: where you are, what it is, and what you can do about it. */
 export const Page = ({
   title,
   lead,
+  back,
+  tags,
+  facts,
+  tabs,
   actions,
   children,
 }: {
   readonly title: string;
   readonly lead?: ReactNode;
+  /** The list this record came from. */
+  readonly back?: { readonly to: string; readonly label: string };
+  readonly tags?: ReactNode;
+  /** The few facts that say which record this is. */
+  readonly facts?: readonly (readonly [label: string, value: ReactNode])[];
+  readonly tabs?: readonly { readonly to: string; readonly label: string }[];
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) => {
@@ -37,35 +51,261 @@ export const Page = ({
     document.title = title;
   }, [title]);
   return (
-    <div className="stack wide">
-      <header className="row between">
-        <div className="stack tight">
-          <h1>{title}</h1>
-          {lead ? <p className="quiet">{lead}</p> : null}
+    <div className="page">
+      <header className={tabs ? 'page-head has-tabs' : 'page-head'}>
+        <div className="page-title">
+          {back ? (
+            <Link to={back.to} className="back" aria-label={`Back to ${back.label}`}>
+              <Icon name="back" />
+            </Link>
+          ) : null}
+          <div className="grow">
+            <div className="row">
+              <h1>{title}</h1>
+              {tags}
+            </div>
+            {facts ? (
+              <dl className="page-facts">
+                {facts.map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            {lead ? <p className="quiet">{lead}</p> : null}
+          </div>
+          {actions ? <div className="row actions">{actions}</div> : null}
         </div>
-        {actions ? <div className="row">{actions}</div> : null}
+        {tabs ? (
+          <nav className="tabs" aria-label={title}>
+            {tabs.map((tab) => (
+              <NavLink key={tab.to} to={tab.to}>
+                {tab.label}
+              </NavLink>
+            ))}
+          </nav>
+        ) : null}
       </header>
-      {children}
+      <div className="page-body">{children}</div>
     </div>
   );
 };
 
+/** A card with a heading. Tables and lists inside it run to its edges. */
 export const Section = ({
   title,
+  icon,
+  about,
   actions,
   children,
 }: {
   readonly title: string;
+  readonly icon?: IconName;
+  readonly about?: ReactNode;
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) => (
-  <section className="stack">
-    <div className="row between">
-      <h2>{title}</h2>
-      {actions}
-    </div>
-    {children}
+  <section className="card">
+    <header>
+      <h2>
+        {icon ? <Icon name={icon} /> : null}
+        {title}
+      </h2>
+      {about ? <span className="quiet small">{about}</span> : null}
+      {actions ? <div className="row actions">{actions}</div> : null}
+    </header>
+    <div className="card-body">{children}</div>
   </section>
+);
+
+/** Labels and values in two columns. An empty value is shown as a dash, never left out in silence. */
+export const Details = ({
+  rows,
+}: {
+  readonly rows: readonly (readonly [label: string, value: ReactNode])[];
+}) => (
+  <dl className="details">
+    {rows.map(([label, value]) => (
+      <div key={label}>
+        <dt>{label}</dt>
+        <dd>{value === null || value === undefined || value === '' ? '–' : value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
+/** One figure with what it means underneath. It opens the page behind it. */
+export const Figure = ({
+  label,
+  value,
+  note,
+  change,
+  goodWhenUp = true,
+  to,
+  children,
+}: {
+  readonly label: string;
+  readonly value: ReactNode;
+  readonly note?: ReactNode;
+  /** Percent against the period before. Null means there is nothing to compare with. */
+  readonly change?: string | null;
+  readonly goodWhenUp?: boolean;
+  readonly to?: string;
+  readonly children?: ReactNode;
+}) => {
+  const up = Number(change) >= 0;
+  const inside = (
+    <>
+      <span className="figure-label">{label}</span>
+      <span className="figure-value">{value}</span>
+      <span className="quiet small">
+        {change ? (
+          <span className={up === goodWhenUp ? 'up' : 'down'}>
+            {up ? 'Up' : 'Down'} {Math.abs(Number(change)).toLocaleString('en-US')}%{' '}
+          </span>
+        ) : null}
+        {note}
+      </span>
+      {children}
+    </>
+  );
+  return to ? (
+    <Link className="figure" to={to}>
+      {inside}
+    </Link>
+  ) : (
+    <div className="figure">{inside}</div>
+  );
+};
+
+/** Choices with how many each holds, to narrow a list. */
+export const Pills = <T extends string>({
+  label,
+  options,
+  value,
+  choose,
+}: {
+  readonly label: string;
+  readonly options: readonly { readonly key: T; readonly label: string; readonly count?: number }[];
+  readonly value: T;
+  readonly choose: (key: T) => void;
+}) => (
+  <div className="pills" role="group" aria-label={label}>
+    {options.map((option) => (
+      <button
+        key={option.key}
+        type="button"
+        aria-pressed={option.key === value}
+        onClick={() => choose(option.key)}
+      >
+        {option.label}
+        {option.count === undefined ? null : <span>{option.count}</span>}
+      </button>
+    ))}
+  </div>
+);
+
+/** A button that opens a short list of actions. */
+export const ActionMenu = ({
+  label,
+  main = false,
+  items,
+}: {
+  readonly label: string;
+  readonly main?: boolean;
+  readonly items: readonly { readonly label: string; readonly act: () => void }[];
+}) => {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event): void => {
+      if (
+        event instanceof KeyboardEvent
+          ? event.key === 'Escape'
+          : !box.current?.contains(event.target as Node)
+      )
+        setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <div className="action-menu" ref={box}>
+      <button
+        type="button"
+        className={`button ${main ? 'main' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+        <Icon name="down" />
+      </button>
+      {open ? (
+        <ul>
+          {items.map((item) => (
+            <li key={item.label}>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  item.act();
+                }}
+              >
+                {item.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+};
+
+/** Stages from left to right, each with the day it was reached. */
+export const Stages = ({
+  stages,
+}: {
+  readonly stages: readonly {
+    readonly key: string;
+    readonly label: string;
+    readonly at: string | null;
+    readonly state: 'DONE' | 'CURRENT' | 'AHEAD';
+  }[];
+}) => (
+  <ol className="stages" tabIndex={0} aria-label="Stages">
+    {stages.map((stage) => (
+      <li
+        key={stage.key}
+        data-state={stage.state}
+        aria-current={stage.state === 'CURRENT' ? 'step' : undefined}
+      >
+        <strong>{stage.label}</strong>
+        <span className="quiet small">
+          {stage.at ? showDate(stage.at) : stage.state === 'CURRENT' ? 'Now' : 'Not reached'}
+        </span>
+      </li>
+    ))}
+  </ol>
+);
+
+export const ExportLink = ({
+  href,
+  children = 'Export',
+}: {
+  readonly href: string;
+  readonly children?: ReactNode;
+}) => (
+  <a className="button" href={`/api${href}`} download>
+    <Icon name="download" />
+    {children}
+  </a>
 );
 
 export interface Column<T> {
@@ -179,12 +419,15 @@ export const Drawer = ({
   close,
   children,
   beside = false,
+  wide = false,
 }: {
   readonly title: string;
   readonly close: () => void;
   readonly children: ReactNode;
   /** Leaves the page usable, so the agent panel stays reachable next to it. */
   readonly beside?: boolean;
+  /** Centered and broad, for a table or a longer form. */
+  readonly wide?: boolean;
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -198,7 +441,7 @@ export const Drawer = ({
     <dialog
       ref={ref}
       aria-label={title}
-      className={beside ? 'beside' : undefined}
+      className={beside ? 'beside' : wide ? 'centered' : undefined}
       onCancel={(event) => {
         event.preventDefault();
         close();

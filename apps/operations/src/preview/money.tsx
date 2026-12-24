@@ -1,12 +1,15 @@
+import { dec } from '@pmc/domain';
 import {
   Conversation,
   DisputeStatus,
+  ExportLink,
   Field,
   Load,
   Money,
   Page,
   Problem,
   Section,
+  StatementDrawer,
   Table,
   Tag,
   api,
@@ -21,7 +24,9 @@ import {
   type Run,
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { Sim } from './parts.js';
 
 const RunTag = ({ status }: { readonly status: Run['status'] }) => (
   <Tag tone={status === 'PAID' ? 'good' : 'wait'}>
@@ -44,6 +49,7 @@ export const RunsPage = () => {
     <Page
       title="Payment runs"
       lead="One person prepares and another approves. Then it can be paid."
+      actions={<ExportLink href="/export/runs" />}
     >
       <form
         className="row"
@@ -100,6 +106,7 @@ interface RunDetail {
 
 export const RunPage = () => {
   const { id = '' } = useParams();
+  const [open, setOpen] = useState<string | null>(null);
   const toast = useToast();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -124,9 +131,10 @@ export const RunPage = () => {
               {run.approvedBy ? `, approved by ${run.approvedBy}` : ''}.
             </>
           }
+          back={{ to: '/production/runs', label: 'payment runs' }}
+          tags={<RunTag status={run.status} />}
           actions={
             <>
-              <RunTag status={run.status} />
               {run.status === 'PREPARED' ? (
                 <button
                   className="button"
@@ -154,19 +162,26 @@ export const RunPage = () => {
                 </button>
               ) : null}
               {run.status === 'PAID' ? (
-                <a className="button" href={`/api/runs/${id}/payment-file`}>
-                  Download payment file
-                </a>
+                <>
+                  <ExportLink href={`/runs/${id}/files/ledger`}>Ledger file</ExportLink>
+                  <ExportLink href={`/runs/${id}/files/payments`}>Payment file</ExportLink>
+                </>
               ) : null}
             </>
           }
         >
           <Problem error={act.error} />
+          {run.status === 'PAID' ? (
+            <p className="quiet small">
+              <Sim /> The files use a sample layout until your bank and ledger formats are set.
+            </p>
+          ) : null}
           <Table
             label="Payments"
             empty="No one has anything to pay in this period."
             rows={payments}
             rowKey={(row) => row.id}
+            open={(row) => setOpen(row.id)}
             columns={[
               { name: 'Producer', show: (row) => row.partyName },
               {
@@ -208,6 +223,9 @@ export const RunPage = () => {
               </tr>
             }
           />
+          {open ? (
+            <StatementDrawer path={`/statements/${open}`} close={() => setOpen(null)} />
+          ) : null}
           {journal.length > 0 ? (
             <Section title="Ledger entries">
               <Table
@@ -286,7 +304,8 @@ export const DisputePage = () => {
       {(dispute) => (
         <Page
           title={`${dispute.partyName} asked about ${dispute.policyNumber ?? 'a payment'}`}
-          actions={<DisputeStatus dispute={dispute} />}
+          back={{ to: '/production/questions', label: 'pay questions' }}
+          tags={<DisputeStatus dispute={dispute} />}
         >
           <Conversation dispute={dispute} />
           {dispute.status === 'WITH_PERSON' ? (
@@ -326,5 +345,88 @@ export const DisputePage = () => {
         </Page>
       )}
     </Load>
+  );
+};
+
+interface LedgerEntry {
+  readonly date: string;
+  readonly account: string;
+  readonly debit: string;
+  readonly credit: string;
+  readonly memo: string;
+}
+
+export const LedgerPage = () => {
+  const { today } = useSession();
+  const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
+  const [to, setTo] = useState(today);
+  const range = `from=${from}&to=${to}`;
+  return (
+    <Page
+      title="Ledger"
+      lead="Every entry from paid runs and write-offs. Entries are only ever added."
+      actions={
+        <>
+          <Field label="From">
+            <input
+              type="date"
+              value={from}
+              max={to}
+              onChange={(event) => event.target.value && setFrom(event.target.value)}
+            />
+          </Field>
+          <Field label="To">
+            <input
+              type="date"
+              value={to}
+              min={from}
+              onChange={(event) => event.target.value && setTo(event.target.value)}
+            />
+          </Field>
+          <ExportLink href={`/ledger/file?${range}`} />
+        </>
+      }
+    >
+      <Load<LedgerEntry[]> path={`/ledger?${range}`}>
+        {(rows) => {
+          const sum = (key: 'debit' | 'credit'): string =>
+            rows.reduce((total, row) => total.plus(row[key]), dec(0)).toFixed(2);
+          return (
+            <Table
+              label="Ledger entries"
+              empty="No entries in this time."
+              rows={rows.map((row, index) => ({ ...row, key: String(index) }))}
+              rowKey={(row) => row.key}
+              columns={[
+                { name: 'Date', show: (row) => showDate(row.date) },
+                { name: 'Account', show: (row) => row.account },
+                { name: 'For', show: (row) => row.memo },
+                {
+                  name: 'Debit',
+                  number: true,
+                  show: (row) => (Number(row.debit) ? <Money value={row.debit} /> : ''),
+                },
+                {
+                  name: 'Credit',
+                  number: true,
+                  show: (row) => (Number(row.credit) ? <Money value={row.credit} /> : ''),
+                },
+              ]}
+              foot={
+                <tr>
+                  <td colSpan={3}>Total</td>
+                  <td className="number">
+                    <Money value={sum('debit')} />
+                  </td>
+                  <td className="number">
+                    <Money value={sum('credit')} />
+                  </td>
+                </tr>
+              }
+            />
+          );
+        }}
+      </Load>
+    </Page>
   );
 };

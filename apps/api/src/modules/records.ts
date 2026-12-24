@@ -12,7 +12,9 @@ import { notFound } from '../http/errors.js';
 import { type LineDetail, listLines } from './commissions.js';
 import { type Ctx, isOperations } from './context.js';
 import { loadLinks } from './hierarchy.js';
+import { openStandings } from './incentives.js';
 import { educationGaps } from './people.js';
+import { listPayments, nextPay } from './runs.js';
 import { listExpiries } from './sync.js';
 
 export interface ChainStep {
@@ -219,7 +221,7 @@ export interface DebtStep {
   readonly balance: string;
 }
 
-/** How one advance was paid out and paid back, with the balance after each step. */
+/** How one advance was paid out and paid back, with what is owed after each step. */
 export const advanceHistory = async (ctx: Ctx, accountId: string): Promise<DebtStep[]> => {
   const [account] = await ctx.tx.query<{
     policy_id: string;
@@ -235,20 +237,20 @@ export const advanceHistory = async (ctx: Ctx, accountId: string): Promise<DebtS
   );
   let balance = dec(0);
   const steps = lines.map((line) => {
-    balance = balance.minus(line.amount);
+    balance = balance.plus(line.amount);
     return {
       date: line.date,
       what: line.kind === 'ADVANCE' ? 'Advance paid' : 'Paid back',
-      amount: dec(line.amount).negated().toFixed(2),
+      amount: line.amount,
       balance: balance.toFixed(2),
     };
   });
   if (!dec(account.written_off).isZero()) {
-    balance = balance.plus(account.written_off);
+    balance = balance.minus(account.written_off);
     steps.push({
       date: ctx.today,
       what: 'Written off',
-      amount: account.written_off,
+      amount: dec(account.written_off).negated().toFixed(2),
       balance: balance.toFixed(2),
     });
   }
@@ -386,7 +388,7 @@ export const homeFigures = async (ctx: Ctx) => {
               coalesce(sum(y.annual_premium * s.credit_pct / 100) FILTER (WHERE y.sale_date <= $1::date - interval '6 months'), 0)::numeric(14,2)::text AS before
        FROM policy y JOIN policy_seller s ON s.policy_id = y.id JOIN party p ON p.id = s.party_id
        WHERE y.sale_date > $1::date - interval '12 months' AND y.sale_date <= $1
-       GROUP BY p.id, p.name ORDER BY 3::numeric DESC LIMIT 6`,
+       GROUP BY p.id, p.name ORDER BY sum(y.annual_premium * s.credit_pct / 100) DESC LIMIT 6`,
       [today],
     ),
     debts: await listDebts(ctx, 8),
@@ -479,4 +481,17 @@ export const search = async (ctx: Ctx, text: string): Promise<Found[]> => {
      UNION ALL (SELECT 'PLAN', code, name, 'Commission plan' FROM commission_plan WHERE name ILIKE $1 OR code ILIKE $1 ORDER BY name LIMIT 4)`,
     [like],
   );
+};
+
+/** One producer's pay: the next payment, every payment before it, and open bonus programs. */
+export const payFor = async (ctx: Ctx, partyId: string) => {
+  const [party] = await ctx.tx.query<{ name: string }>('SELECT name FROM party WHERE id = $1', [
+    partyId,
+  ]);
+  if (!party) throw notFound('That producer');
+  return {
+    next: await nextPay(ctx, partyId),
+    payments: await listPayments(ctx, { partyId }),
+    standings: await openStandings(ctx, { id: partyId, name: party.name }),
+  };
 };

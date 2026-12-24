@@ -138,3 +138,22 @@ export const claimWorkItem = async (ctx: Ctx, id: string): Promise<void> => {
   await ctx.tx.query('UPDATE work_item SET assignee_id = $2 WHERE id = $1', [id, ctx.actor.id]);
   await audit(ctx, { action: 'WORK_CLAIMED', subject: ['work_item', id], summary: 'Claimed' });
 };
+
+/** Tasks that only need someone to look. Every other kind closes when its own work is done. */
+const LOOK_ONLY: readonly WorkItemType[] = ['EVENT_CONFLICT', 'LICENSE_LOST'];
+
+export const finishWorkItem = async (ctx: Ctx, id: string, reason: string): Promise<void> => {
+  const [item] = await ctx.tx.query<ItemRow>(
+    "SELECT * FROM work_item WHERE id = $1 AND status = 'OPEN'",
+    [id],
+  );
+  if (!item) throw notFound('That task');
+  if (!LOOK_ONLY.includes(item.type))
+    throw conflict('Finish the work itself. This task then closes by itself.');
+  await closeWorkItem(ctx, item.type, item.subject_id, reason);
+  await audit(ctx, {
+    action: 'TASK_CLOSED',
+    subject: [item.subject_type, item.subject_id],
+    summary: `${item.title}: ${reason}`,
+  });
+};

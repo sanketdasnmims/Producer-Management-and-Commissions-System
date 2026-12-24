@@ -1,4 +1,10 @@
-import type { EligibilityResult, ProductLine, ProgramOutcome, TraceStep } from '@pmc/domain';
+import type {
+  EligibilityResult,
+  ProductLine,
+  ProgramLevel,
+  ProgramOutcome,
+  TraceStep,
+} from '@pmc/domain';
 
 /** What the API returns. Amounts are strings, so nothing is rounded on the way (ADR-002). */
 export interface Session {
@@ -6,6 +12,8 @@ export interface Session {
   readonly partyId: string | null;
   readonly role: 'PRODUCER' | 'OPERATIONS';
   readonly roleLabel: string;
+  /** May open W-9s, voided checks and background findings. */
+  readonly seesSensitive: boolean;
   readonly tenant: {
     readonly name: string;
     readonly slug: string;
@@ -148,6 +156,34 @@ export interface Producer {
   readonly status: string;
   readonly payFrequency: string;
   readonly bankLast4: string | null;
+  readonly phone: string | null;
+  readonly addressLine: string | null;
+  readonly city: string | null;
+  readonly homeState: string | null;
+  readonly postalCode: string | null;
+  readonly contactBy: 'EMAIL' | 'TEXT' | 'MAIL';
+  readonly bankChangedOn: string | null;
+  readonly payHold: string | null;
+  readonly syncedAt: string | null;
+  readonly syncSource: string | null;
+  readonly syncProblem: string | null;
+  readonly owed: string;
+  readonly since: string | null;
+  readonly education: {
+    readonly state: string;
+    readonly needed: number;
+    readonly done: number;
+    readonly short: number;
+    readonly dueOn: string;
+  }[];
+  readonly courses: {
+    readonly id: string;
+    readonly state: string;
+    readonly course: string;
+    readonly provider: string;
+    readonly hours: number;
+    readonly completedOn: string;
+  }[];
   readonly clearance: ClearanceCell[];
   readonly licenses: {
     readonly id: string;
@@ -163,6 +199,7 @@ export interface Producer {
     readonly lineOfAuthority: string;
     readonly status: string;
     readonly effectiveFrom: string | null;
+    readonly renewsOn: string | null;
     readonly note: string | null;
   }[];
   readonly training: {
@@ -196,7 +233,10 @@ export interface Producer {
     readonly at: string;
     readonly actor: string;
     readonly via: string;
+    readonly action: string;
     readonly summary: string;
+    readonly before: Record<string, unknown> | null;
+    readonly after: Record<string, unknown> | null;
   }[];
 }
 
@@ -234,7 +274,12 @@ export interface Configuration {
     readonly state: string;
     readonly appointmentRule: string;
     readonly filingDays: number;
+    readonly appointmentFee: string | null;
+    readonly renewalFee: string | null;
+    readonly educationHours: number | null;
+    readonly educationMonths: number;
   }[];
+  readonly programs: (Program & { readonly levels: ProgramLevel[] })[];
   readonly trainingRules: {
     readonly id: string;
     readonly productLine: ProductLine;
@@ -354,7 +399,18 @@ export interface PortalState {
 
 export interface OnboardingView {
   readonly id: string;
+  readonly partyId: string;
   readonly status: string;
+  readonly source: 'LINK' | 'INVITATION';
+  readonly ownerId: string | null;
+  readonly owner: string | null;
+  readonly startedAt: string;
+  readonly submittedAt: string | null;
+  readonly decidedAt: string | null;
+  readonly decisionReason: string | null;
+  readonly daysOpen: number;
+  readonly waitingOn: 'PRODUCER' | 'CARRIER' | 'NO_ONE';
+  readonly nextAction: string;
   readonly name: string;
   readonly npn: string;
   readonly states: string[];

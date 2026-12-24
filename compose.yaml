@@ -18,6 +18,7 @@ services:
     environment:
       DATABASE_URL: postgres://pmc:${DB_PASSWORD}@db:5432/pmc
       COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in .env}
+      FILE_KEY: ${FILE_KEY:?Set FILE_KEY in .env}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports: ['4000:4000']
 volumes:

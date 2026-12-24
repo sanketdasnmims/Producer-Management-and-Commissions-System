@@ -18,6 +18,7 @@
     "test": "vitest run",
     "typecheck": "npm run build -w @pmc/domain && npm run typecheck -w @pmc/api && npm run typecheck -w @pmc/ui && npm run typecheck -w @pmc/portal && npm run typecheck -w @pmc/operations",
     "lint": "eslint .",
+    "docs:data-model": "node scripts/data-model.js && prettier --write docs/DATA_MODEL.md",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"

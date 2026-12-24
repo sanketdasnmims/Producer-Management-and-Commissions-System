@@ -1,4 +1,10 @@
-import { type EndReason, type IsoDate, type PremiumEventKind, splitTotalsWhole } from '@pmc/domain';
+import {
+  type EndReason,
+  type IsoDate,
+  type PremiumEventKind,
+  type ProductLine,
+  splitTotalsWhole,
+} from '@pmc/domain';
 import { conflict, invalid, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
 import { requestAppointment } from './appointments.js';
@@ -337,7 +343,7 @@ export const listPolicies = (
   filter: {
     readonly partyIds?: readonly string[];
     readonly search?: string;
-    readonly group?: boolean | undefined;
+    readonly line?: ProductLine | undefined;
     readonly limit?: number;
   },
 ): Promise<PolicySummary[]> =>
@@ -352,7 +358,7 @@ export const listPolicies = (
      WHERE ($1::uuid[] IS NULL OR EXISTS
              (SELECT 1 FROM policy_seller s WHERE s.policy_id = y.id AND s.party_id = ANY($1)))
        AND ($2 = '' OR y.number ILIKE '%' || $2 || '%' OR y.customer ILIKE '%' || $2 || '%')
-       AND ($3::boolean IS NULL OR (d.product_line = 'GROUP') = $3)
+       AND ($3::text IS NULL OR d.product_line = $3)
      ORDER BY y.sale_date DESC, y.number LIMIT $4`,
-    [filter.partyIds ?? null, filter.search ?? '', filter.group ?? null, filter.limit ?? 300],
+    [filter.partyIds ?? null, filter.search ?? '', filter.line ?? null, filter.limit ?? 300],
   );

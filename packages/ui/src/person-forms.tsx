@@ -1,0 +1,123 @@
+import { api } from './api.js';
+import { FormDrawer } from './forms.js';
+import type { Producer } from './types.js';
+import { Field } from './ui.js';
+
+type Person = Pick<
+  Producer,
+  'email' | 'phone' | 'addressLine' | 'city' | 'homeState' | 'postalCode' | 'contactBy' | 'name'
+>;
+
+/** `path` is the producer the change is for: /producers/ID for operations, /me for themselves. */
+interface Props {
+  readonly path: string;
+  readonly person: Person;
+  readonly close: () => void;
+}
+
+export const ContactDrawer = ({ path, person, close }: Props) => (
+  <FormDrawer
+    title="Change contact details"
+    button="Save details"
+    close={close}
+    save={async (form) => {
+      await api('PUT', `${path}/contact`, {
+        email: form.text('email'),
+        phone: form.text('phone'),
+        addressLine: form.text('addressLine'),
+        city: form.text('city'),
+        homeState: form.state('homeState'),
+        postalCode: form.text('postalCode'),
+        contactBy: form.text('contactBy'),
+      });
+      return 'Contact details saved';
+    }}
+  >
+    <Field label="Email">
+      <input name="email" type="email" required defaultValue={person.email ?? ''} />
+    </Field>
+    <Field label="Phone">
+      <input name="phone" type="tel" defaultValue={person.phone ?? ''} />
+    </Field>
+    <Field label="Street address">
+      <input name="addressLine" defaultValue={person.addressLine ?? ''} />
+    </Field>
+    <div className="form-grid">
+      <Field label="City">
+        <input name="city" defaultValue={person.city ?? ''} />
+      </Field>
+      <Field label="State">
+        <input name="homeState" maxLength={2} defaultValue={person.homeState ?? ''} />
+      </Field>
+      <Field label="ZIP code">
+        <input name="postalCode" defaultValue={person.postalCode ?? ''} />
+      </Field>
+    </div>
+    <Field label="Best way to reach them">
+      <select name="contactBy" defaultValue={person.contactBy}>
+        <option value="EMAIL">Email</option>
+        <option value="TEXT">Text message</option>
+        <option value="MAIL">Post</option>
+      </select>
+    </Field>
+  </FormDrawer>
+);
+
+/** BNK-1: the numbers go straight to the payment provider. The app keeps the last four digits. */
+export const BankDrawer = ({ path, person, close }: Props) => (
+  <FormDrawer
+    title="Change bank account"
+    button="Save account"
+    close={close}
+    save={async (form) => {
+      await api('PUT', `${path}/bank`, {
+        bankName: form.text('bankName'),
+        holder: form.text('holder'),
+        accountType: form.text('accountType'),
+        routing: form.text('routing'),
+        account: form.text('account'),
+      });
+      return 'Bank account changed. The next payment waits for a safety check.';
+    }}
+  >
+    <p className="note hold">
+      Only the last four digits are kept here. In the demo, do not enter a real account.
+    </p>
+    <Field label="Name on the account">
+      <input name="holder" required minLength={2} defaultValue={person.name} />
+    </Field>
+    <div className="form-grid">
+      <Field label="Bank">
+        <input name="bankName" required minLength={2} />
+      </Field>
+      <Field label="Type">
+        <select name="accountType">
+          <option value="CHECKING">Checking</option>
+          <option value="SAVINGS">Savings</option>
+        </select>
+      </Field>
+    </div>
+    <div className="form-grid">
+      <Field label="Routing number">
+        <input
+          name="routing"
+          inputMode="numeric"
+          autoComplete="off"
+          pattern="\d{9}"
+          title="9 digits"
+          required
+        />
+      </Field>
+      <Field label="Account number">
+        <input
+          name="account"
+          inputMode="numeric"
+          autoComplete="off"
+          pattern="\d{4,17}"
+          title="4 to 17 digits"
+          required
+        />
+      </Field>
+    </div>
+  </FormDrawer>
+);

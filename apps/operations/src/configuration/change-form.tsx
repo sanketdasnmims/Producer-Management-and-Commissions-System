@@ -1,6 +1,8 @@
 import { Drawer, Field, LINE_NAMES, Problem, words, type Change } from '@pmc/ui';
+import type { ProgramLevel } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
+import { LevelsEditor, firstLevel } from '../levels.js';
 
 const TITLES: Record<string, string> = {
   SET_RATE: 'Change a rate',
@@ -54,6 +56,10 @@ const METHODS = codes(
 const collect = (change: Change, form: FormData): Change => {
   const read = (key: string): string => String(form.get(key) ?? '');
   const optional = (key: string): string | null => read(key) || null;
+  const number = (key: string): number | null => (read(key) ? Number(read(key)) : null);
+  /** Left out when it was unknown and still is, so an empty box never clears a saved value. */
+  const given = (key: string, value: (key: string) => unknown): object =>
+    read(key) || (change[key] !== undefined && change[key] !== null) ? { [key]: value(key) } : {};
   switch (change.type) {
     case 'SET_RATE':
       return {
@@ -108,6 +114,10 @@ const collect = (change: Change, form: FormData): Change => {
         state: read('state').toUpperCase(),
         appointmentRule: read('appointmentRule'),
         filingDays: Number(read('filingDays')),
+        ...given('appointmentFee', optional),
+        ...given('renewalFee', optional),
+        ...given('educationHours', number),
+        ...given('educationMonths', number),
       };
     case 'SET_TRAINING_RULE':
       return {
@@ -137,13 +147,7 @@ const collect = (change: Change, form: FormData): Change => {
         productLine: optional('productLine'),
         periodStart: read('periodStart'),
         periodEnd: read('periodEnd'),
-        levels: change.levels ?? [
-          {
-            name: read('levelName'),
-            bonusPct: read('bonusPct'),
-            gates: [{ measure: 'PREMIUM', atLeast: read('premium') }],
-          },
-        ],
+        levels: JSON.parse(read('levelsJson')) as ProgramLevel[],
       };
     default:
       return {
@@ -152,6 +156,17 @@ const collect = (change: Change, form: FormData): Change => {
         effectiveFrom: read('effectiveFrom'),
       };
   }
+};
+
+/** The levels travel with the form in one hidden field, as they have no fixed number of inputs. */
+const LevelFields = ({ start }: { readonly start: ProgramLevel[] | undefined }) => {
+  const [levels, setLevels] = useState<ProgramLevel[]>(start ?? [firstLevel]);
+  return (
+    <>
+      <input type="hidden" name="levelsJson" value={JSON.stringify(levels)} />
+      <LevelsEditor levels={levels} change={setLevels} />
+    </>
+  );
 };
 
 const Fields = ({ change }: { readonly change: Change }) => {
@@ -266,7 +281,29 @@ const Fields = ({ change }: { readonly change: Change }) => {
             FIRST_BUSINESS: 'With the first sale',
             NONE: 'Not required',
           })}
-          {input('filingDays', 'Days to file', { type: 'number', min: 1, max: 90 })}
+          <div className="form-grid">
+            {input('filingDays', 'Days to file', { type: 'number', min: 1, max: 90 })}
+            {input('appointmentFee', 'Fee to appoint, dollars', {
+              inputMode: 'decimal',
+              required: false,
+            })}
+            {input('renewalFee', 'Fee to renew, dollars', {
+              inputMode: 'decimal',
+              required: false,
+            })}
+            {input('educationHours', 'Education hours', {
+              type: 'number',
+              min: 0,
+              max: 100,
+              required: false,
+            })}
+            {input('educationMonths', 'Every how many months', {
+              type: 'number',
+              min: 1,
+              max: 60,
+              required: false,
+            })}
+          </div>
         </>
       );
     case 'SET_TRAINING_RULE':
@@ -300,19 +337,7 @@ const Fields = ({ change }: { readonly change: Change }) => {
             {input('periodStart', 'Starts', day)}
             {input('periodEnd', 'Ends', day)}
           </div>
-          {change.levels ? (
-            <p>
-              {(change.levels as { name: string; bonusPct: string }[])
-                .map((level) => `${level.name} pays ${level.bonusPct}%`)
-                .join(', ')}
-            </p>
-          ) : (
-            <div className="form-grid">
-              {input('levelName', 'Level name')}
-              {input('premium', 'Premium needed', { inputMode: 'decimal' })}
-              {input('bonusPct', 'Bonus percent', { inputMode: 'decimal' })}
-            </div>
-          )}
+          <LevelFields start={change.levels as ProgramLevel[] | undefined} />
         </>
       );
     default:

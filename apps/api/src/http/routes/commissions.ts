@@ -23,7 +23,16 @@ import {
 import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
 import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
-import { amount, date, frequency, percent, positiveAmount, reason, state } from '../schemas.js';
+import {
+  amount,
+  date,
+  frequency,
+  percent,
+  positiveAmount,
+  productLine,
+  reason,
+  state,
+} from '../schemas.js';
 
 const eventBase = {
   sourceEventId: z.string().min(1).max(120),
@@ -86,10 +95,15 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
 
   route('GET', '/api/policies', {
     for: 'OPERATIONS',
-    query: z.object({ search: z.string().max(80).default(''), partyId: z.uuid().optional() }),
+    query: z.object({
+      search: z.string().max(80).default(''),
+      partyId: z.uuid().optional(),
+      line: productLine.optional(),
+    }),
     handle: (ctx, { query }) =>
       listPolicies(ctx, {
         search: query.search,
+        line: query.line,
         ...(query.partyId ? { partyIds: [query.partyId] } : {}),
       }),
   });

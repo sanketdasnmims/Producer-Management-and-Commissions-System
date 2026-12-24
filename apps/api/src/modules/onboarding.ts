@@ -451,6 +451,9 @@ export const closeCase = async (
     [id, reason],
   );
   await closeWorkItem(ctx, 'ONBOARDING_REVIEW', id, 'Closed');
+  // A new application checks them again, so nothing about this one is left to decide.
+  for (const type of ['COMPLIANCE_REVIEW', 'CREDENTIAL', 'SYNC_FAILED'] as const)
+    await closeWorkItem(ctx, type, row.party_id, 'Application closed');
   await audit(ctx, {
     action: 'ONBOARDING_CLOSED',
     subject: ['party', row.party_id],

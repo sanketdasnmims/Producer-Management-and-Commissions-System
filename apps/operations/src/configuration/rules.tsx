@@ -1,5 +1,7 @@
 import {
+  type Configuration,
   LINE_NAMES,
+  MEASURE_NAMES,
   Load,
   Money,
   Section,
@@ -7,6 +9,7 @@ import {
   Table,
   Tag,
   showDate,
+  showMeasure,
   type Program,
   type Standing,
 } from '@pmc/ui';
@@ -56,7 +59,7 @@ export const RulesPage = () => {
       {(config) => (
         <>
           <Section
-            title="Appointments by state"
+            title="Rules by state"
             actions={
               <EditButton
                 anchor="state:new"
@@ -75,6 +78,24 @@ export const RulesPage = () => {
                 { name: 'State', show: (rule) => rule.state },
                 { name: 'Appoint', show: (rule) => APPOINT[rule.appointmentRule] },
                 { name: 'Days to file', number: true, show: (rule) => rule.filingDays },
+                {
+                  name: 'Fee to appoint',
+                  number: true,
+                  show: (rule) =>
+                    rule.appointmentFee ? <Money value={rule.appointmentFee} /> : 'Not set',
+                },
+                {
+                  name: 'Fee to renew',
+                  number: true,
+                  show: (rule) => (rule.renewalFee ? <Money value={rule.renewalFee} /> : 'Not set'),
+                },
+                {
+                  name: 'Education',
+                  show: (rule) =>
+                    rule.educationHours
+                      ? `${rule.educationHours} hours every ${rule.educationMonths} months`
+                      : 'None',
+                },
                 {
                   name: 'Edit',
                   show: (rule) => (
@@ -183,6 +204,35 @@ export const LimitsPage = () => {
   );
 };
 
+const LevelTable = ({
+  program,
+}: {
+  readonly program: Configuration['programs'][number] | undefined;
+}) =>
+  program ? (
+    <Section title={`Levels of ${program.name}`}>
+      <Table
+        label="Levels"
+        empty="No levels."
+        rows={program.levels}
+        rowKey={(level) => level.name}
+        columns={[
+          { name: 'Level', show: (level) => level.name },
+          {
+            name: 'Needs',
+            show: (level) =>
+              level.gates.map((gate) => (
+                <div key={gate.measure}>
+                  {MEASURE_NAMES[gate.measure]}: {showMeasure(gate.measure, gate.atLeast)} or more
+                </div>
+              )),
+          },
+          { name: 'Bonus', number: true, show: (level) => `${Number(level.bonusPct)}% of premium` },
+        ]}
+      />
+    </Section>
+  ) : null;
+
 export const ProgramsPage = () => {
   const next = useNextMonth();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -198,7 +248,7 @@ export const ProgramsPage = () => {
         </EditButton>
       }
     >
-      {() => (
+      {(config) => (
         <Load<Program[]> path="/programs">
           {(programs) => {
             const id = chosen ?? programs[0]?.id;
@@ -232,6 +282,7 @@ export const ProgramsPage = () => {
                     },
                   ]}
                 />
+                <LevelTable program={config.programs.find((program) => program.id === id)} />
                 {id ? (
                   <Load<Standing[]> path={`/programs/${id}`}>
                     {(standings) => (

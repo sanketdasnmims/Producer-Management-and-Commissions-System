@@ -1,13 +1,13 @@
 import { formatMoney } from '@pmc/domain';
 import type { Standing } from './types.js';
 
-const MEASURES: Record<string, string> = {
+export const MEASURE_NAMES: Record<string, string> = {
   PERSISTENCY_13: '13-month persistency',
   GROWTH: 'Growth on last year',
   PREMIUM: 'Premium',
   POLICY_COUNT: 'Policies',
 };
-const show = (measure: string, value: string | null): string =>
+export const showMeasure = (measure: string, value: string | null): string =>
   value === null
     ? 'Too early to measure'
     : measure === 'PREMIUM'
@@ -41,8 +41,8 @@ export const StandingNote = ({
         <ul>
           {standing.next.missing.map((gate) => (
             <li key={gate.measure}>
-              {MEASURES[gate.measure]}: {show(gate.measure, gate.actual)}, needs{' '}
-              {show(gate.measure, gate.atLeast)}
+              {MEASURE_NAMES[gate.measure]}: {showMeasure(gate.measure, gate.actual)}, needs{' '}
+              {showMeasure(gate.measure, gate.atLeast)}
             </li>
           ))}
         </ul>
