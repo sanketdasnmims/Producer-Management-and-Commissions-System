@@ -66,9 +66,24 @@ export interface AppointmentGateway {
   check(reference: string): Promise<FilingAnswer>;
 }
 
+/** One thing a screening company found. Shown only to people who may see sensitive records. */
+export interface ScreeningFinding {
+  readonly what: string;
+  readonly where: string;
+  readonly on: IsoDate;
+  readonly outcome: string;
+  readonly caseNumber: string;
+  /** Why the company thinks it is the same person. */
+  readonly matchedOn: string;
+}
+
 export interface ScreeningVendor {
   order(request: { readonly npn: string; readonly name: string }): Promise<{
-    readonly background: { readonly result: CheckResult; readonly detail: string };
+    readonly background: {
+      readonly result: CheckResult;
+      readonly detail: string;
+      readonly findings?: readonly ScreeningFinding[];
+    };
     readonly sanctions: { readonly result: CheckResult; readonly detail: string };
   }>;
 }

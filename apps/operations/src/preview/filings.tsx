@@ -46,7 +46,7 @@ export interface Filing {
 
 const FILING = {
   DRAFT: ['Not sent', 'plain'],
-  SUBMITTED: ['With the state', 'wait'],
+  SUBMITTED: ['Waiting on state', 'wait'],
   ACCEPTED: ['Accepted', 'good'],
   REJECTED: ['Refused', 'bad'],
 } as const;
@@ -81,7 +81,7 @@ export const FilingTable = ({
       <Problem error={act.error} />
       <Table
         label="State filings"
-        empty="No filings."
+        empty="Nothing here. Appoint a producer, and the request to the state shows here."
         rows={filings}
         rowKey={(row) => row.id}
         columns={[
@@ -190,7 +190,7 @@ export const FilingsPage = () => {
                       ...(
                         [
                           ['OPEN', 'Not finished'],
-                          ['SUBMITTED', 'With the state'],
+                          ['SUBMITTED', 'Waiting on state'],
                           ['REJECTED', 'Refused'],
                           ['ACCEPTED', 'Accepted'],
                         ] as const

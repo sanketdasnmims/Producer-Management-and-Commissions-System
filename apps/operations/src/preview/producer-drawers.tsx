@@ -1,15 +1,22 @@
 import {
   BankDrawer,
   ContactDrawer,
+  EffectNote,
   Field,
   FormDrawer,
+  FormValues,
   LINE_NAMES,
+  type PayEffect,
+  Problem,
   type Producer,
   UploadDrawer,
   api,
+  plural,
   post,
   useSession,
 } from '@pmc/ui';
+import { useMutation } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { EducationDrawer } from './credentials.js';
 import type { ProductLine } from '@pmc/domain';
 import { AuthoritySelect } from './filings.js';
@@ -74,6 +81,49 @@ const simulationFor = (choice: string, state: string, text: string): object => {
     default:
       return { action: 'FILING', answer: choice };
   }
+};
+
+/** UX-08: reads the form around it and tries the new terms on the last three months. */
+const ContractEffect = ({ path }: { readonly path: string }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const effect = useMutation({
+    mutationFn: (form: FormValues) =>
+      post<PayEffect & { openPolicies: number }>(`${path}/contract/preview`, {
+        level: form.text('level'),
+        advanceCap: form.optional('advanceCap'),
+        advanceCapMonths: Number(form.text('advanceCapMonths')),
+        advanceMonths: Number(form.text('advanceMonths')),
+        recoveryPct: Number(form.text('recoveryPct')),
+        effectiveFrom: form.text('effectiveFrom'),
+      }),
+  });
+  return (
+    <div ref={box} className="stack tight">
+      {effect.data ? (
+        <>
+          <EffectNote effect={effect.data} />
+          <p>
+            {plural(effect.data.openPolicies, 'policy', 'policies')} already sold keep the old
+            terms.
+          </p>
+        </>
+      ) : null}
+      <Problem error={effect.error} />
+      <div>
+        <button
+          type="button"
+          className="button"
+          disabled={effect.isPending}
+          onClick={() => {
+            const form = box.current?.closest('form');
+            if (form?.reportValidity()) effect.mutate(new FormValues(new FormData(form)));
+          }}
+        >
+          {effect.isPending ? 'Working it out' : 'See the effect on pay'}
+        </button>
+      </div>
+    </div>
+  );
 };
 
 /** Everything a person can change on a producer, each in its own short form. */
@@ -181,6 +231,7 @@ export const ProducerDrawer = ({
               />
             </Field>
           </div>
+          <ContractEffect path={path} />
         </FormDrawer>
       );
     case 'appoint':

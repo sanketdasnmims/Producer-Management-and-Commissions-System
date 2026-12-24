@@ -1,5 +1,6 @@
 import {
   CheckedForm,
+  ConfirmButton,
   Drawer,
   Field,
   Load,
@@ -246,11 +247,12 @@ export const ConnectionsPage = () => {
                     key.revokedAt ? (
                       <Tag tone="plain">Switched off</Tag>
                     ) : (
-                      <button
-                        type="button"
+                      <ConfirmButton
+                        label="Switch off"
+                        title={`Switch off the key of ${key.name}?`}
                         className="link-button"
-                        disabled={act.isPending}
-                        onClick={() =>
+                        busy={act.isPending}
+                        act={() =>
                           act.mutate({
                             method: 'DELETE',
                             path: `/keys/${key.id}`,
@@ -258,8 +260,11 @@ export const ConnectionsPage = () => {
                           })
                         }
                       >
-                        Switch off
-                      </button>
+                        <p>
+                          That system stops sending data at once. This cannot be undone. To connect
+                          it again, make a new key.
+                        </p>
+                      </ConfirmButton>
                     ),
                 },
               ]}

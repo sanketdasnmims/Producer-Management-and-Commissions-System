@@ -10,9 +10,10 @@ import {
   projectTerms,
   revertChange,
 } from './changes.js';
-import { previewTerms, recalculate } from './commissions.js';
+import { type Difference, previewTerms, recalculate } from './commissions.js';
 import { namesByCode } from './levels.js';
 import { type Ctx, audit } from './context.js';
+import { setContract } from './producers.js';
 import { loadTerms } from './terms.js';
 
 export interface Effect {
@@ -21,7 +22,12 @@ export interface Effect {
   /** Change over the business tested, from the first affected date to today. */
   readonly total: string;
   readonly perMonth: string;
-  readonly biggest: { readonly name: string; readonly difference: string }[];
+  readonly biggest: {
+    readonly name: string;
+    readonly before: string;
+    readonly after: string;
+    readonly difference: string;
+  }[];
   /** True when pay already calculated would be corrected on release. */
   readonly correctsPast: boolean;
   readonly note: string;
@@ -229,37 +235,88 @@ const measureEffect = async (
     };
   }
   const after = startsLater ? changes.reduce(projectTerms, before) : await loadTerms(ctx);
-  const result = await previewTerms(ctx, since, { before, after });
-  const names = new Map(
-    (
-      await ctx.tx.query<{ id: string; name: string }>(
-        'SELECT id, name FROM party WHERE id = ANY($1)',
-        [result.differences.map((item) => item.partyId)],
-      )
-    ).map((party) => [party.id, party.name]),
-  );
-  const total = result.differences.reduce((sum, item) => sum.plus(item.difference), ZERO);
+  const { events, differences } = await previewTerms(ctx, since, { before, after });
   const months = Math.max(
     1,
     Math.round((Date.parse(ctx.today) - Date.parse(since)) / 2_629_800_000),
   );
+  return summarize(ctx, events, differences, startsLater, months);
+};
+
+const summarize = async (
+  ctx: Ctx,
+  events: number,
+  differences: readonly Difference[],
+  startsLater: boolean,
+  months: number,
+): Promise<Effect> => {
+  const names = new Map(
+    (
+      await ctx.tx.query<{ id: string; name: string }>(
+        'SELECT id, name FROM party WHERE id = ANY($1)',
+        [differences.map((item) => item.partyId)],
+      )
+    ).map((party) => [party.id, party.name]),
+  );
+  const total = differences.reduce((sum, item) => sum.plus(item.difference), ZERO);
   const direction = total.isNegative() ? 'less' : 'more';
   return {
-    events: result.events,
-    people: result.differences.length,
+    events,
+    people: differences.length,
     total: money(total),
     perMonth: money(total.dividedBy(months)),
-    biggest: [...result.differences]
+    biggest: [...differences]
       .sort((a, b) => dec(b.difference).abs().minus(dec(a.difference).abs()).toNumber())
       .slice(0, 5)
-      .map((item) => ({ name: names.get(item.partyId) ?? '', difference: item.difference })),
-    correctsPast: !startsLater && result.differences.length > 0,
+      .map((item) => ({
+        name: names.get(item.partyId) ?? '',
+        before: item.before,
+        after: item.expected,
+        difference: item.difference,
+      })),
+    correctsPast: !startsLater && differences.length > 0,
     note:
-      result.differences.length === 0
-        ? `Tried on ${result.events} past events. No one's pay changes.`
-        : `Tried on ${result.events} past events${startsLater ? ' from the last 3 months' : ''}: ${result.differences.length} people, ${formatMoney(total.abs())} ${direction} in total.`,
+      differences.length === 0
+        ? `Tried on ${events} past events. No one's pay changes.`
+        : `Tried on ${events} past events${startsLater ? ' from the last 3 months' : ''}: ${differences.length} people, ${total.isZero() ? 'with the same total' : `${formatMoney(total.abs())} ${direction} in total`}.`,
   };
 };
+
+/** UX-08: what one change would do, before it is even added. Nothing is kept. */
+export const effectOf = (ctx: Ctx, change: Change): Promise<Effect> =>
+  rehearse(ctx, () => measureEffect(ctx, [change], affectsPayFrom(change)));
+
+/** The same for new contract terms: the last three months, as if they had applied then. */
+export const contractEffect = (
+  ctx: Ctx,
+  partyId: string,
+  terms: Parameters<typeof setContract>[2],
+): Promise<Effect & { readonly openPolicies: number }> =>
+  rehearse(ctx, async () => {
+    const before = await loadTerms(ctx);
+    await setContract(ctx, partyId, terms);
+    const after = {
+      ...before,
+      contracts: before.contracts.map((contract) =>
+        contract.partyId === partyId
+          ? { ...contract, level: terms.level, advanceMonths: terms.advanceMonths }
+          : contract,
+      ),
+    };
+    const { events, differences } = await previewTerms(ctx, addMonths(ctx.today, -3), {
+      before,
+      after,
+    });
+    const [open] = await ctx.tx.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM policy_holder h JOIN policy y ON y.id = h.policy_id
+       WHERE h.party_id = $1 AND y.status = 'IN_FORCE'`,
+      [partyId],
+    );
+    return {
+      ...(await summarize(ctx, events, differences, true, 3)),
+      openPolicies: open?.count ?? 0,
+    };
+  });
 
 /** Steps that can change what someone is paid. Pay changes the agent made always need a second person. */
 const TOUCHES_PAY: ReadonlySet<Change['type']> = new Set([

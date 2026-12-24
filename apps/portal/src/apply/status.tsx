@@ -101,7 +101,7 @@ export const Status = (props: {
             {stage.at ? (
               <Tag tone="good">{showDate(stage.at)}</Tag>
             ) : stage.state === 'CURRENT' ? (
-              <Tag tone="wait">With us now</Tag>
+              <Tag tone="wait">In review</Tag>
             ) : (
               <span className="quiet small">Not yet</span>
             )}

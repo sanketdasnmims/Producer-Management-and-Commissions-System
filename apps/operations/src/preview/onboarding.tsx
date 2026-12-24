@@ -64,8 +64,8 @@ const CaseTag = ({ row }: { readonly row: OnboardingView }) =>
       {row.corrections.length > 0
         ? 'Needs a correction'
         : row.waitingOn === 'CARRIER'
-          ? 'With us'
-          : 'With the producer'}
+          ? 'In review'
+          : 'Waiting on producer'}
     </Tag>
   );
 
@@ -422,8 +422,8 @@ export const OnboardingPage = () => {
                       ...(
                         [
                           ['OPEN', 'All open'],
-                          ['PRODUCER', 'With the producer'],
-                          ['CARRIER', 'With us'],
+                          ['PRODUCER', 'Waiting on producer'],
+                          ['CARRIER', 'In review'],
                           ['APPROVED', 'Approved'],
                           ['DECLINED', 'Closed'],
                         ] as const
@@ -445,7 +445,12 @@ export const OnboardingPage = () => {
                 ) : (
                   <Table
                     label="Applications"
-                    empty="No application here."
+                    empty={
+                      <>
+                        No application here.
+                        <Link to="/production/onboarding?invite=1">Invite a producer</Link>
+                      </>
+                    }
                     rows={cases.filter(
                       (row) =>
                         matches(row, show) &&
@@ -505,7 +510,7 @@ interface CaseDetail extends OnboardingView {
 /** What an applicant can put right. The rest is the carrier's own work. */
 const OURS = new Set(['checks']);
 const tone = { DONE: 'good', WAITING: 'wait', TODO: 'plain' } as const;
-const state = { DONE: 'Done', WAITING: 'With us', TODO: 'With the producer' } as const;
+const state = { DONE: 'Done', WAITING: 'In review', TODO: 'Waiting on producer' } as const;
 
 const Owner = ({ row }: { readonly row: CaseDetail }) => {
   const act = useAct();

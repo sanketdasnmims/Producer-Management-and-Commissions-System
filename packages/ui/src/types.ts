@@ -380,7 +380,12 @@ export interface ChangeSet {
     readonly people: number;
     readonly total: string;
     readonly perMonth: string;
-    readonly biggest: { readonly name: string; readonly difference: string }[];
+    readonly biggest: {
+      readonly name: string;
+      readonly before: string;
+      readonly after: string;
+      readonly difference: string;
+    }[];
     readonly correctsPast: boolean;
     readonly note: string;
   } | null;

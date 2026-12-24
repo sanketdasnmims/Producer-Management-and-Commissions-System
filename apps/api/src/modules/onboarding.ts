@@ -1044,14 +1044,21 @@ export const answerStep = async (
         ['SANCTIONS', results.sanctions],
       ] as const) {
         await tx.query(
-          `INSERT INTO credential_check (party_id, kind, result, detail) VALUES ($1, $2, $3, $4)
+          `INSERT INTO credential_check (party_id, kind, result, detail, findings) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET updated_at = now(),
+             findings = credential_check.findings || EXCLUDED.findings,
              -- A clear result never wipes out a finding a person has not decided.
              result = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
                            THEN credential_check.result ELSE EXCLUDED.result END,
              detail = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
                            THEN credential_check.detail || ' ' || EXCLUDED.detail ELSE EXCLUDED.detail END`,
-          [row.party_id, kind, check.result, check.detail],
+          [
+            row.party_id,
+            kind,
+            check.result,
+            check.detail,
+            JSON.stringify('findings' in check ? (check.findings ?? []) : []),
+          ],
         );
         if (check.result === 'REVIEW') {
           await openWorkItem(ctx, {

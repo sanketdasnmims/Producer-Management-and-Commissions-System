@@ -284,7 +284,7 @@ export const HeldPage = () => {
         {(rows) => (
           <Table
             label="Held commission"
-            empty="No commission is held."
+            empty="No commission is held. It shows here when something stops a payment, with what to fix."
             rows={rows}
             rowKey={(row) => row.policyId}
             open={(row) => void navigate(`/production/policies/${row.policyId}/balances`)}
@@ -345,7 +345,7 @@ export const PayeesPage = () => {
         {(rows) => (
           <Table
             label="Payees"
-            empty="No payees yet."
+            empty="Producers show here once they are approved, with where they are paid."
             rows={rows}
             rowKey={(row) => row.id}
             open={(row) => void navigate(`/production/producers/${row.id}/pay/statements`)}

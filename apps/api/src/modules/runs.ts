@@ -487,3 +487,13 @@ export const ledgerFile = async (ctx: Ctx, ports: Ports, id: string): Promise<Ex
   if (run.status !== 'PAID') throw conflict('Release the run first.');
   return ports.payouts.ledger(run.periodEnd, await listLedger(ctx, { runId: id }));
 };
+
+/** UX-08: what a new bank account does to the next payment, before it is saved. */
+export const bankEffect = async (
+  ctx: Ctx,
+  partyId: string,
+): Promise<{ readonly amount: string; readonly date: IsoDate; readonly heldUntil: IsoDate }> => {
+  const { bank_change_hold_days: days } = await loadParameters(ctx);
+  const { amount, date } = await nextPay(ctx, partyId);
+  return { amount, date, heldUntil: addDays(ctx.today, days) };
+};

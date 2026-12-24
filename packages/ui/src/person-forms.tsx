@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { api } from './api.js';
 import { FormDrawer } from './forms.js';
 import type { Producer } from './types.js';
-import { Field } from './ui.js';
+import { Field, Load } from './ui.js';
+import { formatMoney } from '@pmc/domain';
+import { showDate } from './format.js';
 
 type Person = Pick<
   Producer,
@@ -159,5 +161,15 @@ export const BankDrawer = ({ path, person, close }: Props) => (
       Only the last four digits are kept here. In the demo, do not enter a real account.
     </p>
     <BankFields holder={person.name} />
+    <Load<{ amount: string; date: string; heldUntil: string }> path={`${path}/bank-effect`}>
+      {(effect) => (
+        <p className="note accent">
+          The next payment, about <strong>{formatMoney(effect.amount)}</strong> around{' '}
+          {showDate(effect.date)}, goes to the new account. Any payment prepared before{' '}
+          {showDate(effect.heldUntil)} waits until then. We email the current address, in case this
+          was not {path === '/me' ? 'you' : 'them'}.
+        </p>
+      )}
+    </Load>
   </FormDrawer>
 );

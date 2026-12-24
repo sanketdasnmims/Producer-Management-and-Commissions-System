@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { terminateAppointment, requestAppointment } from '../../modules/appointments.js';
 import { addAuthority, decideAuthority } from '../../modules/authority.js';
 import { cancelEnding, endContract, previewEnding } from '../../modules/ending.js';
+import { contractEffect } from '../../modules/configuration.js';
+import { saleExample } from '../../modules/what-if.js';
 import { evidenceFor } from '../../modules/evidence.js';
 import { hierarchyOn, previewMove, scheduledMoves } from '../../modules/hierarchy.js';
 import { decideCover } from '../../modules/insurance.js';
@@ -54,17 +56,18 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     params: byId,
     handle: (ctx, { params }) => getProducer(ctx, params.id),
   });
+  const contractTerms = z.object({
+    level: z.string().min(1).max(30),
+    advanceMonths: z.number().int().min(0).max(12),
+    recoveryPct: z.number().min(0).max(100),
+    advanceCap: positiveAmount.nullable().optional(),
+    advanceCapMonths: z.number().int().min(1).max(60).optional(),
+    effectiveFrom: date,
+  });
   route('POST', '/api/producers/:id/contract', {
     for: 'OPERATIONS',
     params: byId,
-    body: z.object({
-      level: z.string().min(1).max(30),
-      advanceMonths: z.number().int().min(0).max(12),
-      recoveryPct: z.number().min(0).max(100),
-      advanceCap: positiveAmount.nullable().optional(),
-      advanceCapMonths: z.number().int().min(1).max(60).optional(),
-      effectiveFrom: date,
-    }),
+    body: contractTerms,
     handle: (ctx, { params, body }) => setContract(ctx, params.id, body),
   });
   const place = z.object({ state, productLine });
@@ -200,6 +203,18 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     for: 'OPERATIONS',
     body: move,
     handle: (ctx, { body }) => previewMove(ctx, body),
+  });
+  route('GET', '/api/producers/:id/sale-example', {
+    for: 'OPERATIONS',
+    params: byId,
+    query: z.object({ line: productLine.optional() }),
+    handle: (ctx, { params, query }) => saleExample(ctx, params.id, query.line ?? null),
+  });
+  route('POST', '/api/producers/:id/contract/preview', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: contractTerms,
+    handle: (ctx, { params, body }) => contractEffect(ctx, params.id, body),
   });
   route('GET', '/api/hierarchy/scheduled', { for: 'OPERATIONS', handle: scheduledMoves });
 

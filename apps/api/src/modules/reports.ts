@@ -322,7 +322,7 @@ const onboardingReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
             string,
             string
           >
-        )[row.status ?? ''] ?? 'With us',
+        )[row.status ?? ''] ?? 'In review',
     })),
     total: null,
     ties: [],

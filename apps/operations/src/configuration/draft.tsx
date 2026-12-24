@@ -9,7 +9,6 @@ import {
   type Change,
   type ChangeSet,
 } from '@pmc/ui';
-import { formatMoney } from '@pmc/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -107,30 +106,6 @@ export const DraftProvider = ({ children }: { readonly children: ReactNode }) =>
     </DraftContext>
   );
 };
-
-export const EffectNote = ({ effect }: { readonly effect: NonNullable<ChangeSet['effect']> }) => (
-  <div className="note stack tight">
-    <p>
-      <strong>{effect.note}</strong>
-    </p>
-    {effect.people > 0 ? (
-      <>
-        <p>About {formatMoney(effect.perMonth)} a month. Biggest changes:</p>
-        <ul>
-          {effect.biggest.map((item) => (
-            <li key={item.name} className="row between">
-              <span>{item.name}</span>
-              <span>{formatMoney(item.difference)}</span>
-            </li>
-          ))}
-        </ul>
-      </>
-    ) : null}
-    {effect.correctsPast ? (
-      <p className="note hold">Going live posts corrections to pay already worked out.</p>
-    ) : null}
-  </div>
-);
 
 export const useChangeSetAction = () => {
   const client = useQueryClient();

@@ -530,7 +530,7 @@ const Compliance = ({ producer, open }: TabProps) => {
             columns={[
               { name: 'What', show: (row) => row.name },
               { name: 'Result', show: (row) => <Tag tone={row.tone}>{row.status}</Tag> },
-              { name: 'Detail', show: (row) => row.detail },
+              { name: 'Detail', tall: true, show: (row) => row.detail },
             ]}
           />
         </Section>

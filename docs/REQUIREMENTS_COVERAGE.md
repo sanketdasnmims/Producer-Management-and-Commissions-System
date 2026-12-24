@@ -100,14 +100,14 @@ Every item is built. The license service, states, background checks, bank, email
 | FIX-41              | Partly  | Terms are explained from the values pay uses. AI does not quote the signed contract                                                                                      |
 | FIX-16, 23          | Partly  | Team premium shows in the hierarchy, not yet in Insights. The approval message is fixed                                                                                  |
 | UX-01 to UX-05, 07  | Built   | FIX-20, 45, 46, 47, UI-12 and DATA-02 are fixed too                                                                                                                      |
-| UX-06               | Partly  | Names and dates are readable. Short explanations exist only for pay words in the portal                                                                                  |
-| UX-08               | Partly  | Moves, rates, endings and transfers show their effect first. A contract or bank change only explains it                                                                  |
-| UX-09               | Partly  | Loading and empty states everywhere; not every empty page offers an action                                                                                               |
-| UX-10               | Partly  | Checked at phone width. No screen reader or outside accessibility check                                                                                                  |
+| UX-06               | Built   | Short meanings sit on column headings and pay words                                                                                                                      |
+| UX-08               | Built   | A move, a rate, a contract and a bank change show their effect before saving. Steps that cannot be undone ask once more                                                  |
+| UX-09               | Built   | Every operations page was opened for a new carrier with no data, and again with a server that fails                                                                      |
+| UX-10               | Partly  | Every page passes an automated WCAG 2.2 AA check at three sizes, and tables become cards on a phone. Nobody has tried a screen reader                                    |
 | UX-11               | Not yet | Needs real people                                                                                                                                                        |
 | UX-12               | Built   | Single sign-on by OpenID Connect, tried with a demo provider and not yet with a real one. No SAML                                                                        |
-| UI-01 to 04, 10, 11 | Built   | The hierarchy has not been tried with thousands of producers                                                                                                             |
-| UI-05 to 09         | Partly  | No column chooser, and the sidebar does not collapse                                                                                                                     |
+| UI-01 to 04, 10, 11 | Built   | The hierarchy opened in under a second with 5,000 producers                                                                                                              |
+| UI-05 to 09         | Built   | One grouped control with counts, a Filter button and a column chooser. Soft status labels                                                                                |
 | DATA-01 to 04       | Built   | Demo data starts again in a new folder                                                                                                                                   |
 | Other P2 and P3     | Not yet | FIX-15, 18 to 22, 27 to 31, 37, 42, 43, 44                                                                                                                               |
 

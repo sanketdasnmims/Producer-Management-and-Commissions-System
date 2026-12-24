@@ -46,13 +46,15 @@ export const hierarchyOn = async (
       uppers.set(link.lowerId, link.upperId);
   }
   const parties = await ctx.tx.query<Omit<HierarchyNode, 'upperId'>>(
-    `SELECT p.id, p.name, p.kind, p.status,
-            (SELECT level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $1
-               AND (c.effective_to IS NULL OR c.effective_to >= $1) LIMIT 1) AS level,
-            (SELECT coalesce(sum(y.annual_premium * s.premium_pct / 100), 0)::numeric(14,2)
-             FROM policy_holder s JOIN policy y ON y.id = s.policy_id
-             WHERE s.party_id = p.id AND y.status = 'IN_FORCE') AS premium
-     FROM party p WHERE p.status <> 'PROSPECT' ORDER BY p.name`,
+    `WITH held AS (
+       SELECT s.party_id, sum(y.annual_premium * s.premium_pct / 100) AS premium
+       FROM policy_holder s JOIN policy y ON y.id = s.policy_id WHERE y.status = 'IN_FORCE' GROUP BY 1),
+     terms AS (
+       SELECT DISTINCT ON (party_id) party_id, level FROM contract
+       WHERE effective_from <= $1 AND (effective_to IS NULL OR effective_to >= $1) ORDER BY party_id, effective_from DESC)
+     SELECT p.id, p.name, p.kind, p.status, terms.level, coalesce(held.premium, 0)::numeric(14,2) AS premium
+     FROM party p LEFT JOIN held ON held.party_id = p.id LEFT JOIN terms ON terms.party_id = p.id
+     WHERE p.status <> 'PROSPECT' ORDER BY p.name`,
     [date],
   );
   return parties.map((party) => ({ ...party, upperId: uppers.get(party.id) ?? null }));
@@ -83,6 +85,16 @@ export interface MovePreview {
   readonly to: string;
   readonly peopleMoved: number;
   readonly premiumMoved: string;
+  /** Policies in force of everyone who moves, and how many pay the new uplines on renewal. */
+  readonly policies: number;
+  readonly renewalsMove: number;
+  readonly examples: {
+    readonly id: string;
+    readonly number: string;
+    readonly customer: string;
+    readonly seller: string;
+    readonly renewalsMove: boolean;
+  }[];
 }
 
 const planMove = async (ctx: Ctx, request: MoveRequest) => {
@@ -144,7 +156,23 @@ export const previewMove = async (ctx: Ctx, request: MoveRequest): Promise<MoveP
      WHERE s.party_id = ANY($1) AND y.status = 'IN_FORCE'`,
     [moved],
   );
+  const affected = `FROM policy_holder h JOIN policy y ON y.id = h.policy_id JOIN product d ON d.id = y.product_id
+     JOIN party p ON p.id = h.party_id JOIN policy_seller s ON s.policy_id = y.id AND s.party_id = h.party_id
+     JOIN commission_plan c ON c.code = s.plan_code
+     WHERE h.party_id = ANY($1) AND y.status = 'IN_FORCE' AND ($2::text IS NULL OR d.product_line = $2)`;
+  const [count] = await ctx.tx.query<{ policies: number; moves: number }>(
+    `SELECT count(*)::int AS policies, (count(*) FILTER (WHERE c.renewal_hierarchy = 'CURRENT'))::int AS moves ${affected}`,
+    [moved, request.productLine],
+  );
+  const examples = await ctx.tx.query<MovePreview['examples'][number]>(
+    `SELECT y.id, y.number, y.customer, p.name AS seller, c.renewal_hierarchy = 'CURRENT' AS "renewalsMove"
+     ${affected} ORDER BY y.annual_premium DESC LIMIT 8`,
+    [moved, request.productLine],
+  );
   return {
+    policies: count?.policies ?? 0,
+    renewalsMove: count?.moves ?? 0,
+    examples,
     problems: problems.map((problem) => problem.message),
     from: nameOf(current?.upperId),
     to,

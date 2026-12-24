@@ -18,6 +18,7 @@ import {
   FormDrawer,
   api,
   Field,
+  ConfirmButton,
   Problem,
   post,
   useAct,
@@ -271,7 +272,7 @@ export const LimitsPage = () => {
                     type="button"
                     className="cell-button"
                     data-agent={`parameter:${item.key}`}
-                    aria-label={`Change ${item.label}`}
+                    title={`Change ${item.label}`}
                     onClick={() =>
                       edit({
                         type: 'SET_PARAMETER',
@@ -435,7 +436,7 @@ export const ProgramsPage = () => {
               <>
                 <Table
                   label="Programs"
-                  empty="No bonus program yet."
+                  empty="No bonus program yet. Add one with levels, and it measures producers by itself."
                   rows={programs}
                   rowKey={(program) => program.id}
                   open={(program) => setChosen(program.id)}
@@ -516,19 +517,23 @@ export const ProgramsPage = () => {
                         <Problem error={act.error} />
                         {programs.find((program) => program.id === id)?.finalizedOn ? null : (
                           <div>
-                            <button
-                              type="button"
-                              className="button"
-                              disabled={act.isPending}
-                              onClick={() =>
+                            <ConfirmButton
+                              label="Make results final"
+                              title="Make these results final?"
+                              confirm="Make them final"
+                              busy={act.isPending}
+                              act={() =>
                                 act.mutate({
                                   path: `/programs/${id}/finalize`,
                                   said: 'Results are final and wait for a payment run',
                                 })
                               }
                             >
-                              Make results final
-                            </button>
+                              <p>
+                                Everyone keeps the level they have now, and what is left to pay
+                                joins the next payment run. This cannot be undone.
+                              </p>
+                            </ConfirmButton>
                           </div>
                         )}
                         {exception ? (

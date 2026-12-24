@@ -7,6 +7,7 @@ import { changeSchema } from '../../modules/changes.js';
 import {
   addChange,
   addChanges,
+  effectOf,
   createChangeSet,
   discardChangeSet,
   getChangeSet,
@@ -93,6 +94,11 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     params: byId,
     body: changeSchema,
     handle: (ctx, { params, body }) => addChange(ctx, params.id, body),
+  });
+  route('POST', '/api/changes/effect', {
+    for: 'OPERATIONS',
+    body: changeSchema,
+    handle: (ctx, { body }) => effectOf(ctx, body),
   });
   route('POST', '/api/change-sets/:id/changes/many', {
     for: 'OPERATIONS',

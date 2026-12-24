@@ -85,7 +85,7 @@ export const ExpiringPage = () => {
               </div>
               <Table
                 label="Expiring soon"
-                empty="Nothing ends in this time."
+                empty="No license, appointment or cover ends in this time."
                 rows={shown.map((row, index) => ({ ...row, key: `${row.partyId}${index}` }))}
                 rowKey={(row) => row.key}
                 open={(row) =>
@@ -298,7 +298,7 @@ export const DocumentTable = ({
     <>
       <Table
         label="Documents"
-        empty="No documents here."
+        empty="Certificates, W-9s and contracts show here as producers add them."
         rows={documents}
         rowKey={(row) => row.id}
         open={setOpen}

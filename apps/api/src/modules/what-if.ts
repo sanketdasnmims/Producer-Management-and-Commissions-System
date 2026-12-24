@@ -1,6 +1,7 @@
 import {
   type CalculatedLine,
   type PremiumEventKind,
+  type ProductLine,
   addMonths,
   calculateEvent,
   dec,
@@ -144,4 +145,76 @@ export const tryPlan = async (
     return changes.reduce(projectTerms, await loadTerms(ctx));
   });
   return { now, withChanges: run(after), notes };
+};
+
+export interface SaleExample {
+  readonly line: ProductLine;
+  readonly product: string;
+  readonly plan: string;
+  readonly lines: {
+    readonly partyId: string;
+    readonly partyName: string;
+    readonly kind: string;
+    readonly rate: string;
+    readonly amount: string;
+  }[];
+  readonly total: string;
+}
+
+/** UI-11: who earns what on $1,000 of first-year premium this producer sells, by their own plans. */
+export const saleExample = async (
+  ctx: Ctx,
+  partyId: string,
+  line: ProductLine | null,
+): Promise<SaleExample[]> => {
+  const plans = await ctx.tx.query<{
+    line: ProductLine;
+    plan: string;
+    name: string;
+    basis: string;
+    product: string | null;
+    code: string | null;
+    state: string;
+  }>(
+    `SELECT DISTINCT ON (a.product_line) a.product_line AS line, a.plan_code AS plan, c.name, c.basis,
+            d.name AS product, d.code,
+            coalesce((SELECT state FROM selling_authority s WHERE s.party_id = $1 AND s.product_line = a.product_line
+              AND s.status = 'APPROVED' ORDER BY state LIMIT 1), 'TX') AS state
+     FROM plan_assignment a JOIN commission_plan c ON c.code = a.plan_code
+     LEFT JOIN product d ON d.product_line = a.product_line
+     WHERE a.party_id = $1 AND a.effective_from <= $2 AND (a.effective_to IS NULL OR a.effective_to >= $2)
+       AND ($3::text IS NULL OR a.product_line = $3)
+     ORDER BY a.product_line, d.name`,
+    [partyId, ctx.today, line],
+  );
+  const examples: SaleExample[] = [];
+  for (const item of plans) {
+    if (!item.code) continue;
+    const { now } = await tryPlan(
+      ctx,
+      {
+        productCode: item.code,
+        state: item.state,
+        premium: '1000',
+        policyYear: 1,
+        employees: '10',
+        sellers: [{ partyId, planCode: item.plan, pct: '100' }],
+      },
+      null,
+    );
+    examples.push({
+      line: item.line,
+      product: item.product ?? '',
+      plan: item.name,
+      lines: now.lines.map(({ partyId: id, partyName, kind, rate, amount }) => ({
+        partyId: id,
+        partyName,
+        kind,
+        rate,
+        amount,
+      })),
+      total: now.total,
+    });
+  }
+  return examples;
 };

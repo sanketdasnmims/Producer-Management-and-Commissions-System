@@ -67,7 +67,7 @@ export const BusinessPage = () => {
 
 const APPOINTED: Record<string, string> = {
   ACTIVE: 'Appointed',
-  PENDING: 'With the state',
+  PENDING: 'Waiting on state',
   REJECTED: 'We are fixing it',
 };
 
@@ -118,7 +118,7 @@ const SellingMap = ({ profile }: { readonly profile: Producer }) => {
               Renew or add it at NIPR
             </a>
           ) : (
-            <span className="quiet small">With us. Nothing is needed from you.</span>
+            <span className="quiet small">In review. Nothing is needed from you.</span>
           )
         }
         ask={(cell) => (

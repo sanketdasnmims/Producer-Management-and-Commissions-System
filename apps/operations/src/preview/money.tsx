@@ -22,6 +22,7 @@ import {
   type Dispute,
   type Payment,
   type Run,
+  ConfirmButton,
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -79,7 +80,7 @@ export const RunsPage = () => {
         {(runs) => (
           <Table
             label="Runs"
-            empty="No runs yet."
+            empty="No payment run yet. Prepare one to pay what producers have earned."
             rows={runs}
             rowKey={(run) => run.id}
             open={(run) => void navigate(`/production/runs/${run.id}`)}
@@ -154,12 +155,19 @@ export const RunPage = () => {
                 </button>
               ) : null}
               {run.status === 'APPROVED' ? (
-                <button
+                <ConfirmButton
+                  label="Pay run"
+                  title="Release these payments?"
                   className="button main"
-                  onClick={() => act.mutate({ method: 'POST', path: '/pay', said: 'Run paid' })}
+                  busy={act.isPending}
+                  act={() => act.mutate({ method: 'POST', path: '/pay', said: 'Run paid' })}
                 >
-                  Pay run
-                </button>
+                  <p>
+                    <Money value={run.paid} /> goes to{' '}
+                    {plural(run.people - run.held, 'person', 'people')}. This cannot be undone.
+                    Later mistakes are corrected in the next run.
+                  </p>
+                </ConfirmButton>
               ) : null}
               {run.status === 'PAID' ? (
                 <>

@@ -1,7 +1,18 @@
-import { useLevelName, Load, ExportLink, Money, Page, Pills, Table, Tag, words } from '@pmc/ui';
+import {
+  MEANINGS,
+  useLevelName,
+  Load,
+  ExportLink,
+  Money,
+  Page,
+  Pills,
+  Table,
+  Tag,
+  words,
+} from '@pmc/ui';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { SavedViews, useFilter } from '../lists.js';
+import { SavedViews, useColumns, useFilter, useMoreFilters } from '../lists.js';
 import { BulkAppointDrawer } from './filings.js';
 import { Find } from './parts.js';
 
@@ -32,13 +43,81 @@ const SHOWS: Record<Show, readonly [label: string, test: (row: ProducerRow) => b
   OTHER: ['Not active', (row) => row.status !== 'ACTIVE'],
 };
 
-export const ProducersPage = () => {
-  const [search, setSearch] = useFilter<string>('find', '');
+const ProducerList = ({
+  rows,
+  search,
+  setSearch,
+}: {
+  readonly rows: ProducerRow[];
+  readonly search: string;
+  readonly setSearch: (value: string) => void;
+}) => {
   const [show, setShow] = useFilter<Show>('show', 'ALL', Object.keys(SHOWS) as Show[]);
   const levelName = useLevelName();
-  const [appointing, setAppointing] = useState(false);
   const navigate = useNavigate();
-  const query = `search=${encodeURIComponent(search)}`;
+  const more = useMoreFilters(rows, [
+    { key: 'level', label: 'Level', of: (row) => row.level, name: levelName },
+    { key: 'under', label: 'Under', of: (row) => row.upline },
+    { key: 'channel', label: 'Channel', of: (row) => row.channel, name: words },
+  ]);
+  const columns = useColumns<ProducerRow>('producers', [
+    { name: 'Name', show: (row) => row.name },
+    { name: 'NPN', means: MEANINGS.NPN, show: (row) => row.npn },
+    { name: 'Level', show: (row) => levelName(row.level) },
+    { name: 'Under', means: MEANINGS.UPLINE, show: (row) => row.upline },
+    { name: 'Status', show: (row) => <StatusTag status={row.status} /> },
+    { name: 'Policies', number: true, show: (row) => row.policies },
+    {
+      name: 'Premium in force',
+      means: MEANINGS.PREMIUM_IN_FORCE,
+      number: true,
+      show: (row) => <Money value={row.premium} />,
+    },
+  ]);
+  return (
+    <>
+      <div className="toolbar">
+        <Find label="Find by name or NPN" hint="Name or NPN" value={search} change={setSearch} />
+        <Pills
+          label="Show"
+          value={show}
+          choose={setShow}
+          options={(Object.keys(SHOWS) as Show[]).map((key) => ({
+            key,
+            label: SHOWS[key][0],
+            count: more.rows.filter(SHOWS[key][1]).length,
+          }))}
+        />
+        <span className="push row">
+          {more.button}
+          {columns.button}
+          <SavedViews />
+          <ExportLink href={`/export/producers?search=${encodeURIComponent(search)}`} />
+        </span>
+      </div>
+      <Table
+        label="Producers"
+        empty={
+          <>
+            No producer matches.
+            <Link to="/production/onboarding?invite=1">Invite one</Link>
+          </>
+        }
+        rows={more.rows.filter(SHOWS[show][1])}
+        rowKey={(row) => row.id}
+        open={(row) => void navigate(`/production/producers/${row.id}`)}
+        columns={columns.columns}
+      />
+      {rows.length >= 200 ? (
+        <p className="quiet">These are the first 200. Search by name or NPN to find others.</p>
+      ) : null}
+    </>
+  );
+};
+
+export const ProducersPage = () => {
+  const [search, setSearch] = useFilter<string>('find', '');
+  const [appointing, setAppointing] = useState(false);
   return (
     <Page
       title="Producers"
@@ -53,56 +132,10 @@ export const ProducersPage = () => {
         </>
       }
     >
-      <Load<ProducerRow[]> path={`/producers?${query}`}>
+      <Load<ProducerRow[]> path={`/producers?search=${encodeURIComponent(search)}`}>
         {(rows) => (
           <>
-            <div className="toolbar">
-              <Find
-                label="Find by name or NPN"
-                hint="Name or NPN"
-                value={search}
-                change={setSearch}
-              />
-              <Pills
-                label="Show"
-                value={show}
-                choose={setShow}
-                options={(Object.keys(SHOWS) as Show[]).map((key) => ({
-                  key,
-                  label: SHOWS[key][0],
-                  count: rows.filter(SHOWS[key][1]).length,
-                }))}
-              />
-              <span className="push row">
-                <SavedViews />
-                <ExportLink href={`/export/producers?${query}`} />
-              </span>
-            </div>
-            <Table
-              label="Producers"
-              empty={
-                <>
-                  No producer matches.
-                  <Link to="/production/onboarding?invite=1">Invite one</Link>
-                </>
-              }
-              rows={rows.filter(SHOWS[show][1])}
-              rowKey={(row) => row.id}
-              open={(row) => void navigate(`/production/producers/${row.id}`)}
-              columns={[
-                { name: 'Name', show: (row) => row.name },
-                { name: 'NPN', show: (row) => row.npn },
-                { name: 'Level', show: (row) => levelName(row.level) },
-                { name: 'Under', show: (row) => row.upline },
-                { name: 'Status', show: (row) => <StatusTag status={row.status} /> },
-                { name: 'Policies', number: true, show: (row) => row.policies },
-                {
-                  name: 'Premium in force',
-                  number: true,
-                  show: (row) => <Money value={row.premium} />,
-                },
-              ]}
-            />
+            <ProducerList rows={rows} search={search} setSearch={setSearch} />
             {appointing ? (
               <BulkAppointDrawer producers={rows} close={() => setAppointing(false)} />
             ) : null}

@@ -89,7 +89,20 @@ export const samplePorts = (
   screening: {
     order: async ({ npn }) => ({
       background: npn.endsWith('7')
-        ? { result: 'REVIEW', detail: 'A possible felony record needs a compliance decision.' }
+        ? {
+            result: 'REVIEW',
+            detail: 'A possible felony record needs a compliance decision.',
+            findings: [
+              {
+                what: 'Theft, third degree felony (sample)',
+                where: 'Sample County Court, OH',
+                on: addMonths(today(), -98),
+                outcome: 'Pleaded no contest. Probation finished.',
+                caseNumber: 'SAMPLE-CR-0147',
+                matchedOn: 'Full name and date of birth. The middle name was not given.',
+              },
+            ],
+          }
         : { result: 'CLEAR', detail: 'No records found.' },
       sanctions: { result: 'CLEAR', detail: 'No match.' },
     }),

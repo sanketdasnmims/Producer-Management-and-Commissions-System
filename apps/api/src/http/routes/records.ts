@@ -68,7 +68,7 @@ import {
   removeAccount,
   saveSplit,
 } from '../../modules/payees.js';
-import { listRuns, nextPay } from '../../modules/runs.js';
+import { bankEffect, listRuns, nextPay } from '../../modules/runs.js';
 import { listPolicies } from '../../modules/sales.js';
 import { getStatement, statementCsv, statementPdf } from '../../modules/statements.js';
 import {
@@ -433,6 +433,11 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
         const id = idOf(ctx, at.id ?? '');
         return previewSplit(ctx, id, body.rules, (await nextPay(ctx, id)).amount);
       },
+    });
+    route('GET', `${base}/bank-effect`, {
+      for: who,
+      params,
+      handle: (ctx, { params: at }) => bankEffect(ctx, idOf(ctx, at.id ?? '')),
     });
     route('POST', `${base}/accounts`, {
       for: who,

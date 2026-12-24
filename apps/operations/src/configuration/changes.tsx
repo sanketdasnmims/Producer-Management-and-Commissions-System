@@ -8,10 +8,11 @@ import {
   words,
   type ChangeSet,
   useSession,
+  EffectNote,
 } from '@pmc/ui';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { EffectNote, useChangeSetAction } from './draft.js';
+import { useChangeSetAction } from './draft.js';
 
 const SetTag = ({ set }: { readonly set: ChangeSet }) => (
   <Tag tone={set.status === 'LIVE' ? 'good' : set.status === 'UNDONE' ? 'plain' : 'wait'}>

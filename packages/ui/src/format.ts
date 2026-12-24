@@ -41,12 +41,20 @@ const KIND_NAMES: Record<string, string> = {
   BONUS: 'Bonus',
   CARRIED: 'Carried from last time',
 };
-/** Short meanings for words a producer may not know. */
+/** Short meanings for insurance words, shown on hover, tap or focus. One wording everywhere. */
 export const MEANINGS: Readonly<Record<string, string>> = {
-  OVERRIDE: 'What you earn on a sale made by someone below you.',
+  OVERRIDE: 'What an agency earns on a sale made by someone below it.',
   ADVANCE: 'Commission paid before the premium that earns it has come in.',
   RECOVERY: 'Money paid early that is now earned back or taken from other pay.',
   CHARGEBACK: 'Commission taken back because a policy ended early.',
+  UPLINE: 'The agency above a producer. It earns an override on their sales.',
+  APPOINTMENT: 'The state’s record that a producer may sell for this insurance company.',
+  PERSISTENCY: 'How much of the premium sold is still in force after 13 months.',
+  NPN: 'National Producer Number. It identifies a licensed producer in every state.',
+  E_AND_O:
+    'Errors and omissions cover. It pays if a producer makes a mistake that costs a customer.',
+  FACE_AMOUNT: 'What a life policy pays when the insured person dies.',
+  PREMIUM_IN_FORCE: 'Yearly premium of every policy that has not ended.',
 };
 export const kindName = (kind: string): string => KIND_NAMES[kind] ?? words(kind);
 

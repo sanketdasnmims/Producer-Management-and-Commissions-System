@@ -14,12 +14,13 @@ That server listens on your computer only. The user owns the tables, so it sees 
 
 ## Changing it, and going back
 
-Each migration runs once, when the app starts. The last five can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
+Each migration runs once, when the app starts. The last six can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/012_pay_splits_bonuses_and_rates.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_finding_details.sql
 ```
 
+- **013** removes the details of screening findings.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -223,6 +224,7 @@ erDiagram
     text decided_by
     timestamptz updated_at
     date notice_on
+    jsonb findings
   }
   document {
     uuid id PK

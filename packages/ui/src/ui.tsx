@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
-import { get } from './api.js';
+import { ApiError, get } from './api.js';
 import { showDate } from './format.js';
 import { Icon, type IconName } from './icons.js';
 
@@ -322,10 +322,14 @@ export const ExportLink = ({
 export interface Column<T> {
   readonly name: string;
   readonly number?: boolean;
+  /** A short meaning, for an insurance word in the heading. */
+  readonly means?: string | undefined;
   /** For words that need more than one line. */
   readonly tall?: boolean;
   /** Takes the room the other columns leave, and is cut there. */
   readonly fill?: boolean;
+  /** Left out where the table is narrow, because another column or a filter says it too. */
+  readonly extra?: boolean;
   readonly show: (row: T) => ReactNode;
 }
 
@@ -360,26 +364,33 @@ export const Table = <T,>({
     <div className="empty">{empty}</div>
   ) : (
     <div className="table-wrap" tabIndex={0} role="region" aria-label={label}>
-      <table className="table">
-        <thead>
-          <tr>
+      {/* On a phone each row becomes a card. The roles keep it a table for screen readers. */}
+      <table className={columns.length > 3 ? 'table stacks' : 'table'} role="table">
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((column) => (
-              <th key={column.name} scope="col" className={column.number ? 'number' : undefined}>
-                {column.name}
+              <th
+                key={column.name}
+                scope="col"
+                role="columnheader"
+                className={column.number ? 'number' : column.extra ? 'extra' : undefined}
+              >
+                {column.means ? <Term means={column.means}>{column.name}</Term> : column.name}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row) => (
             <tr
+              role="row"
               key={rowKey(row)}
               className={open ? 'can-open' : undefined}
               onClick={open ? () => open(row) : undefined}
             >
               {columns.map((column, index) =>
                 index === 0 ? (
-                  <th key={column.name} scope="row" onPointerEnter={showWhole}>
+                  <th key={column.name} scope="row" role="rowheader" onPointerEnter={showWhole}>
                     {open ? (
                       <button
                         type="button"
@@ -398,6 +409,8 @@ export const Table = <T,>({
                 ) : (
                   <td
                     key={column.name}
+                    role="cell"
+                    data-label={column.name}
                     className={
                       column.number
                         ? 'number'
@@ -405,7 +418,9 @@ export const Table = <T,>({
                           ? 'tall'
                           : column.fill
                             ? 'fill'
-                            : undefined
+                            : column.extra
+                              ? 'extra'
+                              : undefined
                     }
                     onPointerEnter={showWhole}
                   >
@@ -526,6 +541,7 @@ export const Drawer = ({
   children,
   beside = false,
   wide = false,
+  small = false,
 }: {
   readonly title: string;
   readonly close: () => void;
@@ -534,6 +550,8 @@ export const Drawer = ({
   readonly beside?: boolean;
   /** Centered and broad, for a table or a longer form. */
   readonly wide?: boolean;
+  /** Centered and narrow, for one question. */
+  readonly small?: boolean;
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -547,7 +565,7 @@ export const Drawer = ({
     <dialog
       ref={ref}
       aria-label={title}
-      className={beside ? 'beside' : wide ? 'centered' : undefined}
+      className={beside ? 'beside' : wide ? 'centered' : small ? 'centered small' : undefined}
       onCancel={(event) => {
         event.preventDefault();
         close();
@@ -614,14 +632,33 @@ export const Load = <T,>({
   readonly path: string;
   readonly children: (data: T) => ReactNode;
 }) => {
-  const { data, error } = useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey: [path],
     queryFn: () => get<T>(path),
     // While a filter changes, the list it had stays, so nothing jumps and no search box is redrawn.
     placeholderData: (before, query) =>
       String(query?.queryKey[0]).split('?')[0] === path.split('?')[0] ? before : undefined,
   });
-  if (error) return <Problem error={error} />;
+  if (error)
+    return (
+      <div className="note debit stack tight" role="alert">
+        <p>
+          {error instanceof ApiError && error.status >= 500
+            ? 'This part did not load. Nothing you saved is lost.'
+            : error.message}
+        </p>
+        <div>
+          <button
+            type="button"
+            className="button"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
   if (data === undefined)
     return (
       <div className="skeleton" role="status" aria-label="Loading">

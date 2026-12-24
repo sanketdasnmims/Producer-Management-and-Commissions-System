@@ -2,6 +2,7 @@ import { type ProductLine, formatDate, formatMoney, plusWorkingDays } from '@pmc
 import { notFound } from '../http/errors.js';
 import { LINE_LABELS, eligibilityFor } from './clearance.js';
 import { type Ctx, seesSensitive } from './context.js';
+import type { ScreeningFinding } from '../ports/registry.js';
 import { loadParameters } from './parameters.js';
 
 export interface Evidence {
@@ -141,8 +142,9 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
         detail: string;
         on: string;
         notice: string | null;
+        findings: ScreeningFinding[];
       }>(
-        `SELECT kind, detail, updated_at::date::text AS "on", notice_on AS notice FROM credential_check
+        `SELECT kind, detail, findings, updated_at::date::text AS "on", notice_on AS notice FROM credential_check
          WHERE party_id = $1 AND result = 'REVIEW' AND kind <> 'INSURANCE'`,
         [id],
       );
@@ -169,7 +171,15 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
               label: check.kind === 'SANCTIONS' ? 'Sanctions screening' : 'Background check',
               value: check.detail,
             },
-            { label: 'Found on', value: formatDate(check.on) },
+            { label: 'Reported to us', value: formatDate(check.on) },
+            ...check.findings.flatMap((item) => [
+              { label: 'What', value: item.what },
+              { label: 'Where', value: item.where },
+              { label: 'When', value: formatDate(item.on) },
+              { label: 'How it ended', value: item.outcome },
+              { label: 'Case', value: item.caseNumber },
+              { label: 'Matched on', value: item.matchedOn },
+            ]),
           ]),
         ],
       };

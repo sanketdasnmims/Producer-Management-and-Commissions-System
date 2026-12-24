@@ -9,10 +9,13 @@ import {
   METHODS,
   PAID_ON,
   useSession,
+  EffectNote,
+  type PayEffect,
+  post,
 } from '@pmc/ui';
 import type { ProgramLevel } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { LevelsEditor, firstLevel } from '../levels.js';
 
 const TITLES: Record<string, string> = {
@@ -285,6 +288,13 @@ const ProgramFilters = ({ filters }: { readonly filters: Filters | undefined }) 
   );
 };
 
+/** The plan's own name, never only its code. */
+const PlanName = ({ code }: { readonly code: string }) => (
+  <Load<Configuration> path="/configuration">
+    {({ plans }) => <p>{plans.find((plan) => plan.code === code)?.name ?? code}</p>}
+  </Load>
+);
+
 const Fields = ({ change }: { readonly change: Change }) => {
   const { levels } = useSession();
   const input = (
@@ -310,7 +320,7 @@ const Fields = ({ change }: { readonly change: Change }) => {
     case 'SET_RATE':
       return (
         <>
-          <p>{String(change.planCode)}</p>
+          <PlanName code={String(change.planCode)} />
           <div className="form-grid">
             {input('value', 'New rate', { inputMode: 'decimal' })}
             {input('effectiveFrom', 'Starts', day, 'For policies sold from this day.')}
@@ -354,7 +364,7 @@ const Fields = ({ change }: { readonly change: Change }) => {
     case 'SET_PLAN':
       return (
         <>
-          <p>{String(change.planCode)}</p>
+          <PlanName code={String(change.planCode)} />
           {input('name', 'Name')}
           {select('renewalHierarchy', 'Who earns overrides on renewals', {
             AT_ISSUE: 'The uplines when it was sold',
@@ -549,22 +559,42 @@ export const ChangeForm = ({
   readonly close: () => void;
 }) => {
   const add = useMutation({ mutationFn: save });
+  const effect = useMutation({
+    mutationFn: (next: Change) => post<PayEffect>('/changes/effect', next),
+  });
+  const form = useRef<HTMLFormElement>(null);
   return (
     <Drawer title={TITLES[change.type] ?? 'Change a setting'} close={close} beside>
       <form
+        ref={form}
         className="stack"
         data-agent="change-form"
+        onChange={() => effect.reset()}
         onSubmit={(event) => {
           event.preventDefault();
           add.mutate(collect(change, new FormData(event.currentTarget)));
         }}
       >
         <Fields change={change} />
-        <Problem error={add.error} />
-        <div>
+        {effect.data ? <EffectNote effect={effect.data} /> : null}
+        <Problem error={add.error ?? effect.error} />
+        <div className="row">
           <button className="button main" data-agent="save-change" disabled={add.isPending}>
             Add to changes
           </button>
+          {change.type === 'SET_RATE' || change.type === 'MOVE_PRODUCER' ? (
+            <button
+              type="button"
+              className="button"
+              disabled={effect.isPending}
+              onClick={() => {
+                if (form.current?.reportValidity())
+                  effect.mutate(collect(change, new FormData(form.current)));
+              }}
+            >
+              {effect.isPending ? 'Working it out' : 'See the effect on pay'}
+            </button>
+          ) : null}
         </div>
         <p className="quiet small">Nothing goes live until you test it and choose Go live.</p>
       </form>

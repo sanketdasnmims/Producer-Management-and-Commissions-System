@@ -1,8 +1,16 @@
-import { Problem, actAsAgent, plural, post, type AgentPlan, type ChangeSet } from '@pmc/ui';
+import {
+  Problem,
+  actAsAgent,
+  plural,
+  post,
+  type AgentPlan,
+  type ChangeSet,
+  EffectNote,
+} from '@pmc/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { EffectNote, useDraft } from './configuration/draft.js';
+import { useDraft } from './configuration/draft.js';
 import { type Hands, Stopped, createHands } from './hands.js';
 
 type Mode = 'EACH' | 'LIVE' | 'ALL';

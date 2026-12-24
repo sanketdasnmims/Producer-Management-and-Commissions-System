@@ -772,33 +772,39 @@ a.figure:hover {
   gap: 1.25rem;
 }
 .pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.2rem;
+  border-radius: calc(var(--corner) + 0.15rem);
+  background: var(--wash);
+  scrollbar-width: none;
 }
 .pills button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.45rem;
-  min-height: 2.1rem;
-  padding: 0.2rem 0.8rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 2rem;
-  background: var(--paper);
+  min-height: 1.75rem;
+  padding: 0.1rem 0.75rem;
+  border: 0;
+  border-radius: calc(var(--corner) - 0.1rem);
+  background: none;
+  color: var(--soft);
   font-weight: 600;
   cursor: pointer;
 }
 .pills button span {
-  color: var(--soft);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .pills button:hover {
-  background: var(--wash);
+  color: var(--ink);
 }
 .pills [aria-pressed='true'] {
-  border-color: var(--accent);
-  background: var(--accent-wash);
+  background: var(--paper);
   color: var(--accent);
+  box-shadow: 0 1px 2px rgb(20 32 46 / 0.16);
 }
 .action-menu {
   position: relative;
@@ -1057,6 +1063,7 @@ a.figure:hover {
 
 /* Tables: one line per row. A long value is cut with dots and opens in full on hover or focus. */
 .table-wrap {
+  container: table / inline-size;
   overflow: auto;
   max-height: calc(100dvh - var(--bar) - 9rem);
   border: 1px solid var(--line);
@@ -1193,13 +1200,6 @@ a.figure:hover {
   font-weight: 600;
   white-space: nowrap;
 }
-.tag::before {
-  content: '';
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: currentColor;
-}
 .tag.good {
   background: var(--good-wash);
   color: var(--good);
@@ -1208,16 +1208,9 @@ a.figure:hover {
   background: var(--wait-wash);
   color: var(--wait);
 }
-.tag.wait::before {
-  background: none;
-  border: 2px solid currentColor;
-}
 .tag.bad {
   background: var(--bad-wash);
   color: var(--bad);
-}
-.tag.bad::before {
-  border-radius: 0;
 }
 .tag.plain {
   background: var(--wash);
@@ -1669,7 +1662,7 @@ dialog.centered {
 }
 @media (max-width: 860px) {
   .table {
-    min-width: 34rem;
+    min-width: 0;
   }
   .table-wrap {
     max-height: none;
@@ -1791,4 +1784,106 @@ dialog.centered {
   grid-template-columns: 5rem auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
+}
+
+dialog.centered.small {
+  width: min(30rem, calc(100vw - 2rem));
+}
+
+/* Tables fit their place: text gives way first, and the last money column always stays in view. */
+.table tbody tr {
+  background: var(--paper);
+}
+.table.stacks tr > .number:last-child {
+  position: sticky;
+  right: 0;
+  background: inherit;
+}
+.table.stacks thead tr {
+  background: var(--paper);
+}
+.table.stacks thead tr > .number:last-child {
+  z-index: 3;
+}
+@container table (max-width: 68rem) {
+  .table.stacks tbody th,
+  .table.stacks tbody td:not(.tall, .fill) {
+    max-width: 10rem;
+  }
+  .table.stacks :is(th, td) {
+    padding-inline: 0.5rem;
+  }
+}
+@container table (max-width: 52rem) {
+  .table.stacks tbody th,
+  .table.stacks tbody td:not(.tall, .fill) {
+    max-width: 7.75rem;
+  }
+  .table.stacks :is(th, td) {
+    padding-inline: 0.4rem;
+  }
+}
+@container table (max-width: 33rem) {
+  .table.stacks,
+  .table.stacks :is(tbody, tr, td, th, tfoot) {
+    display: block;
+  }
+  .table.stacks thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table.stacks tbody tr {
+    padding: 0.7rem 0.9rem;
+  }
+  .table.stacks tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .table.stacks tbody tr > :is(th, td),
+  .table.stacks tbody tr > td:not(.tall, .fill) {
+    position: static;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    width: auto;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    padding: 0.2rem 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+  .table.stacks tbody tr > th {
+    text-align: left;
+    font-size: 1.05em;
+  }
+  .table.stacks tbody td::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--soft);
+    font-weight: 400;
+    text-align: left;
+  }
+  .table.stacks .button {
+    min-height: 2.5rem;
+  }
+}
+
+@container table (max-width: 60rem) {
+  .table.stacks .extra {
+    display: none;
+  }
+}
+@container table (max-width: 33rem) {
+  .table.stacks tbody tr > td.extra {
+    display: flex;
+  }
+  .table:not(.stacks) tbody :is(th, td) {
+    max-width: none;
+    white-space: normal;
+  }
 }

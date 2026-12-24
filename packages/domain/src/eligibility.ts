@@ -1,5 +1,5 @@
 import type { Decimal } from 'decimal.js';
-import { type IsoDate, addDays, daysBetween } from './dates.js';
+import { type IsoDate, addDays, daysBetween, formatDate } from './dates.js';
 import { type Numeric, dec, formatMoney } from './money.js';
 
 export type AppointmentRule = 'BEFORE_SALE' | 'FIRST_BUSINESS' | 'NONE';
@@ -74,6 +74,15 @@ export interface EligibilityResult {
   readonly requirements: readonly RequirementResult[];
 }
 
+/** What a license covers, in the words people use. */
+const AUTHORITY_WORDS: Readonly<Record<string, string>> = {
+  LIFE: 'life and annuity',
+  HEALTH: 'health',
+  PROPERTY_CASUALTY: 'property and casualty',
+};
+const covers = (code: string): string =>
+  AUTHORITY_WORDS[code] ?? code.toLowerCase().replaceAll('_', ' ');
+
 const result = (code: RequirementCode, met: boolean, reason: string): RequirementResult => ({
   code,
   met,
@@ -93,21 +102,21 @@ const licenseHeld = (input: EligibilityInput): RequirementResult => {
     return result(
       'LICENSE',
       true,
-      `${input.lineOfAuthority} license active in ${input.state} to ${active.expiresOn}.`,
+      `Licensed for ${covers(input.lineOfAuthority)} in ${input.state} until ${formatDate(active.expiresOn)}.`,
     );
   }
   if (matching.length > 0) {
     return result(
       'LICENSE',
       false,
-      `The ${input.lineOfAuthority} license in ${input.state} was not active on ${input.date}. Renew it with the state.`,
+      `The ${covers(input.lineOfAuthority)} license in ${input.state} was not active on ${formatDate(input.date)}. Renew it with the state.`,
     );
   }
   return result(
     'LICENSE',
     false,
     inState.length > 0
-      ? `Licensed in ${input.state}, but not for ${input.lineOfAuthority}. Add that line of authority.`
+      ? `Licensed in ${input.state}, but not for ${covers(input.lineOfAuthority)}. Add it to the license with the state.`
       : `No license in ${input.state}. Apply there first.`,
   );
 };
@@ -203,11 +212,15 @@ const insuranceValid = (input: EligibilityInput): RequirementResult => {
     );
   }
   return input.insuranceExpiresOn >= input.date
-    ? result('INSURANCE', true, `Errors and omissions cover runs to ${input.insuranceExpiresOn}.`)
+    ? result(
+        'INSURANCE',
+        true,
+        `Errors and omissions cover runs to ${formatDate(input.insuranceExpiresOn)}.`,
+      )
     : result(
         'INSURANCE',
         false,
-        `Errors and omissions cover ended on ${input.insuranceExpiresOn}. Upload the renewal.`,
+        `Errors and omissions cover ended on ${formatDate(input.insuranceExpiresOn)}. Upload the renewal.`,
       );
 };
 

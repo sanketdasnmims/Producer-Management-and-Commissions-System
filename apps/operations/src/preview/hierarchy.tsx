@@ -1,8 +1,11 @@
 import {
   Details,
   Drawer,
+  EffectNote,
   Field,
   LINE_NAMES,
+  type PayEffect,
+  kindName,
   Load,
   Money,
   Page,
@@ -18,7 +21,7 @@ import {
   useLevelName,
   useSession,
 } from '@pmc/ui';
-import { type ProductLine, addMonths, formatMoney, sum } from '@pmc/domain';
+import { type ProductLine, addMonths, formatMoney } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -47,6 +50,15 @@ interface Preview {
   readonly to: string;
   readonly peopleMoved: number;
   readonly premiumMoved: string;
+  readonly policies: number;
+  readonly renewalsMove: number;
+  readonly examples: {
+    readonly id: string;
+    readonly number: string;
+    readonly customer: string;
+    readonly seller: string;
+    readonly renewalsMove: boolean;
+  }[];
 }
 
 const grow = (nodes: readonly Node[]): readonly Branch[] => {
@@ -58,7 +70,9 @@ const grow = (nodes: readonly Node[]): readonly Branch[] => {
       ...node,
       team,
       size: team.reduce((total, item) => total + item.size + 1, 0),
-      teamPremium: sum([node.premium, ...team.map((item) => item.teamPremium)]).toFixed(2),
+      teamPremium: (
+        Number(node.premium) + team.reduce((total, item) => total + Number(item.teamPremium), 0)
+      ).toFixed(2),
     };
   };
   return (under.get(null) ?? []).map(build);
@@ -117,11 +131,29 @@ const MoveDrawer = ({
         effectiveFrom: start,
       }),
   });
+  const effect = useMutation({
+    mutationFn: () =>
+      post<PayEffect>('/changes/effect', {
+        type: 'MOVE_PRODUCER',
+        partyId: node.id,
+        partyName: node.name,
+        uplineId,
+        uplineName: nodes.find((item) => item.id === uplineId)?.name ?? '',
+        productLine: line || null,
+        effectiveFrom: start,
+      }),
+  });
   const { mutate, reset } = preview;
+  const { mutate: work, reset: forget } = effect;
   useEffect(() => {
     if (uplineId && start) mutate();
     else reset();
   }, [uplineId, start, line, mutate, reset]);
+  const fine = preview.data?.problems.length === 0;
+  useEffect(() => {
+    if (fine) work();
+    else forget();
+  }, [fine, uplineId, start, line, work, forget]);
   const upline = nodes.find((item) => item.id === uplineId);
   const data = preview.data;
   return (
@@ -165,13 +197,47 @@ const MoveDrawer = ({
                 ['Premium they hold', <Money key="p" value={data.premiumMoved} />],
               ]}
             />
+            <h3>Pay before and after</h3>
+            {effect.data ? (
+              <EffectNote effect={effect.data} />
+            ) : effect.error ? (
+              <Problem error={effect.error} />
+            ) : (
+              <p className="quiet" role="status">
+                Trying it on the last 3 months
+              </p>
+            )}
+            <h3>Policies</h3>
             <p>
-              Sales from {showDate(start)} pay overrides to {data.to} and those above. Earlier sales
-              follow each plan’s own rule for renewals.
+              Sales from {showDate(start)} pay overrides to {data.to} and those above. Of{' '}
+              {plural(data.policies, 'policy', 'policies')} in force,{' '}
+              {data.renewalsMove === 0
+                ? 'all keep paying renewals to today’s uplines'
+                : `${data.renewalsMove} pay renewals to the new uplines, by their plan’s rule`}
+              .
             </p>
+            {data.examples.length > 0 ? (
+              <details>
+                <summary>Largest policies</summary>
+                <Table
+                  label="Policies of the people who move"
+                  empty=""
+                  rows={data.examples}
+                  rowKey={(row) => row.id + row.seller}
+                  columns={[
+                    { name: 'Policy', show: (row) => row.number },
+                    { name: 'Seller', show: (row) => row.seller },
+                    {
+                      name: 'Renewals go to',
+                      show: (row) => (row.renewalsMove ? 'New uplines' : 'Uplines at the sale'),
+                    },
+                  ]}
+                />
+              </details>
+            ) : null}
             <p className="quiet">
-              Next you test it, which shows pay before and after. Then a colleague puts it live. You
-              can undo it, also before it starts.
+              Next you test it, then a colleague puts it live. You can undo it, also before it
+              starts.
             </p>
             <div>
               <button
@@ -209,13 +275,38 @@ interface ChartProps {
 
 /** A large team starts closed, so thousands of producers stay quick to draw and easy to read. */
 const OPEN_UP_TO = 12;
+/** How many cards or rows are drawn before someone asks for more. */
+const PAGE = 60;
+
+const More = ({
+  shown,
+  all,
+  more,
+}: {
+  readonly shown: number;
+  readonly all: number;
+  readonly more: () => void;
+}) =>
+  all > shown ? (
+    <button type="button" className="button" onClick={more}>
+      Show more. {shown} of {all.toLocaleString('en-US')}
+    </button>
+  ) : null;
 
 const Chart = ({ nodes, chosen, choose, move }: ChartProps) => {
   const levelName = useLevelName();
   const roots = useMemo(() => grow(nodes), [nodes]);
   const teams = roots.filter((root) => root.team.length > 0);
   const alone = roots.filter((root) => root.team.length === 0);
+  // Direct reports of each agency, to know when an opened team has more to show.
+  const sizeOf = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const node of nodes)
+      if (node.upperId) count.set(node.upperId, (count.get(node.upperId) ?? 0) + 1);
+    return count;
+  }, [nodes]);
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
+  const [many, setMany] = useState(PAGE);
   const [zoom, setZoom] = useState(1);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -297,14 +388,14 @@ const Chart = ({ nodes, chosen, choose, move }: ChartProps) => {
           type="button"
           className="org-toggle"
           aria-expanded={isOpen(branch)}
-          aria-label={`${isOpen(branch) ? 'Close' : 'Open'} the team of ${branch.name}`}
+          aria-label={`${isOpen(branch) ? 'Close' : 'Open'} the team of ${branch.name}, ${branch.size}`}
           onClick={() => {
             const next = new Set(flipped);
             if (!next.delete(branch.id)) next.add(branch.id);
             setFlipped(next);
           }}
         >
-          {isOpen(branch) ? '−' : '+'} {branch.size}
+          <span aria-hidden>{isOpen(branch) ? '−' : '+'}</span> {branch.size}
         </button>
       ) : null}
     </div>
@@ -323,9 +414,11 @@ const Chart = ({ nodes, chosen, choose, move }: ChartProps) => {
             {single.length > 0 ? (
               <li>
                 <ul className="org-stack">
-                  {single.map((item) => (
-                    <li key={item.id}>{card(item)}</li>
-                  ))}
+                  {single
+                    .filter((item, index) => index < many || highlighted.has(item.id))
+                    .map((item) => (
+                      <li key={item.id}>{card(item)}</li>
+                    ))}
                 </ul>
               </li>
             ) : null}
@@ -360,16 +453,21 @@ const Chart = ({ nodes, chosen, choose, move }: ChartProps) => {
       </div>
       <div className="org" ref={view} tabIndex={0} role="region" aria-label="Organization chart">
         <div ref={inner} style={{ zoom, width: 'max-content', minWidth: '100%' }}>
-          <ul className="org-tree">{teams.map(tree)}</ul>
+          <ul className="org-tree">{teams.slice(0, many).map(tree)}</ul>
         </div>
       </div>
+      <More
+        shown={many}
+        all={Math.max(teams.length, alone.length, ...[...flipped].map((id) => sizeOf.get(id) ?? 0))}
+        more={() => setMany(many + 200)}
+      />
       {alone.length > 0 ? (
         <Section
           title="No upline and no team"
           about="They deal with you directly. Check that this is meant."
         >
           <div className="org-alone">
-            {alone.map((branch) => (
+            {alone.slice(0, many).map((branch) => (
               <div key={branch.id}>{card(branch)}</div>
             ))}
           </div>
@@ -381,44 +479,126 @@ const Chart = ({ nodes, chosen, choose, move }: ChartProps) => {
 
 const List = ({ nodes, chosen, choose }: ChartProps) => {
   const levelName = useLevelName();
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [many, setMany] = useState(PAGE * 4);
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const roots = useMemo(() => grow(nodes), [nodes]);
   const rows: (Branch & { readonly depth: number })[] = [];
   const walk = (branches: readonly Branch[], depth: number): void => {
     for (const branch of branches) {
       rows.push({ ...branch, depth });
-      walk(branch.team, depth + 1);
+      if (!closed.has(branch.id)) walk(branch.team, depth + 1);
     }
   };
-  walk(grow(nodes), 0);
+  walk(roots, 0);
   return (
-    <Table
-      label="Hierarchy"
-      empty="No producers yet."
-      rows={rows}
-      rowKey={(row) => row.id}
-      open={(row) => choose(row.id)}
-      columns={[
-        {
-          name: 'Name',
-          show: (row) => (
-            <span style={{ paddingLeft: `${row.depth * 1.25}rem` }}>
-              {chosen === row.id ? <strong>{row.name}</strong> : row.name}
-            </span>
-          ),
-        },
-        { name: 'Level', show: (row) => levelName(row.level) },
-        {
-          name: 'Upline',
-          show: (row) =>
-            nodes.find((node) => node.id === row.upperId)?.name ??
-            (row.team.length === 0 ? <Tag tone="wait">None</Tag> : 'Top'),
-        },
-        { name: 'Team', number: true, show: (row) => (row.size > 0 ? row.size : '') },
-        { name: 'Own premium', number: true, show: (row) => <Money value={row.premium} /> },
-        { name: 'With team', number: true, show: (row) => <Money value={row.teamPremium} /> },
-      ]}
-    />
+    <>
+      <Table
+        label="Hierarchy"
+        empty="No producers yet."
+        rows={rows.slice(0, many)}
+        rowKey={(row) => row.id}
+        open={(row) => choose(row.id)}
+        columns={[
+          {
+            name: 'Name',
+            show: (row) => (
+              <span style={{ paddingLeft: `${row.depth * 1.25}rem` }}>
+                {chosen === row.id ? <strong>{row.name}</strong> : row.name}
+              </span>
+            ),
+          },
+          { name: 'Level', show: (row) => levelName(row.level) },
+          {
+            name: 'Upline',
+            show: (row) =>
+              byId.get(row.upperId ?? '')?.name ??
+              (row.team.length === 0 ? <Tag tone="wait">None</Tag> : 'Top'),
+          },
+          {
+            name: 'Team',
+            number: true,
+            show: (row) =>
+              row.size > 0 ? (
+                <button
+                  type="button"
+                  className="org-toggle"
+                  aria-expanded={!closed.has(row.id)}
+                  aria-label={`${closed.has(row.id) ? 'Open' : 'Close'} the team of ${row.name}, ${row.size}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const next = new Set(closed);
+                    if (!next.delete(row.id)) next.add(row.id);
+                    setClosed(next);
+                  }}
+                >
+                  <span aria-hidden>{closed.has(row.id) ? '+' : '−'}</span> {row.size}
+                </button>
+              ) : (
+                ''
+              ),
+          },
+          { name: 'Own premium', number: true, show: (row) => <Money value={row.premium} /> },
+          { name: 'With team', number: true, show: (row) => <Money value={row.teamPremium} /> },
+        ]}
+      />
+      <More shown={many} all={rows.length} more={() => setMany(many + 400)} />
+    </>
   );
 };
+
+interface Example {
+  readonly line: ProductLine;
+  readonly product: string;
+  readonly plan: string;
+  readonly total: string;
+  readonly lines: {
+    readonly partyId: string;
+    readonly partyName: string;
+    readonly kind: string;
+    readonly rate: string;
+    readonly amount: string;
+  }[];
+}
+
+/** UI-11: real amounts from the real calculator, on a sale that is easy to compare. */
+const SaleExample = ({ id }: { readonly id: string }) => (
+  <Load<Example[]> path={`/producers/${id}/sale-example`}>
+    {(examples) =>
+      examples.length === 0 ? (
+        <p className="quiet small">They have no plan yet, so a sale cannot be paid.</p>
+      ) : (
+        <div className="stack">
+          {examples.map((item) => (
+            <div key={item.line}>
+              <p className="small">
+                <strong>{LINE_NAMES[item.line]}</strong>{' '}
+                <span className="quiet">
+                  {item.line === 'GROUP'
+                    ? '10 employees, one month'
+                    : item.line === 'ANNUITY'
+                      ? '$1,000 of premium'
+                      : '$1,000 of first-year premium'}
+                </span>
+              </p>
+              <ul className="earners">
+                {item.lines.map((row) => (
+                  <li key={`${row.partyId}${row.kind}`}>
+                    <span>
+                      {row.partyName}
+                      <span className="quiet small"> {kindName(row.kind)}</span>
+                    </span>
+                    <Money value={row.amount} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )
+    }
+  </Load>
+);
 
 const Chosen = ({
   node,
@@ -443,14 +623,13 @@ const Chosen = ({
       </div>
       <div>
         <h3>Who earns on a sale by them</h3>
+        <SaleExample id={node.id} />
+        <h3>Everyone above them</h3>
         <ol className="ladder">
           {[...line].reverse().map((step) => (
             <li key={step.id}>
               <span>{step.id === node.id ? <strong>{step.name}</strong> : step.name}</span>
-              <span className="quiet small">
-                {step.id === node.id ? 'Commission' : 'Override'},{' '}
-                {levelName(step.level) || 'no level'}
-              </span>
+              <span className="quiet small">{levelName(step.level) || 'No level'}</span>
             </li>
           ))}
         </ol>
@@ -536,6 +715,13 @@ export const HierarchyPage = () => {
       <Page title="Hierarchy" lead="Who earns overrides on whom, as it stands on any day.">
         <Load<Node[]> path={`/hierarchy?date=${date}${line ? `&line=${line}` : ''}`}>
           {(nodes) => {
+            if (nodes.length === 0)
+              return (
+                <div className="empty">
+                  Producers and their uplines show here once someone is approved.
+                  <Link to="/production/onboarding?invite=1">Invite a producer</Link>
+                </div>
+              );
             const node = nodes.find((item) => item.id === chosen);
             const mover = nodes.find((item) => item.id === moving?.id);
             const props: ChartProps = {
@@ -553,12 +739,18 @@ export const HierarchyPage = () => {
                     aria-label="Find someone in the hierarchy"
                     placeholder="Jump to a name"
                     onChange={(event) => {
-                      const found = nodes.find((item) => item.name === event.target.value);
+                      const typed = event.target.value.trim().toLowerCase();
+                      const matching = typed
+                        ? nodes.filter((item) => item.name.toLowerCase().includes(typed))
+                        : [];
+                      const found =
+                        matching.find((item) => item.name.toLowerCase() === typed) ??
+                        (matching.length === 1 ? matching[0] : undefined);
                       if (found) setChosen(found.id);
                     }}
                   />
                   <datalist id="hierarchy-people">
-                    {nodes.map((item) => (
+                    {nodes.slice(0, 2000).map((item) => (
                       <option key={item.id} value={item.name} />
                     ))}
                   </datalist>

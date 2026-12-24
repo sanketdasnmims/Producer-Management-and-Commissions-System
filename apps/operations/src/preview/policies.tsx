@@ -7,18 +7,60 @@ import {
   Pills,
   type Policy,
   PolicyTable,
+  plural,
+  policyColumns,
+  words,
 } from '@pmc/ui';
 import type { ProductLine } from '@pmc/domain';
 import { useNavigate } from 'react-router';
-import { SavedViews, useFilter } from '../lists.js';
+import { SavedViews, useColumns, useFilter, useMoreFilters } from '../lists.js';
 import { Find } from './parts.js';
 import { SaleDrawer } from './sale.js';
+
+const PolicyList = ({
+  policies,
+  query,
+}: {
+  readonly policies: Policy[];
+  readonly query: string;
+}) => {
+  const navigate = useNavigate();
+  const more = useMoreFilters(policies, [
+    { key: 'state', label: 'State', of: (row) => row.state },
+    { key: 'product', label: 'Product', of: (row) => row.product },
+    { key: 'seller', label: 'Seller', of: (row) => row.sellers.map((seller) => seller.name) },
+    {
+      key: 'status',
+      label: 'Status',
+      of: (row) => (row.status === 'IN_FORCE' ? row.status : (row.endReason ?? row.status)),
+      name: words,
+    },
+  ]);
+  const columns = useColumns<Policy>('policies', policyColumns);
+  return (
+    <>
+      <div className="row between">
+        <span className="quiet small">{plural(more.rows.length, 'policy', 'policies')}</span>
+        <span className="row">
+          {more.button}
+          {columns.button}
+          <SavedViews />
+          <ExportLink href={`/export/policies?${query}`} />
+        </span>
+      </div>
+      <PolicyTable
+        policies={more.rows}
+        columns={columns.columns}
+        open={(policy) => void navigate(`/production/policies/${policy.id}`)}
+      />
+    </>
+  );
+};
 
 export const PoliciesPage = () => {
   const [search, setSearch] = useFilter<string>('find', '');
   const [asked, setLine] = useFilter<string>('line', 'ALL');
   const [adding, setAdding] = useFilter<string>('new', '');
-  const navigate = useNavigate();
   const line = asked in LINE_NAMES ? (asked as ProductLine) : 'ALL';
   const query = `search=${encodeURIComponent(search)}`;
   return (
@@ -49,18 +91,11 @@ export const PoliciesPage = () => {
             })),
           ]}
         />
-        <span className="push row">
-          <SavedViews />
-          <ExportLink href={`/export/policies?${query}`} />
-        </span>
       </div>
       <Load<Policy[]> path={`/policies?${query}${line === 'ALL' ? '' : `&line=${line}`}`}>
         {(policies) => (
           <>
-            <PolicyTable
-              policies={policies}
-              open={(policy) => void navigate(`/production/policies/${policy.id}`)}
-            />
+            <PolicyList policies={policies} query={query} />
             {policies.length >= 300 ? (
               <p className="quiet">These are the newest 300. Search to find older ones.</p>
             ) : null}

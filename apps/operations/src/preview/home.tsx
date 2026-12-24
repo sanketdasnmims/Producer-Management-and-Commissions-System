@@ -63,7 +63,7 @@ export const HomePage = () => {
               {(items) => (
                 <Table
                   label="Tasks"
-                  empty="Nothing is waiting."
+                  empty="Nothing is waiting. New work appears by itself."
                   rows={items.slice(0, 5)}
                   rowKey={(item) => item.id}
                   open={(item) => void navigate(`/production/tasks?open=${item.id}`)}
