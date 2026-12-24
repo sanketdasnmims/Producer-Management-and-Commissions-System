@@ -8,12 +8,12 @@ A multi-tenant application that lets insurance carriers onboard producers, decid
 
 Four qualities drive every decision, in this order:
 
-| Quality | What it means here |
-| --- | --- |
-| Correct money | Exact decimal arithmetic, pure functions, every line replayable |
-| Isolation | One carrier can never see another's data, even if a query forgets a filter |
-| Traceability | Every amount, change and AI action explains itself later |
-| Changeability | Rates, plans and rules are data, not code |
+| Quality       | What it means here                                                         |
+| ------------- | -------------------------------------------------------------------------- |
+| Correct money | Exact decimal arithmetic, pure functions, every line replayable            |
+| Isolation     | One carrier can never see another's data, even if a query forgets a filter |
+| Traceability  | Every amount, change and AI action explains itself later                   |
+| Changeability | Rates, plans and rules are data, not code                                  |
 
 ## 2. Shape: a modular monolith
 
@@ -36,22 +36,22 @@ A lint rule stops `domain` importing from anything else.
 
 ## 3. Modules in the API
 
-| Module | Owns | Requirements |
-| --- | --- | --- |
-| `identity` | Sign-in, sessions, roles | NFR-10, NFR-11 |
-| `producers` | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
-| `onboarding` | Cases and their steps | ONB |
-| `appointments` | Filing rules and status | APT |
-| `hierarchy` | Dated links, moves, previews | HIE |
-| `sales` | Policies, sellers, premium events | TXN, SPL |
-| `commissions` | Lines, advances, chargebacks, recalculation | CAL, ADV, CHB |
-| `incentives` | Programs and results | INC |
-| `runs` | Runs, payments, statements | PAY |
-| `disputes` | Questions, answers, hand-off | DSP |
-| `workitems` | The in-basket | INB |
-| `configuration` | Rates, parameters, change sets | RAT, CFG |
-| `ai` | Agent, assistant, document reading | AI, CHT, AGT |
-| `audit` | Append-only history | NFR-12 |
+| Module          | Owns                                           | Requirements            |
+| --------------- | ---------------------------------------------- | ----------------------- |
+| `identity`      | Sign-in, sessions, roles                       | NFR-10, NFR-11          |
+| `producers`     | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
+| `onboarding`    | Cases and their steps                          | ONB                     |
+| `appointments`  | Filing rules and status                        | APT                     |
+| `hierarchy`     | Dated links, moves, previews                   | HIE                     |
+| `sales`         | Policies, sellers, premium events              | TXN, SPL                |
+| `commissions`   | Lines, advances, chargebacks, recalculation    | CAL, ADV, CHB           |
+| `incentives`    | Programs and results                           | INC                     |
+| `runs`          | Runs, payments, statements                     | PAY                     |
+| `disputes`      | Questions, answers, hand-off                   | DSP                     |
+| `workitems`     | The in-basket                                  | INB                     |
+| `configuration` | Rates, parameters, change sets                 | RAT, CFG                |
+| `ai`            | Agent, assistant, document reading             | AI, CHT, AGT            |
+| `audit`         | Append-only history                            | NFR-12                  |
 
 A module calls another through its service, never its tables.
 
@@ -101,15 +101,15 @@ AI never produces an amount or an eligibility result. Text from documents is pas
 
 ## 7. Security
 
-| Threat | Control |
-| --- | --- |
-| Cross-tenant access | Row-level security, plus tests that try it |
-| Stolen session | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life |
-| Cross-site request | SameSite=Strict and an Origin check on writes |
-| Password theft | scrypt with a salt per user; sign-in rate limit |
-| Injection | Parameterized SQL only; every input validated by schema |
-| Prompt injection | Fixed tools, user rights, documents as data, suspicious text reported |
-| Payment fraud | Two people per run, bank-change hold, sanctions check |
+| Threat              | Control                                                                     |
+| ------------------- | --------------------------------------------------------------------------- |
+| Cross-tenant access | Row-level security, plus tests that try it                                  |
+| Stolen session      | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life |
+| Cross-site request  | SameSite=Strict and an Origin check on writes                               |
+| Password theft      | scrypt with a salt per user; sign-in rate limit                             |
+| Injection           | Parameterized SQL only; every input validated by schema                     |
+| Prompt injection    | Fixed tools, user rights, documents as data, suspicious text reported       |
+| Payment fraud       | Two people per run, bank-change hold, sanctions check                       |
 
 ## 8. Running it
 

@@ -1,0 +1,35 @@
+{
+  "name": "producer-management-and-commissions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @pmc/domain && concurrently -k -n api,web -c green,blue \"npm run dev -w @pmc/api\" \"npm run dev -w @pmc/web\"",
+    "build": "npm run build -w @pmc/domain && npm run build -w @pmc/api && npm run build -w @pmc/web",
+    "start": "npm start -w @pmc/api",
+    "test": "vitest run",
+    "typecheck": "npm run build -w @pmc/domain && npm run typecheck -w @pmc/api && npm run typecheck -w @pmc/web",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

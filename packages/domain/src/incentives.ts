@@ -1,0 +1,71 @@
+import type { Decimal } from 'decimal.js';
+import { type Numeric, ZERO, dec, percentOf, toCents } from './money.js';
+
+const ratio = (part: Numeric, whole: Numeric): Decimal | null =>
+  dec(whole).lessThanOrEqualTo(0)
+    ? null
+    : dec(part).dividedBy(whole).times(100).toDecimalPlaces(2, 4);
+
+/** CALC-14: of the policies issued, how much premium is still in force. The same policies on both sides. */
+export const persistency = (inForcePremium: Numeric, issuedPremium: Numeric): Decimal | null =>
+  ratio(inForcePremium, issuedPremium);
+
+/** CALC-15: the change against last period, not the ratio to it. */
+export const growth = (thisPeriod: Numeric, lastPeriod: Numeric): Decimal | null =>
+  ratio(dec(thisPeriod).minus(lastPeriod), lastPeriod);
+
+export type Measure = 'PERSISTENCY_13' | 'GROWTH' | 'PREMIUM' | 'POLICY_COUNT';
+
+export interface Gate {
+  readonly measure: Measure;
+  readonly atLeast: string;
+}
+
+export interface ProgramLevel {
+  readonly name: string;
+  readonly gates: readonly Gate[];
+  readonly bonusPct: string;
+}
+
+/** Null means there is not enough business to measure, which never meets a gate. */
+export type Measures = Readonly<Record<Measure, Decimal | null>>;
+
+export interface GateResult extends Gate {
+  readonly actual: string | null;
+  readonly met: boolean;
+}
+
+export interface ProgramOutcome {
+  readonly level: string | null;
+  readonly payout: Decimal;
+  readonly gates: readonly GateResult[];
+  /** The next level up and what stands in the way, for "what would it take?" (INC-3). */
+  readonly next: { readonly name: string; readonly missing: readonly GateResult[] } | null;
+}
+
+const checkGates = (gates: readonly Gate[], measures: Measures): GateResult[] =>
+  gates.map((gate) => {
+    const actual = measures[gate.measure];
+    return {
+      ...gate,
+      actual: actual?.toString() ?? null,
+      met: actual?.greaterThanOrEqualTo(gate.atLeast) ?? false,
+    };
+  });
+
+/** Levels run from lowest to highest. The highest one with every gate met pays. */
+export const evaluateProgram = (
+  levels: readonly ProgramLevel[],
+  measures: Measures,
+): ProgramOutcome => {
+  const checked = levels.map((level) => ({ level, gates: checkGates(level.gates, measures) }));
+  const reached = checked.findLastIndex(({ gates }) => gates.every((gate) => gate.met));
+  const current = checked[reached];
+  const next = checked[reached + 1];
+  return {
+    level: current?.level.name ?? null,
+    payout: current ? toCents(percentOf(measures.PREMIUM ?? ZERO, current.level.bonusPct)) : ZERO,
+    gates: (current ?? next)?.gates ?? [],
+    next: next ? { name: next.level.name, missing: next.gates.filter((gate) => !gate.met) } : null,
+  };
+};
