@@ -13,7 +13,7 @@ export interface LocalServer {
   stop(): Promise<void>;
 }
 
-const isFree = (port: number): Promise<boolean> =>
+export const isFree = (port: number): Promise<boolean> =>
   new Promise((done) => {
     const probe = createServer();
     probe.once('error', () => done(false));

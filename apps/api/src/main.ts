@@ -1,12 +1,23 @@
 import { anthropicModel } from './ai/language-model.js';
 import { clockFor, fileKeyFor, loadConfig } from './config.js';
 import { connectFrom } from './db/connect.js';
+import { isFree } from './db/local-server.js';
 import { startDaily } from './daily.js';
 import { createServer } from './http/server.js';
 import { samplePorts } from './ports/sample.js';
 import { seedDemo } from './seed/demo.js';
 
 const config = loadConfig(process.env);
+// Checked before the database starts, so a copy that is already running is left alone.
+if (config.DEMO_MODE && !(await isFree(config.PORT))) {
+  console.error(`
+Port ${config.PORT} is already in use, so the demo did not start.
+It may be running in another window: open http://localhost:${config.PORT} to see.
+To use another port in PowerShell:  $env:PORT="4100"; npm.cmd run demo
+On a Mac or Linux:                  PORT=4100 npm run demo
+`);
+  process.exit(1);
+}
 const today = clockFor(config);
 const db = await connectFrom(config);
 const ports = samplePorts(today, fileKeyFor(config));
