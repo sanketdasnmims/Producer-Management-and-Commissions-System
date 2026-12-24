@@ -1,0 +1,125 @@
+# Architecture
+
+Status: accepted, 24 December 2026. This was written before the code. The code must follow it, or this file must change first.
+
+## 1. What we are building
+
+A multi-tenant application that lets insurance carriers onboard producers, decide whether each one may sell, and pay them correctly, across P&C, life and annuities, and group. Requirement IDs (`HIE-5`, `CAL-2`) refer to the requirements specification; [REQUIREMENTS_COVERAGE.md](REQUIREMENTS_COVERAGE.md) says what is built.
+
+Four qualities drive every decision, in this order:
+
+| Quality | What it means here |
+| --- | --- |
+| Correct money | Exact decimal arithmetic, pure functions, every line replayable |
+| Isolation | One carrier can never see another's data, even if a query forgets a filter |
+| Traceability | Every amount, change and AI action explains itself later |
+| Changeability | Rates, plans and rules are data, not code |
+
+## 2. Shape: a modular monolith
+
+One deployable, three packages, strict one-way dependencies ([ADR-001](adr/001-modular-monolith.md)).
+
+```mermaid
+flowchart TB
+  web["apps/web<br/>React portals and studio"] -->|HTTP, JSON| api
+  api["apps/api<br/>Fastify: routes, services, repositories"] --> domain["packages/domain<br/>Pure rules and calculations"]
+  api --> db[("PostgreSQL<br/>row-level security")]
+  api --> ports["Ports: language model, NIPR,<br/>background vendor, payment"]
+  web --> domain
+```
+
+- **`packages/domain`** has no I/O, clock, randomness or framework. Dates and data come in as arguments. It holds every rule that decides pay or eligibility.
+- **`apps/api`** loads data, calls the domain, saves the result. Each module has routes (HTTP only), a service (one use case per function) and SQL.
+- **`apps/web`** displays and collects. It never calculates an amount it shows as fact.
+
+A lint rule stops `domain` importing from anything else.
+
+## 3. Modules in the API
+
+| Module | Owns | Requirements |
+| --- | --- | --- |
+| `identity` | Sign-in, sessions, roles | NFR-10, NFR-11 |
+| `producers` | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
+| `onboarding` | Cases and their steps | ONB |
+| `appointments` | Filing rules and status | APT |
+| `hierarchy` | Dated links, moves, previews | HIE |
+| `sales` | Policies, sellers, premium events | TXN, SPL |
+| `commissions` | Lines, advances, chargebacks, recalculation | CAL, ADV, CHB |
+| `incentives` | Programs and results | INC |
+| `runs` | Runs, payments, statements | PAY |
+| `disputes` | Questions, answers, hand-off | DSP |
+| `workitems` | The in-basket | INB |
+| `configuration` | Rates, parameters, change sets | RAT, CFG |
+| `ai` | Agent, assistant, document reading | AI, CHT, AGT |
+| `audit` | Append-only history | NFR-12 |
+
+A module calls another through its service, never its tables.
+
+## 4. How one sale becomes pay
+
+```mermaid
+sequenceDiagram
+  participant P as Policy or billing system
+  participant S as sales
+  participant D as domain
+  participant C as commissions
+  participant R as runs
+  P->>S: premium event (source id)
+  S->>S: seen before? policy known?
+  S->>D: eligible on the sale date?
+  S->>C: event, sellers, terms as of the date
+  C->>D: calculateEvent(context)
+  D-->>C: lines, each with its trace
+  C->>C: post lines, update advance accounts
+  R->>D: netPayment(lines, balances, holds)
+  R->>R: prepare, approve (someone else), pay, close
+```
+
+`calculateEvent` is the heart. It takes everything it needs as one value and returns lines. The same function serves the live run, the replay in a dispute, a back-dated correction and the "what would this change cost?" preview. They cannot disagree, because they are the same code.
+
+## 5. Data rules
+
+- **Tenancy.** Every business table has `tenant_id` and a row-level security policy. The API works as a database role that cannot bypass it, inside a transaction that sets the tenant ([ADR-003](adr/003-row-level-security.md)).
+- **Money** is `NUMERIC(14,2)` in the database, a string on the wire and `Decimal` in the domain. Never a float ([ADR-002](adr/002-exact-decimals.md)).
+- **History.** Hierarchy links, contracts and rates have start and end dates. We end a row and add a new one.
+- **Paid lines never change.** A correction is a new line that points to the old one ([ADR-004](adr/004-corrections-are-new-lines.md)).
+- **Idempotency.** A premium event's `source_event_id` is unique per tenant.
+- **Audit** rows are written in the same transaction as the change, and a trigger refuses updates and deletes.
+
+## 6. Configuration and AI
+
+Rates and settings change only through a **change set**: draft, tested, live, undone. Testing recalculates past business with the new terms and shows the difference in dollars and people.
+
+The **configuration agent** uses the same change sets and the same permission checks as a person ([ADR-005](adr/005-agent-uses-the-same-doors.md)):
+
+1. The planner turns a request into typed steps. It is Claude when a key is set, and a small rule-based parser otherwise.
+2. The browser carries out each step on the real screen, with a visible cursor, and calls the normal API.
+3. The API validates the step, checks the user's rights and stores the change in the draft.
+4. The change is tested, the effect is shown, and it goes live according to the autonomy the user chose.
+
+AI never produces an amount or an eligibility result. Text from documents is passed as data, and the planner can only choose from a fixed list of tools. No tool releases payments, changes bank details, grants rights or alters the log.
+
+## 7. Security
+
+| Threat | Control |
+| --- | --- |
+| Cross-tenant access | Row-level security, plus tests that try it |
+| Stolen session | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life |
+| Cross-site request | SameSite=Strict and an Origin check on writes |
+| Password theft | scrypt with a salt per user; sign-in rate limit |
+| Injection | Parameterized SQL only; every input validated by schema |
+| Prompt injection | Fixed tools, user rights, documents as data, suspicious text reported |
+| Payment fraud | Two people per run, bank-change hold, sanctions check |
+
+## 8. Running it
+
+Node 22 and PostgreSQL 16 in production. Development and tests use PGlite, which is PostgreSQL compiled to run in-process, so the same SQL and security policies run with no setup ([ADR-006](adr/006-pglite-for-development.md)).
+
+## 9. Coding standards
+
+- TypeScript strict, with unchecked index access and exact optional types on. No `any`.
+- Validate at the edge with Zod; trust types inside.
+- Small functions named for what they return. Comments say why, not what.
+- Domain changes need a test with a worked example from the specification.
+- Errors are typed (`NotFound`, `Forbidden`, `Conflict`, `Invalid`) and mapped to HTTP in one place.
+- CI runs format, lint, type check, tests and build. All must pass.
