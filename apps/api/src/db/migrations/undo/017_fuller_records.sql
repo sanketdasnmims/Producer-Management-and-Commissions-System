@@ -1,0 +1,10 @@
+DROP TABLE producer.registry_update;
+DROP TABLE producer.approval_condition;
+DROP TABLE catalog.course;
+ALTER TABLE catalog.state_rule DROP COLUMN education_kinds;
+ALTER TABLE producer.education_credit DROP COLUMN kind;
+ALTER TABLE sales.policy DROP COLUMN paid_by;
+ALTER TABLE sales.policy DROP COLUMN premium_mode;
+ALTER TABLE sales.policy DROP COLUMN servicing_id;
+DROP TABLE producer.party_contact;
+ALTER TABLE producer.party DROP COLUMN birth_date;

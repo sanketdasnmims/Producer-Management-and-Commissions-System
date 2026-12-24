@@ -1,4 +1,5 @@
 import {
+  courseKind,
   type Configuration,
   LINE_NAMES,
   MEASURE_NAMES,
@@ -188,7 +189,11 @@ export const RulesPage = () => {
                   name: 'Education',
                   show: (rule) =>
                     rule.educationHours
-                      ? `${rule.educationHours} hours every ${rule.educationMonths} months`
+                      ? `${rule.educationHours} hours every ${rule.educationMonths} months${Object.entries(
+                          rule.educationKinds,
+                        )
+                          .map(([kind, hours]) => `, ${hours} ${courseKind(kind).toLowerCase()}`)
+                          .join('')}`
                       : 'None',
                 },
                 {

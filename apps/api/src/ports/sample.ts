@@ -64,6 +64,9 @@ export const samplePorts = (
       );
       return record;
     },
+    updateContact: async (npn) => ({
+      reference: `SIM-CONTACT-${npn}-${randomBytes(3).toString('hex')}`,
+    }),
   },
   appointments: {
     simulated: true,
@@ -175,6 +178,7 @@ export const samplePorts = (
                     completedOn: addMonths(today(), -2),
                     hours: 3,
                     state: 'OH',
+                    kind: 'ETHICS',
                   },
                 ]
               : []),

@@ -26,6 +26,7 @@ interface Facts {
   readonly trainingRules: { productLine: string; state: string | null; course: string }[];
   readonly minimumInsurance: number;
   readonly authority: Map<string, NonNullable<EligibilityInput['authority']>>;
+  readonly late: { readonly label: string; readonly dueOn: IsoDate }[];
 }
 
 const DEFAULT_STATE_RULE = { rule: 'BEFORE_SALE' as AppointmentRule, filingDays: 15 };
@@ -88,6 +89,10 @@ const loadFacts = async (ctx: Ctx, partyId: string): Promise<Facts> => {
     [partyId],
   );
   return {
+    late: await tx.query(
+      'SELECT label, due_on AS "dueOn" FROM approval_condition WHERE party_id = $1 AND met_at IS NULL',
+      [partyId],
+    ),
     authority: new Map(authority.map((row) => [row.key, row.status])),
     licenses,
     appointments,
@@ -130,6 +135,7 @@ const decide = (
     insuranceExpiresOn: insurance?.expiresOn ?? null,
     minimumInsurance: facts.minimumInsurance,
     appointmentRule: (facts.stateRules.get(key.state) ?? DEFAULT_STATE_RULE).rule,
+    lateCondition: facts.late.find((item) => item.dueOn < key.date)?.label ?? null,
     hasContract: facts.contracts.some(
       (contract) =>
         contract.effectiveFrom <= key.date &&

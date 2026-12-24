@@ -1,3 +1,5 @@
+import type { CourseTaken, EducationState } from './education.js';
+import type { ExtraContact } from './contacts.js';
 import type {
   EligibilityResult,
   ProductLine,
@@ -222,20 +224,16 @@ export interface Producer {
   readonly syncProblem: string | null;
   readonly owed: string;
   readonly since: string | null;
-  readonly education: {
-    readonly state: string;
-    readonly needed: number;
-    readonly done: number;
-    readonly short: number;
-    readonly dueOn: string;
-  }[];
-  readonly courses: {
+  readonly education: EducationState[];
+  readonly courses: CourseTaken[];
+  readonly birthDate: string | null;
+  readonly contacts: ExtraContact[];
+  readonly conditions: {
     readonly id: string;
-    readonly state: string;
-    readonly course: string;
-    readonly provider: string;
-    readonly hours: number;
-    readonly completedOn: string;
+    readonly step: string;
+    readonly label: string;
+    readonly dueOn: string;
+    readonly met: boolean;
   }[];
   readonly clearance: ClearanceCell[];
   readonly licenses: {
@@ -353,6 +351,7 @@ export interface Configuration {
     readonly renewalFee: string | null;
     readonly educationHours: number | null;
     readonly educationMonths: number;
+    readonly educationKinds: Readonly<Record<string, number>>;
   }[];
   readonly profitPrograms: {
     readonly id: string;

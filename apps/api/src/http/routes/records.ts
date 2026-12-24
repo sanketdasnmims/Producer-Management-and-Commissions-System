@@ -41,6 +41,20 @@ import {
   withdrawInvitation,
 } from '../../modules/onboarding.js';
 import {
+  COURSE_KINDS,
+  type CourseKind,
+  coursesFor,
+  listCourses,
+  saveCourse,
+} from '../../modules/education.js';
+import { inactiveProducers } from '../../modules/inactive.js';
+import {
+  addContact,
+  removeContact,
+  setIdentity,
+  tellRegistry,
+} from '../../modules/person-record.js';
+import {
   addEducation,
   changeBank,
   educationGaps,
@@ -108,6 +122,26 @@ const newDocument = upload.extend({
 });
 /** What a person confirmed, by the name of each field that was read. */
 const values = z.record(z.string().max(40), z.string().max(300));
+const courseKind = z.enum(Object.keys(COURSE_KINDS) as [CourseKind, ...CourseKind[]]);
+const newCourse = z.object({
+  name: z.string().trim().min(2).max(120),
+  kind: courseKind,
+  provider: z.string().trim().min(2).max(80),
+  hours: z.number().min(0.5).max(200).nullable(),
+  states: z.array(state).max(60),
+  lines: z.array(productLine),
+  link: z.union([
+    z.literal(''),
+    z.url({ protocol: /^https$/, error: 'Use a link that starts with https.' }),
+  ]),
+  effectiveFrom: date,
+  effectiveTo: date.nullable(),
+});
+const extraContact = z.object({
+  kind: z.enum(['EMAIL', 'PHONE', 'ADDRESS']),
+  label: z.string().trim().min(2, 'Say what it is, such as Office.').max(40),
+  value: z.string().trim().min(3).max(200),
+});
 const subject = z.object({ type: z.enum(['party', 'policy', 'onboarding_case']), id: z.uuid() });
 
 const simulation: z.ZodType<Simulation> = z.discriminatedUnion('action', [
@@ -433,11 +467,72 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     params: byId,
     handle: (ctx, { params }) => scorecardFor(ctx, params.id),
   });
+  const contactChange = contact.extend({ tellRegistry: z.boolean().default(false) });
+  const changeContact = async (
+    ctx: Ctx,
+    id: string,
+    { tellRegistry: tell, ...next }: z.output<typeof contactChange>,
+  ) => {
+    await updateContact(ctx, id, next);
+    return tell ? tellRegistry(ctx, ports, id, next) : { sent: null };
+  };
   route('PUT', '/api/producers/:id/contact', {
     for: ops,
     params: byId,
-    body: contact,
-    handle: (ctx, { params, body }) => updateContact(ctx, params.id, body),
+    body: contactChange,
+    handle: (ctx, { params, body }) => changeContact(ctx, params.id, body),
+  });
+  route('PUT', '/api/producers/:id/identity', {
+    for: ops,
+    params: byId,
+    body: z.object({
+      birthDate: date.nullable().optional(),
+      taxId: z.string().trim().min(9).max(12).optional(),
+    }),
+    handle: (ctx, { params, body }) => setIdentity(ctx, ports, params.id, body),
+  });
+  route('POST', '/api/producers/:id/contacts', {
+    for: ops,
+    params: byId,
+    body: extraContact,
+    handle: (ctx, { params, body }) => addContact(ctx, params.id, body),
+  });
+  route('DELETE', '/api/producers/:id/contacts/:contactId', {
+    for: ops,
+    params: byId.extend({ contactId: z.uuid() }),
+    handle: (ctx, { params }) => removeContact(ctx, params.id, params.contactId),
+  });
+  route('POST', '/api/me/contacts', {
+    for: 'PRODUCER',
+    body: extraContact,
+    handle: (ctx, { body }) => addContact(ctx, ctx.actor.partyId ?? '', body),
+  });
+  route('DELETE', '/api/me/contacts/:id', {
+    for: 'PRODUCER',
+    params: byId,
+    handle: (ctx, { params }) => removeContact(ctx, ctx.actor.partyId ?? '', params.id),
+  });
+  // Courses and producers who no longer sell
+  route('GET', '/api/courses', { for: ops, handle: listCourses });
+  route('POST', '/api/courses', {
+    for: ops,
+    body: newCourse,
+    handle: (ctx, { body }) => saveCourse(ctx, null, body),
+  });
+  route('PUT', '/api/courses/:id', {
+    for: ops,
+    params: byId,
+    body: newCourse,
+    handle: (ctx, { params, body }) => saveCourse(ctx, params.id, body),
+  });
+  route('GET', '/api/me/courses', {
+    for: 'PRODUCER',
+    handle: (ctx) => coursesFor(ctx, ctx.actor.partyId ?? ''),
+  });
+  route('GET', '/api/inactive', {
+    for: ops,
+    query: z.object({ months: z.coerce.number().int().min(3).max(60).default(12) }),
+    handle: (ctx, { query }) => inactiveProducers(ctx, query.months),
   });
   const payRules = z
     .array(
@@ -526,6 +621,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       provider: z.string().trim().min(2).max(120),
       hours: z.number().positive().max(100),
       completedOn: date,
+      kind: courseKind.default('GENERAL'),
     }),
     handle: (ctx, { params, body }) => addEducation(ctx, params.id, body),
   });
@@ -642,8 +738,8 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
   });
   route('PUT', '/api/me/contact', {
     for: 'PRODUCER',
-    body: contact,
-    handle: (ctx, { body }) => updateContact(ctx, ctx.actor.partyId ?? '', body),
+    body: contactChange,
+    handle: (ctx, { body }) => changeContact(ctx, ctx.actor.partyId ?? '', body),
   });
   route('PUT', '/api/me/bank', {
     for: 'PRODUCER',

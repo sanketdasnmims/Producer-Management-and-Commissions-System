@@ -1,9 +1,28 @@
 import { csvRecords } from '../csv.js';
 import { AppError, invalid } from '../http/errors.js';
+import { FORMATS } from '../ports/exchange.js';
 import type { Ports } from '../ports/registry.js';
 import { type Ctx, audit } from './context.js';
 import { type NewPolicy, type SourceEvent, recordEvent, recordPolicy } from './sales.js';
 import { loadTerms } from './terms.js';
+
+interface SourceRow {
+  readonly line: number;
+  readonly row: Readonly<Record<string, string>>;
+}
+/** Any known format becomes the same rows. A format we have no documents for says what it needs. */
+export const recordsIn = (
+  text: string,
+  format: string,
+  kind: 'events' | 'policies',
+): readonly SourceRow[] => {
+  const found = FORMATS.find((item) => item.key === format);
+  if (!found) throw invalid('That format is not known.');
+  if (found.needs) throw invalid(`${found.name} cannot be read yet. It needs ${found.needs}.`);
+  return found.rows
+    ? found.rows(text, kind).map((row, index) => ({ line: index + 1, row }))
+    : csvRecords(text);
+};
 
 export interface ImportRow {
   readonly line: number;
@@ -34,7 +53,7 @@ const MOST_ROWS = 2000;
  */
 export const importCsv = async <T>(
   ctx: Ctx,
-  text: string,
+  records: readonly SourceRow[],
   options: {
     readonly save: boolean;
     readonly read: (row: Readonly<Record<string, string>>) => T;
@@ -42,7 +61,6 @@ export const importCsv = async <T>(
     readonly run: (item: T) => Promise<string>;
   },
 ): Promise<ImportResult> => {
-  const records = csvRecords(text);
   if (records.length === 0) throw invalid('That file has no rows under its headings.');
   if (records.length > MOST_ROWS) throw invalid(`Send at most ${MOST_ROWS} rows at a time.`);
   const rows: ImportRow[] = [];
@@ -78,12 +96,12 @@ export const importCsv = async <T>(
 
 export const importEvents = async (
   ctx: Ctx,
-  text: string,
+  records: readonly SourceRow[],
   save: boolean,
   read: (row: Readonly<Record<string, string>>) => SourceEvent,
 ): Promise<ImportResult> => {
   const terms = await loadTerms(ctx);
-  return importCsv(ctx, text, {
+  return importCsv(ctx, records, {
     save,
     read,
     name: (event) => `${event.sourceEventId}, ${event.policyNumber}`,
@@ -94,14 +112,14 @@ export const importEvents = async (
 export const importPolicies = async (
   ctx: Ctx,
   ports: Ports,
-  text: string,
+  records: readonly SourceRow[],
   save: boolean,
   read: (row: Readonly<Record<string, string>>) => Omit<NewPolicy, 'sellers'> & {
     readonly sellerNpn: string;
   },
 ): Promise<ImportResult> => {
   const terms = await loadTerms(ctx);
-  return importCsv(ctx, text, {
+  return importCsv(ctx, records, {
     save,
     read,
     name: (policy) => policy.number,

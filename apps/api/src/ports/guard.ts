@@ -160,6 +160,8 @@ export const guardPorts = (
       registry: {
         ...ports.registry,
         find: (npn, scope) => call('registry', true, () => ports.registry.find(npn, scope)),
+        updateContact: (npn, contact) =>
+          call('registry', false, () => ports.registry.updateContact(npn, contact)),
       },
       appointments: {
         ...ports.appointments,

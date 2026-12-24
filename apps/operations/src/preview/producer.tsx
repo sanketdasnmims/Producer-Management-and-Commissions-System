@@ -1,4 +1,6 @@
 import {
+  EducationDetail,
+  ExtraContacts,
   type Advance,
   ClearanceMap,
   type Configuration,
@@ -94,6 +96,7 @@ const Profile = ({ producer, open }: TabProps) => {
   const levelName = useLevelName();
   const next = useNextMonth();
   const hold = useAct();
+  const session = useSession();
   return (
     <div className="columns">
       <div>
@@ -113,11 +116,14 @@ const Profile = ({ producer, open }: TabProps) => {
               ['Works with us since', showDate(producer.since)],
               ['Channel', words(producer.channel)],
               [
-                'Tax ID',
+                producer.kind === 'PERSON' ? 'SSN' : 'Tax ID',
                 producer.taxIdEnding ? (
                   <TaxId key="tax" id={producer.id} ending={producer.taxIdEnding} />
                 ) : null,
               ],
+              ...(producer.kind === 'PERSON'
+                ? [['Birth date', showDate(producer.birthDate) || 'Not shown'] as const]
+                : []),
               ['Email', producer.email],
               ['Phone', producer.phone],
               [
@@ -136,7 +142,34 @@ const Profile = ({ producer, open }: TabProps) => {
               ],
             ]}
           />
+          <ExtraContacts path={`/producers/${producer.id}`} rows={producer.contacts} />
+          {session.seesSensitive ? (
+            <div>
+              <button
+                type="button"
+                className="button text"
+                onClick={() => open({ kind: 'identity' })}
+              >
+                Change {producer.kind === 'PERSON' ? 'SSN or birth date' : 'tax ID'}
+              </button>
+            </div>
+          ) : null}
         </Section>
+        {producer.conditions.some((item) => !item.met) ? (
+          <div className="note hold stack tight">
+            <strong>Approved with something still open</strong>
+            <ul>
+              {producer.conditions
+                .filter((item) => !item.met)
+                .map((item) => (
+                  <li key={item.id}>
+                    {item.label}, by {showDate(item.dueOn)}. After that day they cannot sell until
+                    it is done.
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ) : null}
         {producer.endedOn ? (
           <div className="note hold row between">
             <span>
@@ -549,40 +582,7 @@ const Compliance = ({ producer, open }: TabProps) => {
             </button>
           }
         >
-          <Table
-            label="Hours by state"
-            empty="No state asks for hours."
-            rows={producer.education}
-            rowKey={(row) => row.state}
-            columns={[
-              { name: 'State', show: (row) => row.state },
-              { name: 'Hours', number: true, show: (row) => `${row.done} of ${row.needed}` },
-              {
-                name: 'Status',
-                show: (row) =>
-                  row.short > 0 ? (
-                    <Tag tone="wait">{row.short} more needed</Tag>
-                  ) : (
-                    <Tag tone="good">Complete</Tag>
-                  ),
-              },
-              { name: 'Before', show: (row) => showDate(row.dueOn) },
-            ]}
-          />
-          {producer.courses.length > 0 ? (
-            <ul className="rows">
-              {producer.courses.map((course) => (
-                <li key={course.id}>
-                  <span className="grow">
-                    {course.course}, {course.provider}
-                  </span>
-                  <span className="quiet small">
-                    {course.state}, {plural(course.hours, 'hour')}, {showDate(course.completedOn)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <EducationDetail rows={producer.education} courses={producer.courses} />
         </Section>
         <Section title="State filings" icon="mail" about={<Sim />}>
           <Load<Filing[]> path={`/filings?partyId=${producer.id}`}>

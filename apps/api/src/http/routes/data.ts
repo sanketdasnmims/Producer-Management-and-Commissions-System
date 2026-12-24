@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { toCsv } from '../../csv.js';
 import { createApiKey, listApiKeys, revokeApiKey } from '../../modules/api-keys.js';
-import { importEvents, importPolicies } from '../../modules/imports.js';
+import { FORMATS } from '../../ports/exchange.js';
+import { importEvents, importPolicies, recordsIn } from '../../modules/imports.js';
 import {
   type Filters,
   REPORT_KEYS,
@@ -182,14 +183,25 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
     ]),
     handle: (ctx, { params, body }) => repairEvent(ctx, params.id, body),
   });
+  route('GET', '/api/import/formats', {
+    for: ops,
+    handle: async () => FORMATS.map(({ rows: _rows, ...format }) => format),
+  });
   route('POST', '/api/import/:kind', {
     for: ops,
     params: z.object({ kind: z.enum(['events', 'policies']) }),
-    body: document.extend({ save: z.boolean().default(false) }),
+    body: document.extend({
+      save: z.boolean().default(false),
+      format: z.string().max(20).default('CSV'),
+    }),
     handle: (ctx, { params, body }) => {
-      const text = Buffer.from(body.base64, 'base64').toString('utf8');
+      const records = recordsIn(
+        Buffer.from(body.base64, 'base64').toString('utf8'),
+        body.format,
+        params.kind,
+      );
       return params.kind === 'events'
-        ? importEvents(ctx, text, body.save, (row) =>
+        ? importEvents(ctx, records, body.save, (row) =>
             parseWith(eventSchema, {
               sourceEventId: row.event_id,
               policyNumber: row.policy_number,
@@ -200,7 +212,7 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
                 : { amount: row.amount }),
             }),
           )
-        : importPolicies(ctx, services.ports, text, body.save, (row) => ({
+        : importPolicies(ctx, services.ports, records, body.save, (row) => ({
             ...parseWith(policySchema.omit({ sellers: true }), {
               number: row.policy_number,
               productCode: row.product_code,
@@ -211,6 +223,9 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
               termEndsOn: row.term_ends_on,
               annualPremium: row.annual_premium,
               monthlyPremium: row.monthly_premium,
+              ...(row.premium_mode ? { premiumMode: row.premium_mode.toUpperCase() } : {}),
+              ...(row.paid_by ? { paidBy: row.paid_by.toUpperCase() } : {}),
+              ...(row.insured_age ? { insuredAge: row.insured_age } : {}),
             }),
             sellerNpn: row.seller_npn ?? '',
           }));

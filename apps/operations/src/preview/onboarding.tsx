@@ -509,6 +509,8 @@ interface CaseDetail extends OnboardingView {
 }
 /** What an applicant can put right. The rest is the carrier's own work. */
 const OURS = new Set(['checks']);
+/** Steps that may stay open after an approval. The server keeps the same list. */
+const MAY_FOLLOW = new Set(['training', 'payment', 'insurance', 'tax']);
 const tone = { DONE: 'good', WAITING: 'wait', TODO: 'plain' } as const;
 const state = { DONE: 'Done', WAITING: 'In review', TODO: 'Waiting on producer' } as const;
 
@@ -591,12 +593,14 @@ const ReturnDrawer = ({ row, close }: { readonly row: CaseDetail; readonly close
 export const ApplicationPage = () => {
   const { id = '' } = useParams();
   const act = useAct();
-  const [closing, setClosing] = useState<'CLOSE' | 'RETURN' | 'TERMS' | null>(null);
+  const [closing, setClosing] = useState<'CLOSE' | 'RETURN' | 'TERMS' | 'CONDITIONS' | null>(null);
   const levelName = useLevelName();
   return (
     <Load<CaseDetail> path={`/applications/${id}`}>
       {(row) => {
         const done = row.steps.filter((step) => step.state === 'DONE' || step.optional).length;
+        const left = row.steps.filter((step) => step.state !== 'DONE' && !step.optional);
+        const later = left.filter((step) => MAY_FOLLOW.has(step.key));
         return (
           <Page
             title={row.name}
@@ -617,6 +621,31 @@ export const ApplicationPage = () => {
                   {row.submittedAt ? (
                     <button type="button" className="button" onClick={() => setClosing('RETURN')}>
                       Send back
+                    </button>
+                  ) : null}
+                  {row.steps.some((step) => step.key === 'checks' && step.state === 'DONE') &&
+                  !row.stages.some((stage) => stage.key === 'filed') ? (
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={act.isPending}
+                      onClick={() =>
+                        act.mutate({
+                          path: `/onboarding/${id}/pre-appoint`,
+                          said: 'Appointments requested. See State filings.',
+                        })
+                      }
+                    >
+                      Appoint before approval
+                    </button>
+                  ) : null}
+                  {done < row.steps.length && later.length === left.length ? (
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => setClosing('CONDITIONS')}
+                    >
+                      Approve with conditions
                     </button>
                   ) : null}
                   <button
@@ -775,6 +804,32 @@ export const ApplicationPage = () => {
             </div>
             {closing === 'RETURN' ? (
               <ReturnDrawer row={row} close={() => setClosing(null)} />
+            ) : null}
+            {closing === 'CONDITIONS' ? (
+              <FormDrawer
+                title="Approve with conditions"
+                button="Approve now"
+                close={() => setClosing(null)}
+                save={async (form) => {
+                  await post(`/onboarding/${id}/approve`, {
+                    conditions: later.map((step) => ({
+                      step: step.key,
+                      dueOn: form.text(step.key),
+                    })),
+                  });
+                  return 'Approved. We remind you if something is late.';
+                }}
+              >
+                <p>
+                  They join now and finish these later. Commission still waits for whatever the
+                  selling rules need. After the last day they cannot sell until it is done.
+                </p>
+                {later.map((step) => (
+                  <Field key={step.key} label={`${step.label}, last day`} hint={step.detail}>
+                    <input name={step.key} type="date" required />
+                  </Field>
+                ))}
+              </FormDrawer>
             ) : null}
             {closing === 'TERMS' ? (
               <FormDrawer

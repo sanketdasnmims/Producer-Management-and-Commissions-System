@@ -1,4 +1,6 @@
 import {
+  COURSE_KINDS,
+  courseKind,
   Drawer,
   Field,
   LINE_NAMES,
@@ -207,6 +209,22 @@ const collect = (change: Change, form: FormData): Change => {
         ...given('renewalFee', optional),
         ...given('educationHours', number),
         ...given('educationMonths', number),
+        ...given('educationKinds', () =>
+          Object.fromEntries(
+            [...read('educationKinds').matchAll(/([a-z][a-z -]*?)\s*:\s*(\d+(?:\.\d+)?)/gi)].map(
+              (part) => [
+                Object.entries(COURSE_KINDS).find(
+                  ([, label]) => label.toLowerCase() === part[1]?.trim().toLowerCase(),
+                )?.[0] ??
+                  (part[1] ?? '')
+                    .trim()
+                    .toUpperCase()
+                    .replace(/[^A-Z]+/g, '_'),
+                Number(part[2]),
+              ],
+            ),
+          ),
+        ),
       };
     case 'SET_TRAINING_RULE':
       return {
@@ -563,6 +581,19 @@ const Fields = ({ change }: { readonly change: Change }) => {
               required: false,
             })}
           </div>
+          <Field
+            label="Hours that must be of one type"
+            hint="Such as Ethics: 3, Laws and rules: 2. Leave empty if any hours count."
+          >
+            <input
+              name="educationKinds"
+              defaultValue={Object.entries(
+                (change.educationKinds as Record<string, number> | undefined) ?? {},
+              )
+                .map(([kind, hours]) => `${courseKind(kind)}: ${hours}`)
+                .join(', ')}
+            />
+          </Field>
         </>
       );
     case 'SET_TRAINING_RULE':

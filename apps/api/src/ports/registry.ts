@@ -41,6 +41,11 @@ export interface LicenseRegistry {
   readonly simulated: boolean;
   /** Throws when the service cannot be reached. Null means it does not know the NPN. */
   find(npn: string, scope: Tx): Promise<RegistryRecord | null>;
+  /** Passes on a new address or phone, which most states ask for within days. */
+  updateContact(
+    npn: string,
+    contact: NonNullable<RegistryRecord['contact']>,
+  ): Promise<{ readonly reference: string }>;
 }
 
 export interface FilingAnswer {
@@ -157,6 +162,7 @@ export interface TrainingProvider {
       /** Continuing education hours, and the state they count for. */
       readonly hours?: number;
       readonly state?: string;
+      readonly kind?: string;
     }[]
   >;
 }

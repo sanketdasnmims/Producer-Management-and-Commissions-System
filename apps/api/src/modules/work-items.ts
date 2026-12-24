@@ -22,7 +22,8 @@ export type WorkItemType =
   | 'BONUS_EXCEPTION'
   | 'WORKFLOW_STEP'
   | 'AGREEMENT_APPROVAL'
-  | 'PROFIT_APPROVAL';
+  | 'PROFIT_APPROVAL'
+  | 'CONDITION_LATE';
 
 export interface WorkItem {
   readonly id: string;

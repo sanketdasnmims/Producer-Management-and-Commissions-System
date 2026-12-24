@@ -21,3 +21,5 @@ export * from './standing.js';
 export type * from './types.js';
 export * from './ui.js';
 export * from './upload.js';
+export * from './education.js';
+export * from './contacts.js';

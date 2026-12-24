@@ -24,6 +24,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 - **014** removes the status of outside services. Emails still waiting to be sent look sent afterwards.
 - **015** removes workflows, their open steps, payment holds and tax treatment.
 - **016** removes vesting, profit programs, loans and guarantees. It stops if a loan or guarantee is in the ledger.
+- **017** removes extra contacts, birth dates, policy service details, the course list, hours by type, approval conditions and updates sent to the registry.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -147,25 +148,28 @@ erDiagram
 
 Who sells, and everything that clears them to sell.
 
-| Table                   | What it holds                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `appointment`           | The carrier appointing a producer in a state. Ending one never deletes it.                     |
-| `appointment_filing`    | One request to a state: appoint, renew or end. Each keeps its status, fee and tries.           |
-| `contract`              | Commission level and advance terms, by date. A change adds a row.                              |
-| `credential_check`      | Latest background, sanctions and errors and omissions result per producer.                     |
-| `document`              | A file about a producer, encrypted. Its kind decides who may open it.                          |
-| `education_credit`      | Continuing education hours, by state.                                                          |
-| `hierarchy_link`        | Who is above whom, by date and product line. A move adds a row.                                |
-| `invitation`            | A private link that starts an application. Only a hash of it is kept.                          |
-| `license`               | A state license and the line of authority it covers, as last seen at NIPR.                     |
-| `onboarding_answer`     | Answers to the questions the carrier added to its own application.                             |
-| `onboarding_case`       | One application, from NPN to approval.                                                         |
-| `onboarding_disclosure` | Yes or no answers to the background questions, with what the applicant explained.              |
-| `party`                 | A producer, agency or marketing organization. A person or a business, with one NPN.            |
-| `payment_method`        | A bank account by its last four digits and the bank's own reference. Never the full number.    |
-| `selling_authority`     | The states and lines the carrier approved a producer to sell. A license alone is never enough. |
-| `simulated_registry`    | What the license and state simulator answers for one NPN. Demo only.                           |
-| `training_record`       | Courses completed. Counts only once verified.                                                  |
+| Table                   | What it holds                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `appointment`           | The carrier appointing a producer in a state. Ending one never deletes it.                           |
+| `appointment_filing`    | One request to a state: appoint, renew or end. Each keeps its status, fee and tries.                 |
+| `approval_condition`    | What an approved producer still has to finish. After the last day they cannot sell until it is done. |
+| `contract`              | Commission level and advance terms, by date. A change adds a row.                                    |
+| `credential_check`      | Latest background, sanctions and errors and omissions result per producer.                           |
+| `document`              | A file about a producer, encrypted. Its kind decides who may open it.                                |
+| `education_credit`      | Continuing education hours, by state.                                                                |
+| `hierarchy_link`        | Who is above whom, by date and product line. A move adds a row.                                      |
+| `invitation`            | A private link that starts an application. Only a hash of it is kept.                                |
+| `license`               | A state license and the line of authority it covers, as last seen at NIPR.                           |
+| `onboarding_answer`     | Answers to the questions the carrier added to its own application.                                   |
+| `onboarding_case`       | One application, from NPN to approval.                                                               |
+| `onboarding_disclosure` | Yes or no answers to the background questions, with what the applicant explained.                    |
+| `party`                 | A producer, agency or marketing organization. A person or a business, with one NPN.                  |
+| `party_contact`         | More emails, phones and addresses. The main ones stay on the producer.                               |
+| `payment_method`        | A bank account by its last four digits and the bank's own reference. Never the full number.          |
+| `registry_update`       | Contact details a producer asked us to pass on to the states, and whether they went.                 |
+| `selling_authority`     | The states and lines the carrier approved a producer to sell. A license alone is never enough.       |
+| `simulated_registry`    | What the license and state simulator answers for one NPN. Demo only.                                 |
+| `training_record`       | Courses completed. Counts only once verified.                                                        |
 
 ```mermaid
 erDiagram
@@ -205,6 +209,16 @@ erDiagram
     timestamptz decided_at
     uuid entity_id
     boolean unsure
+  }
+  approval_condition {
+    uuid id PK
+    uuid case_id
+    uuid party_id
+    text step
+    text label
+    date due_on
+    text set_by
+    timestamptz met_at
   }
   contract {
     uuid id PK
@@ -259,6 +273,7 @@ erDiagram
     numeric hours
     date completed_on
     text source
+    text kind
   }
   hierarchy_link {
     uuid id PK
@@ -368,6 +383,16 @@ erDiagram
     text tax_id_last4
     text tax_treatment
     numeric vested_pct
+    date birth_date
+  }
+  party_contact {
+    uuid id PK
+    uuid party_id
+    text kind
+    text label
+    text value
+    text added_by
+    timestamptz added_at
   }
   payment_method {
     uuid id PK
@@ -382,6 +407,16 @@ erDiagram
     timestamptz ended_at
     boolean is_main
     text confirmed_by
+  }
+  registry_update {
+    uuid id PK
+    uuid party_id
+    jsonb contact
+    text status
+    text reference
+    text asked_by
+    timestamptz asked_at
+    timestamptz sent_at
   }
   selling_authority {
     uuid id PK
@@ -413,6 +448,8 @@ erDiagram
   party ||--o{ appointment : "party_id"
   appointment ||--o{ appointment_filing : "appointment_id"
   party ||--o{ appointment_filing : "party_id"
+  onboarding_case ||--o{ approval_condition : "case_id"
+  party ||--o{ approval_condition : "party_id"
   party ||--o{ contract : "party_id"
   party ||--o{ credential_check : "party_id"
   party ||--o{ document : "party_id"
@@ -425,7 +462,9 @@ erDiagram
   onboarding_case ||--o{ onboarding_answer : "case_id"
   party ||--o{ onboarding_case : "party_id"
   onboarding_case ||--o{ onboarding_disclosure : "case_id"
+  party ||--o{ party_contact : "party_id"
   party ||--o{ payment_method : "party_id"
+  party ||--o{ registry_update : "party_id"
   party ||--o{ selling_authority : "party_id"
   party ||--o{ training_record : "party_id"
 ```
@@ -437,6 +476,7 @@ Products and the rules around them.
 | Table                | What it holds                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------ |
 | `compensation_limit` | The most that may be paid on a sale, where law or the product sets it.                     |
+| `course`             | Courses producers can take, who gives them, and where to start.                            |
 | `legal_entity`       | An insurance company of the carrier. A state appoints a producer to one company at a time. |
 | `product`            | What the carrier sells, and what happens to commission when a policy ends early.           |
 | `state_rule`         | When each state needs an appointment, and the days allowed to file.                        |
@@ -448,6 +488,18 @@ erDiagram
     text product_line PK
     text state PK
     numeric limit_pct
+  }
+  course {
+    uuid id PK
+    text name
+    text kind
+    text provider
+    numeric hours
+    text_list states
+    text_list lines
+    text link
+    date effective_from
+    date effective_to
   }
   legal_entity {
     uuid id PK
@@ -474,6 +526,7 @@ erDiagram
     numeric renewal_fee
     integer education_hours
     integer education_months
+    jsonb education_kinds
   }
   training_rule {
     uuid id PK
@@ -712,6 +765,9 @@ erDiagram
     numeric target_premium
     integer insured_age
     numeric face_amount
+    uuid servicing_id
+    text premium_mode
+    text paid_by
   }
   policy_seller {
     uuid policy_id PK

@@ -56,7 +56,8 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
     button="Save details"
     close={close}
     save={async (form) => {
-      await api('PUT', `${path}/contact`, {
+      const { sent } = await api<{ sent: boolean | null }>('PUT', `${path}/contact`, {
+        tellRegistry: form.checked('tellRegistry'),
         email: form.text('email'),
         phone: form.text('phone'),
         addressLine: form.text('addressLine'),
@@ -66,7 +67,11 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
         contactBy: form.text('contactBy'),
         mailingAddress: form.checked('sameAddress') ? '' : form.text('mailingAddress'),
       });
-      return 'Contact details saved';
+      return sent === null
+        ? 'Contact details saved'
+        : sent
+          ? 'Saved, and sent to the license registry'
+          : 'Saved. The license registry did not answer, so we send it again later.';
     }}
   >
     <Field label="Email">
@@ -90,6 +95,10 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
       </Field>
     </div>
     <MailingAddress now={person.mailingAddress} />
+    <label className="check">
+      <input type="checkbox" name="tellRegistry" />
+      Also send the address and phone to the states, through the license registry
+    </label>
     <Field label="Best way to reach them">
       <select name="contactBy" defaultValue={person.contactBy}>
         <option value="EMAIL">Email</option>

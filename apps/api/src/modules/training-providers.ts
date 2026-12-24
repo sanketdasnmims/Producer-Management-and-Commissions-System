@@ -27,8 +27,8 @@ export const syncTraining = async (
     added += rows.length;
     if (!item.hours || !item.state) continue;
     const credits = await ctx.tx.query(
-      `INSERT INTO education_credit (party_id, state, course, provider, hours, completed_on, source)
-       SELECT $1, $2, $3, $4, $5, $6, $7
+      `INSERT INTO education_credit (party_id, state, course, provider, hours, completed_on, source, kind)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8
        WHERE NOT EXISTS (SELECT 1 FROM education_credit WHERE party_id = $1 AND state = $2 AND course = $3 AND completed_on = $6)
        RETURNING id`,
       [
@@ -39,6 +39,7 @@ export const syncTraining = async (
         item.hours,
         item.completedOn,
         ports.training.source,
+        item.kind ?? 'GENERAL',
       ],
     );
     added += credits.length;

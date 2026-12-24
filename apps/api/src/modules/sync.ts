@@ -8,7 +8,8 @@ import { finishEndings } from './ending.js';
 import { sendMessage, sendWaitingMessages } from './messages.js';
 import { payProgramsDue } from './incentives.js';
 import { catchMissed } from './just-in-time.js';
-import { lookUpAllTraining, screenWaiting } from './onboarding.js';
+import { sendRegistryUpdates } from './person-record.js';
+import { lookUpAllTraining, screenWaiting, settleConditions } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -289,6 +290,8 @@ export const runDaily = async (
   // What an outage held back goes first, so a new problem is not mixed with an old one.
   await screenWaiting(ctx, ports);
   const courses = await lookUpAllTraining(ctx, ports);
+  await sendRegistryUpdates(ctx, ports);
+  await settleConditions(ctx);
   await sendUnsentFilings(ctx, ports);
   await sendWaitingMessages(ctx, ports);
   const decided = await checkOpenFilings(ctx, ports);

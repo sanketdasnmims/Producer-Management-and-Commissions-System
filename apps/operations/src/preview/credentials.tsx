@@ -1,4 +1,6 @@
 import {
+  COURSE_KINDS,
+  courseKind,
   DOCUMENT_NAMES,
   Drawer,
   DocumentTag,
@@ -140,6 +142,7 @@ interface Gap {
   readonly done: number;
   readonly short: number;
   readonly dueOn: string;
+  readonly kinds: readonly { readonly kind: string; readonly short: number }[];
 }
 
 export const EducationPage = () => {
@@ -167,6 +170,14 @@ export const EducationPage = () => {
               { name: 'State', show: (row) => row.state },
               { name: 'Hours done', number: true, show: (row) => `${row.done} of ${row.needed}` },
               { name: 'Still needed', number: true, show: (row) => row.short },
+              {
+                name: 'Of which',
+                show: (row) =>
+                  row.kinds
+                    .filter((item) => item.short > 0)
+                    .map((item) => `${item.short} ${courseKind(item.kind).toLowerCase()}`)
+                    .join(', ') || 'Any type',
+              },
               { name: 'Before', show: (row) => showDate(row.dueOn) },
             ]}
           />
@@ -193,6 +204,7 @@ export const EducationDrawer = ({
         course: form.text('course'),
         provider: form.text('provider'),
         hours: Number(form.text('hours')),
+        kind: form.text('kind'),
         completedOn: form.text('completedOn'),
       });
       return 'Course added';
@@ -210,6 +222,15 @@ export const EducationDrawer = ({
       </Field>
       <Field label="Hours">
         <input name="hours" type="number" min={0.5} max={100} step={0.5} required />
+      </Field>
+      <Field label="Type of hours">
+        <select name="kind">
+          {Object.entries(COURSE_KINDS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
       </Field>
       <Field label="Completed on">
         <input name="completedOn" type="date" required />

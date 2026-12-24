@@ -1,4 +1,5 @@
 import {
+  IdentityDrawer,
   BankDrawer,
   ContactDrawer,
   EffectNote,
@@ -33,7 +34,8 @@ export type Opened =
         | 'message'
         | 'education'
         | 'simulate'
-        | 'tax';
+        | 'tax'
+        | 'identity';
     }
   | {
       readonly kind: 'contract' | 'appoint' | 'authority' | 'training';
@@ -409,6 +411,8 @@ export const ProducerDrawer = ({
           </Field>
         </FormDrawer>
       );
+    case 'identity':
+      return <IdentityDrawer id={producer.id} person={producer} close={close} />;
     case 'tax':
       return (
         <FormDrawer

@@ -14,6 +14,11 @@ import { type Ctx, audit } from './context.js';
 import { type Terms, loadTerms } from './terms.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
+export const PREMIUM_MODES = ['MONTHLY', 'QUARTERLY', 'SEMIANNUAL', 'ANNUAL', 'SINGLE'] as const;
+export const PAID_BY = ['BANK_DRAFT', 'CARD', 'CHECK', 'PAYROLL', 'DIRECT_BILL'] as const;
+export type PremiumMode = (typeof PREMIUM_MODES)[number];
+export type PaidBy = (typeof PAID_BY)[number];
+
 export interface NewPolicy {
   readonly number: string;
   readonly productCode: string;
@@ -28,6 +33,10 @@ export interface NewPolicy {
   /** Needed only where rates depend on them. */
   readonly insuredAge?: number | undefined;
   readonly faceAmount?: string | undefined;
+  readonly premiumMode?: PremiumMode | undefined;
+  readonly paidBy?: PaidBy | undefined;
+  /** Who looks after the customer, when it is not the first seller. */
+  readonly servicingId?: string | undefined;
   readonly sellers: readonly {
     readonly partyId: string;
     /** Left out, the plan assigned to the producer for this product line is used. */
@@ -84,8 +93,8 @@ export const recordPolicy = async (
   const [policy] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO policy (number, product_id, state, customer, status, sale_date, effective_on,
                          term_ends_on, annual_premium, monthly_premium, target_premium,
-                         insured_age, face_amount)
-     VALUES ($1, $2, $3, $4, 'IN_FORCE', $5, $6, $7, $8, $9, $10, $11, $12)
+                         insured_age, face_amount, premium_mode, paid_by, servicing_id)
+     VALUES ($1, $2, $3, $4, 'IN_FORCE', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      ON CONFLICT (tenant_id, number) DO NOTHING RETURNING id`,
     [
       input.number,
@@ -100,6 +109,9 @@ export const recordPolicy = async (
       input.targetPremium ?? null,
       input.insuredAge ?? null,
       input.faceAmount ?? null,
+      input.premiumMode ?? null,
+      input.paidBy ?? null,
+      input.servicingId ?? null,
     ],
   );
   if (!policy) throw conflict(`Policy ${input.number} is already recorded.`);
@@ -138,6 +150,40 @@ export const recordPolicy = async (
     summary: `${input.number}, ${product.name}, ${input.state}`,
   });
   return policy.id;
+};
+
+/** FIX-22: details that change no commission. What pay depends on is never edited here. */
+export const changePolicyDetails = async (
+  ctx: Ctx,
+  id: string,
+  next: {
+    readonly servicingId: string | null;
+    readonly premiumMode: PremiumMode | null;
+    readonly paidBy: PaidBy | null;
+  },
+): Promise<void> => {
+  const [before] = await ctx.tx.query<Record<string, string | null>>(
+    'SELECT number, servicing_id AS "servicingId", premium_mode AS "premiumMode", paid_by AS "paidBy" FROM policy WHERE id = $1 FOR UPDATE',
+    [id],
+  );
+  if (!before) throw notFound('That policy');
+  if (next.servicingId) {
+    const [agent] = await ctx.tx.query("SELECT 1 FROM party WHERE id = $1 AND status = 'ACTIVE'", [
+      next.servicingId,
+    ]);
+    if (!agent) throw invalid('Choose a producer who works with you now.');
+  }
+  await ctx.tx.query(
+    'UPDATE policy SET servicing_id = $2, premium_mode = $3, paid_by = $4 WHERE id = $1',
+    [id, next.servicingId, next.premiumMode, next.paidBy],
+  );
+  await audit(ctx, {
+    action: 'POLICY_DETAILS',
+    subject: ['policy', id],
+    summary: `Details of ${before.number} changed`,
+    before,
+    after: next,
+  });
 };
 
 export type SourceEvent = {

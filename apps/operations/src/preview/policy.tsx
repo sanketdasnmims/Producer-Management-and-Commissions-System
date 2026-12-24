@@ -1,4 +1,6 @@
 import {
+  FormDrawer,
+  api,
   Details,
   Drawer,
   Field,
@@ -26,6 +28,7 @@ import { DebtHistory } from './balances.js';
 import { LineTable, Notes } from './parts.js';
 import { Ladder } from './producer.js';
 import { newId } from './sale.js';
+import { useSellers } from '../configuration/what-if.js';
 
 interface PolicyRecord {
   readonly id: string;
@@ -42,6 +45,12 @@ interface PolicyRecord {
   readonly endReason: string | null;
   readonly annualPremium: string;
   readonly monthlyPremium: string;
+  readonly insuredAge: number | null;
+  readonly faceAmount: string | null;
+  readonly premiumMode: string | null;
+  readonly paidBy: string | null;
+  readonly servicingId: string | null;
+  readonly servicingAgent: string | null;
   readonly paidTo: string | null;
   readonly sellers: {
     readonly partyId: string;
@@ -161,66 +170,160 @@ const EventDrawer = ({
   );
 };
 
-const DetailsTab = ({ policy }: { readonly policy: PolicyRecord }) => (
-  <div className="columns">
-    <div>
-      <Section title="Policy" icon="file">
-        <Details
-          rows={[
-            ['Customer', policy.customer],
-            ['Product', policy.product],
-            ['Line', LINE_NAMES[policy.productLine]],
-            ['State', policy.state],
-            ['Sold', showDate(policy.saleDate)],
-            ['Starts', showDate(policy.effectiveOn)],
-            ['Term ends', showDate(policy.termEndsOn)],
-            ['Ended', policy.endedOn ? showDate(policy.endedOn) : 'No'],
-            ['Yearly premium', <Money key="y" value={policy.annualPremium} />],
-            ['Monthly premium', <Money key="m" value={policy.monthlyPremium} />],
-            ['Last premium received', showDate(policy.paidTo)],
-          ]}
-        />
-      </Section>
-      <Section title="Premium and changes" icon="data">
-        <Table
-          label="Events"
-          empty="Nothing has arrived for this policy."
-          rows={policy.events}
-          rowKey={(row) => row.id}
-          columns={[
-            { name: 'What', show: (row) => words(row.kind) },
-            { name: 'Date', show: (row) => showDate(row.date) },
-            { name: 'Amount', number: true, show: (row) => <Money value={row.amount} /> },
-            { name: 'Commission', number: true, show: (row) => <Money value={row.earned} /> },
-            {
-              name: 'To pay, after advances',
-              number: true,
-              show: (row) => <Money value={row.payable} />,
-            },
-          ]}
-        />
-      </Section>
-    </div>
-    <div>
-      {policy.sellers.map((seller) => (
-        <Section
-          key={seller.partyId}
-          title={policy.sellers.length > 1 ? `${seller.name}, ${seller.pct}%` : seller.name}
-          icon="people"
-        >
-          <Details rows={[['Paid on', seller.plan]]} />
-          {seller.problems.length > 0 ? (
-            <p className="note hold">{seller.problems.join(' ')}</p>
-          ) : null}
-          <div className="stack tight">
-            <h3>Hierarchy on the day of sale</h3>
-            <Ladder chain={seller.chain} />
-          </div>
-        </Section>
-      ))}
-    </div>
-  </div>
+export const PREMIUM_MODES: Readonly<Record<string, string>> = {
+  MONTHLY: 'Every month',
+  QUARTERLY: 'Every quarter',
+  SEMIANNUAL: 'Twice a year',
+  ANNUAL: 'Once a year',
+  SINGLE: 'One payment only',
+};
+export const PAID_BY: Readonly<Record<string, string>> = {
+  BANK_DRAFT: 'Bank draft',
+  CARD: 'Card',
+  CHECK: 'Check',
+  PAYROLL: 'Payroll deduction',
+  DIRECT_BILL: 'Bill sent to the customer',
+};
+const choices = (values: Readonly<Record<string, string>>): ReactNode => (
+  <>
+    <option value="">Not known</option>
+    {Object.entries(values).map(([value, label]) => (
+      <option key={value} value={value}>
+        {label}
+      </option>
+    ))}
+  </>
 );
+
+/** FIX-22: details that never change commission. */
+const PolicyDetailsDrawer = ({
+  policy,
+  close,
+}: {
+  readonly policy: PolicyRecord;
+  readonly close: () => void;
+}) => {
+  const sellers = useSellers();
+  return (
+    <FormDrawer
+      title="Service and premium details"
+      button="Save details"
+      close={close}
+      save={async (form) => {
+        await api('PUT', `/policies/${policy.id}/details`, {
+          servicingId: form.optional('servicingId'),
+          premiumMode: form.optional('premiumMode'),
+          paidBy: form.optional('paidBy'),
+        });
+        return 'Details saved';
+      }}
+    >
+      <p>These change no commission. To move the commission, move the policy.</p>
+      <Field label="Servicing agent" hint="Who looks after the customer now.">
+        <select key={sellers.length} name="servicingId" defaultValue={policy.servicingId ?? ''}>
+          <option value="">The first seller</option>
+          {sellers.map((seller) => (
+            <option key={seller.id} value={seller.id}>
+              {seller.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Premium is due">
+        <select name="premiumMode" defaultValue={policy.premiumMode ?? ''}>
+          {choices(PREMIUM_MODES)}
+        </select>
+      </Field>
+      <Field label="Paid by">
+        <select name="paidBy" defaultValue={policy.paidBy ?? ''}>
+          {choices(PAID_BY)}
+        </select>
+      </Field>
+    </FormDrawer>
+  );
+};
+
+const DetailsTab = ({ policy }: { readonly policy: PolicyRecord }) => {
+  const [changing, setChanging] = useState(false);
+  return (
+    <div className="columns">
+      <div>
+        <Section
+          title="Policy"
+          icon="file"
+          actions={
+            <button type="button" className="button" onClick={() => setChanging(true)}>
+              Change
+            </button>
+          }
+        >
+          <Details
+            rows={[
+              ['Customer', policy.customer],
+              ['Product', policy.product],
+              ['Line', LINE_NAMES[policy.productLine]],
+              ['State', policy.state],
+              ['Sold', showDate(policy.saleDate)],
+              ['Starts', showDate(policy.effectiveOn)],
+              ['Term ends', showDate(policy.termEndsOn)],
+              ['Ended', policy.endedOn ? showDate(policy.endedOn) : 'No'],
+              ['Yearly premium', <Money key="y" value={policy.annualPremium} />],
+              ['Monthly premium', <Money key="m" value={policy.monthlyPremium} />],
+              ['Last premium received', showDate(policy.paidTo)],
+              ['Premium is due', PREMIUM_MODES[policy.premiumMode ?? ''] ?? 'Not known'],
+              ['Paid by', PAID_BY[policy.paidBy ?? ''] ?? 'Not known'],
+              ['Insured’s age', policy.insuredAge ?? 'Not known'],
+              ...(policy.faceAmount
+                ? [['Face amount', <Money key="f" value={policy.faceAmount} />] as const]
+                : []),
+              ['Servicing agent', policy.servicingAgent ?? policy.sellers[0]?.name ?? 'None'],
+            ]}
+          />
+          {changing ? (
+            <PolicyDetailsDrawer policy={policy} close={() => setChanging(false)} />
+          ) : null}
+        </Section>
+        <Section title="Premium and changes" icon="data">
+          <Table
+            label="Events"
+            empty="Nothing has arrived for this policy."
+            rows={policy.events}
+            rowKey={(row) => row.id}
+            columns={[
+              { name: 'What', show: (row) => words(row.kind) },
+              { name: 'Date', show: (row) => showDate(row.date) },
+              { name: 'Amount', number: true, show: (row) => <Money value={row.amount} /> },
+              { name: 'Commission', number: true, show: (row) => <Money value={row.earned} /> },
+              {
+                name: 'To pay, after advances',
+                number: true,
+                show: (row) => <Money value={row.payable} />,
+              },
+            ]}
+          />
+        </Section>
+      </div>
+      <div>
+        {policy.sellers.map((seller) => (
+          <Section
+            key={seller.partyId}
+            title={policy.sellers.length > 1 ? `${seller.name}, ${seller.pct}%` : seller.name}
+            icon="people"
+          >
+            <Details rows={[['Paid on', seller.plan]]} />
+            {seller.problems.length > 0 ? (
+              <p className="note hold">{seller.problems.join(' ')}</p>
+            ) : null}
+            <div className="stack tight">
+              <h3>Hierarchy on the day of sale</h3>
+              <Ladder chain={seller.chain} />
+            </div>
+          </Section>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const BalancesTab = ({ policy }: { readonly policy: PolicyRecord }) => {
   const [open, setOpen] = useState<PolicyRecord['debts'][number] | null>(null);

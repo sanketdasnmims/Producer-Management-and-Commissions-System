@@ -1,5 +1,8 @@
 import { usePageLabel } from '../settings.js';
 import {
+  EducationDetail,
+  ExtraContacts,
+  courseKind,
   BankDrawer,
   PaySplit,
   ClearanceMap,
@@ -176,6 +179,47 @@ const SellingMap = ({ profile }: { readonly profile: Producer }) => {
   );
 };
 
+interface Course {
+  readonly id: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly kind: string;
+  readonly hours: number | null;
+  readonly link: string;
+  readonly why: string;
+}
+
+/** FIX-18: what they can take next, with a way to start. */
+const Courses = () => (
+  <Load<Course[]> path="/me/courses">
+    {(courses) =>
+      courses.length === 0 ? null : (
+        <Section title="Courses you can take">
+          <ul className="rows">
+            {courses.map((course) => (
+              <li key={course.id}>
+                <div className="grow">
+                  <strong>{course.name}</strong>
+                  <p className="quiet small">
+                    {[course.provider, courseKind(course.kind), course.why]
+                      .filter(Boolean)
+                      .join('. ')}
+                  </p>
+                </div>
+                {course.link ? (
+                  <a className="button" href={course.link} target="_blank" rel="noreferrer">
+                    Start
+                  </a>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )
+    }
+  </Load>
+);
+
 export const CredentialsPage = () => {
   const title = usePageLabel('credentials');
   return (
@@ -229,28 +273,22 @@ export const CredentialsPage = () => {
                 { name: 'Expires', show: (row) => showDate(row.expiresOn) },
               ]}
             />
+            <div className="row">
+              <a className="button" href="https://nipr.com" target="_blank" rel="noreferrer">
+                Renew a license at NIPR
+              </a>
+              <a className="button" href="https://nipr.com" target="_blank" rel="noreferrer">
+                Add a state at NIPR
+              </a>
+            </div>
+            <p className="quiet small">
+              New licenses appear here within a day. To tell the states about a new address, change
+              it under My details.
+            </p>
           </Section>
+          <Courses />
           <Section title="Education hours">
-            <Table
-              label="Education hours"
-              empty="None of your states ask for hours."
-              rows={profile.education}
-              rowKey={(row) => row.state}
-              columns={[
-                { name: 'State', show: (row) => row.state },
-                { name: 'Hours', number: true, show: (row) => `${row.done} of ${row.needed}` },
-                {
-                  name: 'Status',
-                  show: (row) =>
-                    row.short > 0 ? (
-                      <Tag tone="wait">{row.short} more needed</Tag>
-                    ) : (
-                      <Tag tone="good">Complete</Tag>
-                    ),
-                },
-                { name: 'Before', show: (row) => showDate(row.dueOn) },
-              ]}
-            />
+            <EducationDetail rows={profile.education} courses={profile.courses} />
           </Section>
           <Section title="Training">
             <Table
@@ -473,6 +511,7 @@ export const DetailsPage = () => {
                   ],
                 ]}
               />
+              <ExtraContacts path="/me" rows={me.contacts} />
             </Section>
             <Section
               title="How you are paid"

@@ -5,6 +5,7 @@ import { checkOpenFilings, sendUnsentFilings } from './appointments.js';
 import type { Ctx } from './context.js';
 import { sendWaitingMessages } from './messages.js';
 import { lookUpAllTraining, screenWaiting } from './onboarding.js';
+import { sendRegistryUpdates } from './person-record.js';
 import { syncMany } from './sync.js';
 
 export interface OutsideService {
@@ -65,7 +66,8 @@ export const listServices = async (
 ): Promise<OutsideService[]> => {
   const health = new Map((await monitor.health()).map((row) => [row.key, row]));
   const [waiting] = await ctx.tx.query<Partial<Record<ServiceKey, number>>>(
-    `SELECT (SELECT count(*)::int FROM party WHERE sync_problem IS NOT NULL) AS registry,
+    `SELECT (SELECT count(*)::int FROM party WHERE sync_problem IS NOT NULL)
+         + (SELECT count(*)::int FROM registry_update WHERE status = 'WAITING') AS registry,
        (SELECT count(*)::int FROM appointment_filing WHERE status = 'SUBMITTED' OR (status = 'DRAFT' AND tries > 0)) AS appointments,
        (SELECT count(DISTINCT party_id)::int FROM credential_check WHERE kind = 'BACKGROUND' AND result = 'PENDING') AS screening,
        (SELECT count(*)::int FROM message WHERE status = 'WAITING') AS mail`,
@@ -96,7 +98,9 @@ export const retryService = async (ctx: Ctx, ports: Ports, key: ServiceKey): Pro
         'SELECT id FROM party WHERE sync_problem IS NOT NULL ORDER BY name LIMIT 500',
       );
       const ids = waiting.map((row) => row.id);
-      if (ids.length === 0) return 'Nothing is waiting for it.';
+      const told = await sendRegistryUpdates(ctx, ports);
+      if (ids.length === 0)
+        return told > 0 ? `${count(told, 'contact change')} sent.` : 'Nothing is waiting for it.';
       const results = await syncMany(ctx, ports, ids);
       return `${count(results.filter((item) => item.ok).length, 'producer')} looked up. ${results.filter((item) => !item.ok).length} still waiting.`;
     }

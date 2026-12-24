@@ -10,6 +10,8 @@ import { forbidden, invalid, notFound } from '../http/errors.js';
 import type { FileSealer } from '../ports/registry.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
+import { type Condition, listConditions } from './conditions.js';
+import { type ExtraContact, listContacts } from './person-record.js';
 import { type EducationStatus, educationFor } from './people.js';
 import { loadLinks } from './hierarchy.js';
 import { levelNames } from './levels.js';
@@ -64,6 +66,9 @@ export interface ProducerDetail {
   readonly postalCode: string | null;
   readonly contactBy: string;
   readonly bankChangedOn: IsoDate | null;
+  readonly birthDate: IsoDate | null;
+  readonly contacts: ExtraContact[];
+  readonly conditions: Condition[];
   readonly payHold: string | null;
   readonly taxTreatment: 'REPORTED' | 'NOT_REPORTED' | 'WITHHELD';
   readonly syncedAt: string | null;
@@ -103,11 +108,13 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
       | 'education'
       | 'courses'
       | 'requests'
+      | 'contacts'
+      | 'conditions'
     >
   >(
     `SELECT id, name, kind, npn, email, channel, status, pay_frequency AS "payFrequency",
             bank_last4 AS "bankLast4", phone, address_line AS "addressLine", city, home_state AS "homeState",
-            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", tax_id_last4 AS "taxIdEnding", bank_changed_on AS "bankChangedOn",
+            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", tax_id_last4 AS "taxIdEnding", birth_date AS "birthDate", bank_changed_on AS "bankChangedOn",
             pay_hold_reason AS "payHold", tax_treatment AS "taxTreatment", synced_at::text AS "syncedAt", sync_source AS "syncSource",
             sync_problem AS "syncProblem", ended_on AS "endedOn", ended_reason AS "endedReason", renewals_end_on AS "renewalsEndOn",
             (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account
@@ -128,6 +135,10 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
   );
   return {
     ...party,
+    // A birth date is as private as a tax number. Others see only that it is on file.
+    birthDate: seesSensitive(ctx) || ctx.actor.partyId === id ? party.birthDate : null,
+    contacts: await listContacts(ctx, id),
+    conditions: await listConditions(ctx, id),
     clearance: await clearanceMap(ctx, id),
     requests: await tx.query(
       `SELECT id, state, product_line AS "productLine", status, reason, asked_at::text AS "askedAt" FROM selling_authority
@@ -167,7 +178,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
     ),
     education: await educationFor(ctx, id),
     courses: await tx.query(
-      `SELECT id, state, course, provider, hours::float AS hours, completed_on AS "completedOn"
+      `SELECT id, state, course, provider, hours::float AS hours, kind, source, completed_on AS "completedOn"
        FROM education_credit WHERE party_id = $1 ORDER BY completed_on DESC LIMIT 100`,
       [id],
     ),

@@ -30,7 +30,14 @@ import {
   prepareRun,
 } from '../../modules/runs.js';
 import { approveProfit, profitResults, saveProfitResult } from '../../modules/profit.js';
-import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
+import {
+  PAID_BY,
+  PREMIUM_MODES,
+  changePolicyDetails,
+  listPolicies,
+  recordEvent,
+  recordPolicy,
+} from '../../modules/sales.js';
 import { loadPlans } from '../../modules/terms.js';
 import { previewTransfer, transferBook } from '../../modules/transfers.js';
 import { sendFile } from '../files.js';
@@ -86,6 +93,9 @@ export const policySchema = z.object({
   targetPremium: positiveAmount.optional(),
   insuredAge: z.coerce.number().int().min(0).max(120).optional(),
   faceAmount: positiveAmount.optional(),
+  premiumMode: z.enum(PREMIUM_MODES).optional(),
+  paidBy: z.enum(PAID_BY).optional(),
+  servicingId: z.uuid().optional(),
   sellers: z
     .array(
       z.object({
@@ -157,6 +167,16 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     for: 'OPERATIONS',
     body: eventSchema,
     handle: async (ctx, { body }) => ({ outcome: await recordEvent(ctx, body) }),
+  });
+  route('PUT', '/api/policies/:id/details', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      servicingId: z.uuid().nullable(),
+      premiumMode: z.enum(PREMIUM_MODES).nullable(),
+      paidBy: z.enum(PAID_BY).nullable(),
+    }),
+    handle: (ctx, { params, body }) => changePolicyDetails(ctx, params.id, body),
   });
   route('POST', '/api/policies/:id/retry', {
     for: 'OPERATIONS',

@@ -100,6 +100,12 @@ export interface PolicyRecord {
   readonly endReason: string | null;
   readonly annualPremium: string;
   readonly monthlyPremium: string;
+  readonly insuredAge: number | null;
+  readonly faceAmount: string | null;
+  readonly premiumMode: string | null;
+  readonly paidBy: string | null;
+  readonly servicingId: string | null;
+  readonly servicingAgent: string | null;
   readonly paidTo: IsoDate | null;
   readonly sellers: {
     readonly partyId: string;
@@ -143,7 +149,9 @@ export const getPolicy = async (ctx: Ctx, id: string): Promise<PolicyRecord> => 
     `SELECT y.id, y.number, y.status, d.name AS product, d.product_line AS "productLine", y.customer, y.state,
             y.sale_date AS "saleDate", y.effective_on AS "effectiveOn", y.term_ends_on AS "termEndsOn",
             y.ended_on AS "endedOn", y.end_reason AS "endReason", y.annual_premium::text AS "annualPremium",
-            y.monthly_premium::text AS "monthlyPremium",
+            y.monthly_premium::text AS "monthlyPremium", y.insured_age AS "insuredAge", y.face_amount::text AS "faceAmount",
+            y.premium_mode AS "premiumMode", y.paid_by AS "paidBy",
+            y.servicing_id AS "servicingId", (SELECT name FROM party WHERE id = y.servicing_id) AS "servicingAgent",
             (SELECT max(event_date) FROM premium_event e WHERE e.policy_id = y.id AND e.kind = 'COLLECTED') AS "paidTo"
      FROM policy y JOIN product d ON d.id = y.product_id WHERE y.id = $1`,
     [id],

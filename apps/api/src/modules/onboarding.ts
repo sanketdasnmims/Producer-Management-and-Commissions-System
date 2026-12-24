@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { type ProductLine, addDays, formatDate, plusWorkingDays } from '@pmc/domain';
+import { type IsoDate, type ProductLine, addDays, formatDate, plusWorkingDays } from '@pmc/domain';
 import { AppError, conflict, forbidden, invalid, notFound } from '../http/errors.js';
 import type { Ports, RegistryRecord } from '../ports/registry.js';
 import { giveAuthority } from './authority.js';
 import { retryHeldFor } from './commissions.js';
-import { LINE_LABELS, stateRule } from './clearance.js';
+import { requestAppointment } from './appointments.js';
+import { AUTHORITY, LINE_LABELS, stateRule } from './clearance.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
 import { type DocumentKind, addDocument } from './documents.js';
 import { moveProducer } from './hierarchy.js';
@@ -16,6 +17,7 @@ import { checkAnswer, disclosuresFor, stepsFor, livePortal } from './portal.js';
 import { syncTraining } from './training-providers.js';
 import { type Bank, type Contact, changeBank, updateContact } from './people.js';
 import { setContract } from './producers.js';
+import { checkConditions, saveConditions } from './conditions.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 import { openWorkflows, startWorkflows } from './workflows.js';
 
@@ -678,9 +680,12 @@ const stagesFor = async (ctx: Ctx, row: CaseRow): Promise<Stage[]> => {
     invited: string | null;
     synced: string | null;
     checks: string | null;
+    filed: string | null;
   }>(
     `SELECT (SELECT invited_at::text FROM invitation WHERE case_id = $1) AS invited,
             (SELECT synced_at::text FROM party WHERE id = $2) AS synced,
+            (SELECT min(f.created_at)::text FROM appointment_filing f JOIN onboarding_case o ON o.id = $1
+             WHERE f.party_id = $2 AND f.action = 'APPOINT' AND f.created_at < coalesce(o.decided_at, now())) AS filed,
             (SELECT CASE WHEN count(*) FILTER (WHERE result = 'CLEAR') = 2 THEN max(updated_at)::text END
              FROM credential_check WHERE party_id = $2 AND kind IN ('BACKGROUND', 'SANCTIONS')) AS checks`,
     [row.id, row.party_id],
@@ -697,6 +702,7 @@ const stagesFor = async (ctx: Ctx, row: CaseRow): Promise<Stage[]> => {
       'Background check',
       row.status === 'APPROVED' ? (dates?.checks ?? row.decided) : (dates?.checks ?? null),
     ],
+    ...(dates?.filed ? [['filed', 'Pre-appointment', dates.filed] as const] : []),
     ['decided', row.status === 'DECLINED' ? 'Closed' : 'Approval', row.decided],
     ['active', 'Active', row.status === 'APPROVED' ? row.decided : null],
   ];
@@ -1422,16 +1428,64 @@ const reasonsForPerson = async (ctx: Ctx, row: CaseRow): Promise<string[]> => {
   ];
 };
 
-export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<void> => {
+/** The steps of a case that are finished now, by today's records. */
+const finishedSteps = async (ctx: Ctx, caseId: string): Promise<ReadonlySet<string>> => {
+  const row = await caseById(ctx, caseId);
+  return new Set(
+    (await buildSteps(ctx, row)).filter((step) => step.state === 'DONE').map((step) => step.key),
+  );
+};
+export const settleConditions = (ctx: Ctx, partyId: string | null = null): Promise<void> =>
+  checkConditions(ctx, (caseId) => finishedSteps(ctx, caseId), partyId);
+
+/** FIX-19: files where the state wants it before a sale, once licenses and checks are clear. */
+export const preAppoint = async (
+  ctx: Ctx,
+  ports: Ports,
+  id: string,
+): Promise<{ readonly state: string; readonly filed: boolean; readonly reason: string }[]> => {
+  const row = await caseById(ctx, id);
+  if (CLOSED.has(row.status)) throw conflict('This application is already closed.');
+  const done = await finishedSteps(ctx, id);
+  if (!done.has('licenses') || !done.has('checks'))
+    throw conflict('Licenses and the background check must be clear first.');
+  const results = [];
+  for (const state of row.requested_states) {
+    if ((await stateRule(ctx, state)).rule !== 'BEFORE_SALE') continue;
+    for (const lineOfAuthority of new Set(row.requested_lines.map((line) => AUTHORITY[line]))) {
+      results.push({
+        state,
+        ...(await requestAppointment(ctx, ports, {
+          partyId: row.party_id,
+          state,
+          lineOfAuthority,
+          firstBusiness: false,
+        })),
+      });
+    }
+  }
+  if (results.length === 0)
+    throw conflict('None of their states ask for an appointment before the first sale.');
+  return results;
+};
+
+export const approveCase = async (
+  ctx: Ctx,
+  ports: Ports,
+  id: string,
+  /** Steps that may be finished later, each with a last day. */
+  conditions: readonly { readonly step: string; readonly dueOn: IsoDate }[] = [],
+): Promise<void> => {
   const { tx } = ctx;
   const [row] = await tx.query<CaseRow>(`${CASE} WHERE c.id = $1 FOR UPDATE OF c`, [id]);
   if (!row) throw notFound('That application');
   if (CLOSED.has(row.status)) throw conflict('This application is already closed.');
   const steps = await buildSteps(ctx, row);
   const open = steps.filter((step) => step.state !== 'DONE' && !step.optional);
-  if (open.length > 0) {
+  if (open.length > 0 && conditions.length === 0) {
     throw conflict(`Not ready: ${open.map((step) => step.label.toLowerCase()).join(', ')}.`);
   }
+  await saveConditions(ctx, { caseId: id, partyId: row.party_id }, open, conditions);
   const unfinished = await openWorkflows(ctx, row.party_id, 'APPROVAL');
   if (unfinished.length > 0) throw conflict(`Finish these steps first: ${unfinished.join(', ')}.`);
   const automatic = ctx.via === 'SYSTEM' && ctx.actor.role === 'PRODUCER';

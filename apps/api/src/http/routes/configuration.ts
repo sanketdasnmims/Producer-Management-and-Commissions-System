@@ -64,7 +64,8 @@ const readConfiguration = async (ctx: Ctx) => {
     stateRules: await ctx.tx.query(
       `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays",
               appointment_fee::text AS "appointmentFee", renewal_fee::text AS "renewalFee",
-              education_hours AS "educationHours", education_months AS "educationMonths"
+              education_hours AS "educationHours", education_months AS "educationMonths",
+              education_kinds AS "educationKinds"
        FROM state_rule ORDER BY state`,
     ),
     trainingRules: await ctx.tx.query(

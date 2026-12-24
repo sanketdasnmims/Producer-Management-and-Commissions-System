@@ -1901,3 +1901,25 @@ dialog.centered.small {
   border-radius: var(--corner);
   padding: 0.9rem;
 }
+
+/* A small table inside a section, where rows open nothing. */
+table.plain {
+  width: 100%;
+  max-width: 34rem;
+  margin: 0.5rem 0;
+  border-collapse: collapse;
+}
+table.plain th,
+table.plain td {
+  padding: 0.3rem 0.5rem 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 400;
+}
+table.plain thead th {
+  color: var(--soft);
+  font-size: var(--column);
+}
+table.plain .number {
+  text-align: right;
+}

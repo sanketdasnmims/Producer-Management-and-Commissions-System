@@ -50,6 +50,8 @@ export interface EligibilityInput {
   readonly minimumInsurance: Numeric;
   readonly appointmentRule: AppointmentRule;
   readonly hasContract: boolean;
+  /** Something they had to finish after an early approval is late. Null when nothing is. */
+  readonly lateCondition?: string | null;
 }
 
 export type RequirementCode =
@@ -249,8 +251,12 @@ export const checkEligibility = (input: EligibilityInput): EligibilityResult => 
     insuranceValid(input),
     result(
       'CONTRACT',
-      input.hasContract,
-      input.hasContract ? 'A contract is in force.' : 'No contract is in force for this product.',
+      input.hasContract && !input.lateCondition,
+      input.lateCondition
+        ? `${input.lateCondition} was due after the approval and is still open.`
+        : input.hasContract
+          ? 'A contract is in force.'
+          : 'No contract is in force for this product.',
     ),
   ];
   return { cleared: requirements.every((requirement) => requirement.met), requirements };

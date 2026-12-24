@@ -19,6 +19,8 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
+import { CoursesPage } from './configuration/courses.js';
+import { InactivePage } from './preview/inactive.js';
 import { WorkflowPage, WorkflowsPage } from './configuration/workflows.js';
 import { AccessPage, ConnectionsPage } from './configuration/access.js';
 import { SignInSettingsPage } from './configuration/sign-in.js';
@@ -79,6 +81,7 @@ const CONFIGURATION: readonly NavGroup[] = [
     icon: 'shield',
     links: [
       { to: '/configuration/rules', label: 'Selling rules' },
+      { to: '/configuration/courses', label: 'Courses' },
       { to: '/configuration/workflows', label: 'Workflows' },
       { to: '/configuration/holds', label: 'Payment holds and tax' },
       { to: '/configuration/limits', label: 'Limits' },
@@ -114,6 +117,7 @@ const production = (tasks: number): readonly NavGroup[] => [
       { to: '/production/filings', label: 'State filings' },
       { to: '/production/expiring', label: 'Expiring soon' },
       { to: '/production/education', label: 'Education' },
+      { to: '/production/inactive', label: 'Not selling' },
       { to: '/production/documents', label: 'Documents' },
     ],
   },
@@ -248,6 +252,7 @@ const Operations = () => {
             <Route path="levels" element={<LevelsPage />} />
             <Route path="rules" element={<RulesPage />} />
             <Route path="limits" element={<LimitsPage />} />
+            <Route path="courses" element={<CoursesPage />} />
             <Route path="workflows" element={<WorkflowsPage />} />
             <Route path="workflows/:id" element={<WorkflowPage />} />
             <Route path="holds" element={<HoldsPage />} />
@@ -262,6 +267,7 @@ const Operations = () => {
             <Route index element={<Navigate to="home" replace />} />
             <Route path="home" element={<HomePage />} />
             <Route path="tasks" element={<TasksPage />} />
+            <Route path="inactive" element={<InactivePage />} />
             <Route path="producers" element={<ProducersPage />} />
             <Route path="producers/:id/:tab?/:sub?" element={<ProducerPage />} />
             <Route path="onboarding" element={<OnboardingPage />} />

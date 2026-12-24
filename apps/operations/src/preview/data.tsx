@@ -30,6 +30,13 @@ const COLUMNS: Record<Kind, readonly [columns: string, sample: string]> = {
   ],
 };
 
+interface Format {
+  readonly key: string;
+  readonly name: string;
+  readonly about: string;
+  readonly needs: string | null;
+}
+
 interface Result {
   readonly saved: boolean;
   readonly good: number;
@@ -45,6 +52,7 @@ interface Result {
 /** TXN-9: a preview runs every row for real and takes it back, so it shows what saving would do. */
 export const ImportPage = () => {
   const [kind, setKind] = useState<Kind>('events');
+  const [format, setFormat] = useState('CSV');
   const [checked, setChecked] = useState<{ body: object; result: Result } | null>(null);
   const client = useQueryClient();
   const toast = useToast();
@@ -86,14 +94,38 @@ export const ImportPage = () => {
             event.preventDefault();
             const form = new FormValues(new FormData(event.currentTarget));
             void form.file().then(
-              (body) => send.mutate({ body, save: false }),
+              (body) => send.mutate({ body: { ...body, format }, save: false }),
               (failure: unknown) =>
                 toast(failure instanceof Error ? failure.message : 'Choose a file.'),
             );
           }}
         >
-          <Field label="CSV file" hint={`The first row holds these headings: ${columns}`}>
-            <input name="file" type="file" accept=".csv" required />
+          <Load<Format[]> path="/import/formats">
+            {(formats) => {
+              const chosen = formats.find((item) => item.key === format);
+              return (
+                <Field label="Format" hint={chosen?.about}>
+                  <select value={format} onChange={(event) => setFormat(event.target.value)}>
+                    {formats.map((item) => (
+                      <option key={item.key} value={item.key} disabled={item.needs !== null}>
+                        {item.name}
+                        {item.needs ? ` (not yet: needs ${item.needs})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              );
+            }}
+          </Load>
+          <Field
+            label="File"
+            hint={
+              format === 'CSV'
+                ? `The first row holds these headings: ${columns}`
+                : `Each line starts with ${kind === 'events' ? 'EVT' : 'POL'} and holds name=value parts with these names: ${columns}`
+            }
+          >
+            <input name="file" type="file" accept=".csv,.txt" required />
           </Field>
           <div className="row">
             <button className="button main" disabled={send.isPending}>

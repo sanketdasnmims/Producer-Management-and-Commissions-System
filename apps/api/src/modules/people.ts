@@ -1,4 +1,4 @@
-import { type IsoDate, addDays, addMonths, dec } from '@pmc/domain';
+import { type IsoDate, addDays, addMonths, dec, sum } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
 import { startWorkflows } from './workflows.js';
 import type { Ports } from '../ports/registry.js';
@@ -165,36 +165,98 @@ export interface EducationStatus {
   readonly from: IsoDate;
   readonly dueOn: IsoDate;
   readonly short: number;
+  /** The part of the hours that must be of one type, such as ethics. */
+  readonly kinds: readonly {
+    readonly kind: string;
+    readonly needed: number;
+    readonly done: number;
+    readonly short: number;
+  }[];
 }
 
-/** TRN-8: hours in the renewal period that ends when the state license does. */
-export const educationFor = async (ctx: Ctx, partyId: string): Promise<EducationStatus[]> => {
-  const rules = await ctx.tx.query<{ state: string; hours: number; months: number; ends: IsoDate }>(
-    `SELECT r.state, r.education_hours AS hours, r.education_months AS months, max(l.expires_on) AS ends
-     FROM state_rule r JOIN license l ON l.state = r.state AND l.party_id = $1 AND l.status = 'ACTIVE'
-     WHERE r.education_hours > 0 GROUP BY 1, 2, 3 ORDER BY 1`,
-    [partyId],
+interface EducationRow extends EducationStatus {
+  readonly partyId: string;
+  readonly partyName: string;
+}
+
+/**
+ * TRN-8: hours in the renewal period that ends when the state license does. Read for everyone at once,
+ * so a list of thousands takes two queries and not thousands.
+ */
+const educationRows = async (
+  ctx: Ctx,
+  filter: { readonly partyId: string | null; readonly endsBy: IsoDate | null },
+): Promise<EducationRow[]> => {
+  const rules = await ctx.tx.query<{
+    partyId: string;
+    partyName: string;
+    state: string;
+    hours: number;
+    months: number;
+    kinds: Record<string, number>;
+    ends: IsoDate;
+  }>(
+    `SELECT p.id AS "partyId", p.name AS "partyName", r.state, r.education_hours AS hours, r.education_months AS months,
+            r.education_kinds AS kinds, max(l.expires_on) AS ends
+     FROM state_rule r JOIN license l ON l.state = r.state AND l.status = 'ACTIVE' JOIN party p ON p.id = l.party_id
+     WHERE r.education_hours > 0 AND (p.id = $1 OR ($1::uuid IS NULL AND p.status = 'ACTIVE' AND p.kind = 'PERSON'))
+     GROUP BY 1, 2, 3, 4, 5, 6 HAVING $2::date IS NULL OR max(l.expires_on) <= $2 ORDER BY 3`,
+    [filter.partyId, filter.endsBy],
   );
-  const statuses: EducationStatus[] = [];
-  for (const rule of rules) {
+  const credits = new Map<string, { kind: string; hours: string; on: IsoDate }[]>();
+  for (const row of await ctx.tx.query<{
+    key: string;
+    kind: string;
+    hours: string;
+    on: IsoDate;
+  }>(
+    `SELECT party_id || ':' || state AS key, kind, hours::text, completed_on AS "on" FROM education_credit
+     WHERE $1::uuid IS NULL OR party_id = $1`,
+    [filter.partyId],
+  ))
+    credits.set(row.key, [...(credits.get(row.key) ?? []), row]);
+  return rules.map(({ partyId, partyName, ...rule }) => {
     const from = addMonths(rule.ends, -rule.months);
-    const [sum] = await ctx.tx.query<{ hours: string }>(
-      `SELECT coalesce(sum(hours), 0)::text AS hours FROM education_credit
-       WHERE party_id = $1 AND state = $2 AND completed_on > $3 AND completed_on <= $4`,
-      [partyId, rule.state, from, rule.ends],
+    const counted = (credits.get(`${partyId}:${rule.state}`) ?? []).filter(
+      (credit) => credit.on > from && credit.on <= rule.ends,
     );
-    const done = Number(sum?.hours ?? 0);
-    statuses.push({
+    const total = (kind?: string): number =>
+      sum(
+        counted.filter((credit) => !kind || credit.kind === kind).map((credit) => credit.hours),
+      ).toNumber();
+    const done = total();
+    const kinds = Object.entries(rule.kinds).map(([kind, needed]) => ({
+      kind,
+      needed,
+      done: total(kind),
+      short: Math.max(0, dec(needed).minus(total(kind)).toNumber()),
+    }));
+    // Hours of a type still missing cannot be made up with other hours.
+    const typed = sum(kinds.map((item) => item.short)).toNumber();
+    return {
+      partyId,
+      partyName,
       state: rule.state,
       needed: rule.hours,
       done,
       from,
       dueOn: rule.ends,
-      short: Math.max(0, dec(rule.hours).minus(done).toNumber()),
-    });
-  }
-  return statuses;
+      short: Math.max(typed, dec(rule.hours).minus(done).toNumber(), 0),
+      kinds,
+    };
+  });
 };
+
+export const educationFor = async (ctx: Ctx, partyId: string): Promise<EducationStatus[]> =>
+  (await educationRows(ctx, { partyId, endsBy: null })).map(
+    ({ partyId: _id, partyName: _name, ...status }) => status,
+  );
+
+/** Everyone short of hours with a license that ends within the days given. Same rules as above. */
+export const educationGaps = async (ctx: Ctx, days: number): Promise<EducationRow[]> =>
+  (await educationRows(ctx, { partyId: null, endsBy: addDays(ctx.today, days) }))
+    .filter((row) => row.short > 0)
+    .sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.partyName.localeCompare(b.partyName));
 
 export const addEducation = async (
   ctx: Ctx,
@@ -205,13 +267,22 @@ export const addEducation = async (
     readonly provider: string;
     readonly hours: number;
     readonly completedOn: IsoDate;
+    readonly kind?: string | undefined;
   },
 ): Promise<void> => {
   if (credit.completedOn > ctx.today) throw conflict('That date is in the future.');
   await ctx.tx.query(
-    `INSERT INTO education_credit (party_id, state, course, provider, hours, completed_on)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [partyId, credit.state, credit.course, credit.provider, credit.hours, credit.completedOn],
+    `INSERT INTO education_credit (party_id, state, course, provider, hours, completed_on, kind)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      partyId,
+      credit.state,
+      credit.course,
+      credit.provider,
+      credit.hours,
+      credit.completedOn,
+      credit.kind ?? 'GENERAL',
+    ],
   );
   await audit(ctx, {
     action: 'EDUCATION_ADDED',
@@ -219,29 +290,6 @@ export const addEducation = async (
     summary: `${credit.hours} hours for ${credit.state}: ${credit.course}`,
   });
 };
-
-/** Everyone short of hours with a license that ends within the days given. */
-export const educationGaps = async (
-  ctx: Ctx,
-  days: number,
-): Promise<(EducationStatus & { readonly partyId: string; readonly partyName: string })[]> =>
-  ctx.tx.query(
-    `SELECT * FROM (
-       SELECT p.id AS "partyId", p.name AS "partyName", r.state, r.education_hours AS needed,
-              (max(l.expires_on) - make_interval(months => r.education_months))::date AS "from",
-              max(l.expires_on) AS "dueOn",
-              coalesce((SELECT sum(c.hours) FROM education_credit c WHERE c.party_id = p.id AND c.state = r.state
-                AND c.completed_on > (max(l.expires_on) - make_interval(months => r.education_months))::date), 0)::float AS done,
-              greatest(0, r.education_hours - coalesce((SELECT sum(c.hours) FROM education_credit c
-                WHERE c.party_id = p.id AND c.state = r.state AND c.completed_on >
-                (max(l.expires_on) - make_interval(months => r.education_months))::date), 0))::float AS short
-       FROM party p JOIN license l ON l.party_id = p.id AND l.status = 'ACTIVE'
-       JOIN state_rule r ON r.state = l.state AND r.education_hours > 0
-       WHERE p.status = 'ACTIVE' AND p.kind = 'PERSON'
-       GROUP BY p.id, p.name, r.state, r.education_hours, r.education_months) x
-     WHERE x.short > 0 AND x."dueOn" <= $1 ORDER BY x."dueOn", x."partyName"`,
-    [addDays(ctx.today, days)],
-  );
 
 export interface Colleague {
   readonly id: string;

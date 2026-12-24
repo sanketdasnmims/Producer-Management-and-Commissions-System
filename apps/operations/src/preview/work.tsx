@@ -262,6 +262,10 @@ const Decision = ({
             </div>
           </>
         );
+      case 'CONDITION_LATE':
+        return evidence.partyId
+          ? link(`/production/producers/${evidence.partyId}`, 'Open the producer')
+          : null;
       case 'WORKFLOW_STEP':
         return (
           <>
@@ -456,6 +460,7 @@ const GROUPS = {
       'SYNC_FAILED',
       'LICENSE_LOST',
       'WORKFLOW_STEP',
+      'CONDITION_LATE',
     ],
   },
   PAY: {

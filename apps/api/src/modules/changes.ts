@@ -106,6 +106,8 @@ export const changeSchema = z.discriminatedUnion('type', [
     renewalFee: z.coerce.number().min(0).max(10_000).nullable().optional(),
     educationHours: z.number().int().min(0).max(200).nullable().optional(),
     educationMonths: z.number().int().min(1).max(60).optional(),
+    /** Hours that must be of one type, such as 3 of ethics. */
+    educationKinds: z.record(z.string().max(30), z.number().min(0.5).max(200)).optional(),
   }),
   z.object({
     type: z.literal('SET_TRAINING_RULE'),
@@ -332,6 +334,11 @@ const extras = (change: Extract<Change, { type: 'SET_STATE_RULE' }>): string =>
       : change.educationHours
         ? `${change.educationHours} education hours every ${change.educationMonths ?? 24} months`
         : 'no education hours',
+    change.educationKinds && Object.keys(change.educationKinds).length > 0
+      ? Object.entries(change.educationKinds)
+          .map(([kind, hours]) => `${hours} of ${kind.toLowerCase().replaceAll('_', ' ')}`)
+          .join(' and ')
+      : '',
   ]
     .filter(Boolean)
     .map((text) => `, ${text}`)
@@ -555,6 +562,9 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
             renewal_fee: change.renewalFee,
             education_hours: change.educationHours,
             education_months: change.educationMonths,
+            education_kinds: change.educationKinds
+              ? JSON.stringify(change.educationKinds)
+              : undefined,
           }).filter(([, value]) => value !== undefined),
         ),
       );

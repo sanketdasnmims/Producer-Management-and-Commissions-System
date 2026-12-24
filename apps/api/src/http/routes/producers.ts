@@ -23,6 +23,7 @@ import {
   lookUpTraining,
   sendFirstNotice,
   approveCase,
+  preAppoint,
   decideCheck,
   listCases,
   onboardingFunnel,
@@ -244,7 +245,18 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
   route('POST', '/api/onboarding/:id/approve', {
     for: 'OPERATIONS',
     params: byId,
-    handle: (ctx, { params }) => approveCase(ctx, services.ports, params.id),
+    body: z.object({
+      conditions: z
+        .array(z.object({ step: z.string().max(41), dueOn: date }))
+        .max(10)
+        .default([]),
+    }),
+    handle: (ctx, { params, body }) => approveCase(ctx, services.ports, params.id, body.conditions),
+  });
+  route('POST', '/api/onboarding/:id/pre-appoint', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => preAppoint(ctx, services.ports, params.id),
   });
 
   route('GET', '/api/hierarchy', {

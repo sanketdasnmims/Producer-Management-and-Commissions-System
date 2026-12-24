@@ -285,14 +285,27 @@ const addNorthfieldSetup = async (tx: Tx, start: IsoDate, today: IsoDate): Promi
     ['CO', 'NONE', 15, null, null, null],
   ] as const) {
     await tx.query(
-      `INSERT INTO state_rule (state, appointment_rule, filing_days, appointment_fee, renewal_fee, education_hours)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [state, rule, days, fee, renewal, hours],
+      `INSERT INTO state_rule (state, appointment_rule, filing_days, appointment_fee, renewal_fee, education_hours, education_kinds)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [state, rule, days, fee, renewal, hours, hours ? { ETHICS: 3 } : {}],
     );
   }
   await insert(tx, 'training_rule', { product_line: 'ANNUITY', course: ANNUITY_COURSE });
   for (const line of ['LIFE', 'ANNUITY'])
     await insert(tx, 'training_rule', { product_line: line, course: AML_COURSE });
+  for (const [name, kind, hours] of [
+    ['Ethics for producers', 'ETHICS', 3],
+    ['State law and products', 'GENERAL', 12],
+    [ANNUITY_COURSE, 'ANNUITY', 4],
+  ] as const)
+    await insert(tx, 'course', {
+      name,
+      kind,
+      hours,
+      provider: 'Sample Learning',
+      link: 'https://example.com/courses',
+      effective_from: addMonths(today, -12),
+    });
   const year = Number(today.slice(0, 4));
   await insert(tx, 'incentive_program', {
     name: `Life leaders ${year}`,
@@ -887,14 +900,21 @@ const addRecords = async (
     ['Priya Natarajan', 'TX', 12, 3],
     ['Priya Natarajan', 'FL', 24, 3],
   ] as const) {
-    await insert(tx, 'education_credit', {
-      party_id: idOf(name),
-      state,
-      course: 'Ethics and state law',
-      provider: 'Sample Learning',
-      hours,
-      completed_on: addMonths(today, -months),
-    });
+    for (const [course, kind, part] of [
+      ['Ethics for producers', 'ETHICS', Math.min(3, hours)],
+      ['State law and products', 'GENERAL', hours - Math.min(3, hours)],
+    ] as const) {
+      if (part === 0) continue;
+      await insert(tx, 'education_credit', {
+        party_id: idOf(name),
+        state,
+        course,
+        kind,
+        provider: 'Sample Learning',
+        hours: part,
+        completed_on: addMonths(today, -months),
+      });
+    }
   }
   // Two cover certificates end soon, so the expiry list and warnings have work to show.
   for (const [name, days] of [

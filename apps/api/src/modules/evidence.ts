@@ -217,6 +217,22 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
           : [],
       };
     }
+    case 'CONDITION_LATE': {
+      const [row] = await tx.query<{ party_id: string; label: string; due: string; by: string }>(
+        'SELECT party_id, label, due_on AS due, set_by AS by FROM approval_condition WHERE id = $1',
+        [id],
+      );
+      return row
+        ? {
+            ...EMPTY,
+            partyId: row.party_id,
+            facts: [
+              { label: row.label, value: `Was due ${formatDate(row.due)}` },
+              { label: 'Approved by', value: row.by },
+            ],
+          }
+        : EMPTY;
+    }
     case 'AGREEMENT_APPROVAL': {
       const [row] = await tx.query<{ party_id: string; by: string; reason: string }>(
         'SELECT g.party_id, u.name AS by, g.reason FROM pay_agreement g JOIN app_user u ON u.id = g.asked_by WHERE g.id = $1',
