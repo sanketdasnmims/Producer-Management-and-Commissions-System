@@ -557,9 +557,15 @@ export const Drawer = ({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog || dialog.open) return;
+    const opener = document.activeElement;
     if (beside) dialog.show();
     else dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      // Back to the button that opened it, so someone on a keyboard does not start over.
+      if (opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
+    };
   }, [beside]);
   return (
     <dialog

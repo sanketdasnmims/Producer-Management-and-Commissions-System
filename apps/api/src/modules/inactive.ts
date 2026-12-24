@@ -20,10 +20,13 @@ export interface InactiveRow {
 /** FIX-29: active producers with appointments and no sale in the last months. New ones are left out. */
 export const inactiveProducers = (ctx: Ctx, months: number): Promise<InactiveRow[]> =>
   ctx.tx.query<InactiveRow>(
-    `SELECT p.id AS "partyId", p.name, p.npn,
+    `WITH kept AS MATERIALIZED (
+       SELECT h.party_id, count(*)::int AS policies FROM policy_holder h JOIN policy y ON y.id = h.policy_id
+       WHERE y.status = 'IN_FORCE' GROUP BY 1)
+     SELECT p.id AS "partyId", p.name, p.npn,
        (SELECT level FROM contract c WHERE c.party_id = p.id AND c.effective_to IS NULL LIMIT 1) AS level,
        first.since, sold.last AS "lastSale",
-       (SELECT count(*)::int FROM policy_holder h JOIN policy y ON y.id = h.policy_id WHERE h.party_id = p.id AND y.status = 'IN_FORCE') AS policies,
+       coalesce((SELECT kept.policies FROM kept WHERE kept.party_id = p.id), 0) AS policies,
        (SELECT count(DISTINCT h.lower_id)::int FROM hierarchy_link h WHERE h.upper_id = p.id AND (h.effective_to IS NULL OR h.effective_to >= $2)) AS team,
        held.list AS appointments, held.fees::text AS "renewalFees", held.next AS "nextRenewal"
      FROM party p

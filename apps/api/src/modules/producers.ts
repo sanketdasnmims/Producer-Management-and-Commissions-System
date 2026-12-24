@@ -31,20 +31,22 @@ export interface ProducerSummary {
 
 export const listProducers = (ctx: Ctx, search: string, limit = 200): Promise<ProducerSummary[]> =>
   ctx.tx.query<ProducerSummary>(
-    `SELECT p.id, p.name, p.kind, p.npn, p.channel, p.status,
+    // Everyone's policies are added up once. Looking them up per producer took seconds with many policies.
+    `WITH shown AS (
+       SELECT * FROM party WHERE $1 = '' OR name ILIKE '%' || $1 || '%' OR npn LIKE $1 || '%' ORDER BY name LIMIT $3),
+     held AS MATERIALIZED (
+       SELECT s.party_id, count(*)::int AS policies,
+              coalesce(sum(y.annual_premium * s.premium_pct / 100) FILTER (WHERE y.status = 'IN_FORCE'), 0) AS premium
+       FROM policy_holder s JOIN policy y ON y.id = s.policy_id GROUP BY 1)
+     SELECT p.id, p.name, p.kind, p.npn, p.channel, p.status,
             (SELECT c.level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $2
                AND (c.effective_to IS NULL OR c.effective_to >= $2) LIMIT 1) AS level,
             (SELECT u.name FROM hierarchy_link h JOIN party u ON u.id = h.upper_id
              WHERE h.lower_id = p.id AND h.kind = 'COMPENSATION' AND h.effective_from <= $2
                AND (h.effective_to IS NULL OR h.effective_to >= $2)
              ORDER BY h.product_line NULLS FIRST LIMIT 1) AS upline,
-            (SELECT count(*)::int FROM policy_holder s WHERE s.party_id = p.id) AS policies,
-            (SELECT coalesce(sum(y.annual_premium * s.premium_pct / 100), 0)::numeric(14,2)
-             FROM policy_holder s JOIN policy y ON y.id = s.policy_id
-             WHERE s.party_id = p.id AND y.status = 'IN_FORCE') AS premium
-     FROM party p
-     WHERE $1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.npn LIKE $1 || '%'
-     ORDER BY p.name LIMIT $3`,
+            coalesce(held.policies, 0) AS policies, coalesce(held.premium, 0)::numeric(14,2) AS premium
+     FROM shown p LEFT JOIN held ON held.party_id = p.id ORDER BY p.name`,
     [search, ctx.today, limit],
   );
 

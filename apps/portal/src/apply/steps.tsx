@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useRef,
   useState,
+  type FormEvent,
 } from 'react';
 import { type Application, type Carrier, LINES_FOR, type Step } from './types.js';
 
@@ -519,6 +520,18 @@ const Consent = (props: StepProps) => {
   );
 };
 
+/** What somebody typed before choosing a file, so a file that cannot be read never clears it. */
+const useTyped = () => {
+  const typed = useRef<Record<string, string>>({});
+  return {
+    typed,
+    onInput: ({ target }: FormEvent) => {
+      if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
+        if (target.name && target.type !== 'file') typed.current[target.name] = target.value;
+    },
+  };
+};
+
 /** Reads a file as soon as it is chosen. It is kept with the application either way. */
 const useReader = (
   { slug, token }: Pick<StepProps, 'slug' | 'token'>,
@@ -546,11 +559,12 @@ const Cover = (props: StepProps) => {
   const { answer } = useApplication(props);
   const read = useReader(props, 'INSURANCE');
   const reading = read.data;
+  const { typed, onInput } = useTyped();
   const value = (key: 'carrier' | 'limit' | 'expiresOn'): string =>
-    reading ? (reading.result[key]?.value ?? '') : (view.cover?.[key] ?? '');
+    reading?.result[key]?.value ?? typed.current[key] ?? (reading ? '' : (view.cover?.[key] ?? ''));
   const hint = (key: string): string | undefined => hintFor(reading, key);
   return (
-    <div className="stack">
+    <div className="stack" onInput={onInput}>
       <Field
         label="Your certificate"
         hint="A PDF or a photo. We read what we can for you to check."
@@ -682,6 +696,7 @@ const Training = (props: StepProps) => {
   const { answer } = useApplication(props);
   const read = useReader(props, 'TRAINING');
   const reading = read.data;
+  const { typed, onInput } = useTyped();
   const done = (
     <ul className="rows">
       {view.training.map((item) => (
@@ -714,78 +729,82 @@ const Training = (props: StepProps) => {
     ? step.detail.replace(/^Still to do: |\.$/g, '').split(', ')
     : view.training.map((item) => item.course);
   return (
-    <CheckedForm
-      submit={(form) =>
-        answer.mutate({
-          step: 'training',
-          course: text(form, 'course'),
-          provider: text(form, 'provider'),
-          completedOn: text(form, 'completedOn'),
-        })
-      }
-    >
-      {view.training.length > 0 ? done : null}
-      <p>{step.detail} We check it with the provider before it counts.</p>
-      <Field label="Certificate" name="file" hint="A PDF or a photo. We read what we can.">
-        <input
-          type="file"
-          name="file"
-          accept={FILES}
-          required
-          title="Choose a file."
-          onChange={(event) => {
-            const [file] = event.target.files ?? [];
-            if (file) read.mutate(file);
-          }}
-        />
-      </Field>
-      {read.isPending ? <p role="status">Reading your certificate</p> : null}
-      {reading ? (
-        <p role="status" className={reading.doubts?.length ? 'note hold' : 'note'}>
-          {reading.doubts?.length
-            ? reading.doubts.join(' ')
-            : reading.read
-              ? 'Check what we read below.'
-              : 'Your file is saved. We could not read it, so type the details.'}
-        </p>
-      ) : null}
-      <Fragment key={JSON.stringify(reading ?? null)}>
-        <Field label="Course" hint={hintFor(reading, 'course')}>
-          <select
-            name="course"
-            defaultValue={courses.find(
-              (course) => course.toLowerCase() === reading?.result.course?.value?.toLowerCase(),
-            )}
-          >
-            {courses.map((course) => (
-              <option key={course}>{course}</option>
-            ))}
-          </select>
+    <div onInput={onInput}>
+      <CheckedForm
+        submit={(form) =>
+          answer.mutate({
+            step: 'training',
+            course: text(form, 'course'),
+            provider: text(form, 'provider'),
+            completedOn: text(form, 'completedOn'),
+          })
+        }
+      >
+        {view.training.length > 0 ? done : null}
+        <p>{step.detail} We check it with the provider before it counts.</p>
+        <Field label="Certificate" name="file" hint="A PDF or a photo. We read what we can.">
+          <input
+            type="file"
+            name="file"
+            accept={FILES}
+            required
+            title="Choose a file."
+            onChange={(event) => {
+              const [file] = event.target.files ?? [];
+              if (file) read.mutate(file);
+            }}
+          />
         </Field>
-        <div className="form-grid">
-          <Field label="Provider" name="provider" hint={hintFor(reading, 'provider')}>
-            <input
-              name="provider"
-              required
-              minLength={2}
-              defaultValue={reading?.result.provider?.value ?? ''}
-            />
+        {read.isPending ? <p role="status">Reading your certificate</p> : null}
+        {reading ? (
+          <p role="status" className={reading.doubts?.length ? 'note hold' : 'note'}>
+            {reading.doubts?.length
+              ? reading.doubts.join(' ')
+              : reading.read
+                ? 'Check what we read below.'
+                : 'Your file is saved. We could not read it, so type the details.'}
+          </p>
+        ) : null}
+        <Fragment key={JSON.stringify(reading ?? null)}>
+          <Field label="Course" hint={hintFor(reading, 'course')}>
+            <select
+              name="course"
+              defaultValue={
+                courses.find(
+                  (course) => course.toLowerCase() === reading?.result.course?.value?.toLowerCase(),
+                ) ?? typed.current.course
+              }
+            >
+              {courses.map((course) => (
+                <option key={course}>{course}</option>
+              ))}
+            </select>
           </Field>
-          <Field label="Completed on" name="completedOn" hint={hintFor(reading, 'completedOn')}>
-            <input
-              name="completedOn"
-              type="date"
-              required
-              defaultValue={reading?.result.completedOn?.value ?? ''}
-            />
-          </Field>
-        </div>
-      </Fragment>
-      <Save busy={answer.isPending || read.isPending} error={read.error ?? answer.error} />
-      <button type="button" className="button" onClick={props.next}>
-        I have not done it yet
-      </button>
-    </CheckedForm>
+          <div className="form-grid">
+            <Field label="Provider" name="provider" hint={hintFor(reading, 'provider')}>
+              <input
+                name="provider"
+                required
+                minLength={2}
+                defaultValue={reading?.result.provider?.value ?? typed.current.provider ?? ''}
+              />
+            </Field>
+            <Field label="Completed on" name="completedOn" hint={hintFor(reading, 'completedOn')}>
+              <input
+                name="completedOn"
+                type="date"
+                required
+                defaultValue={reading?.result.completedOn?.value ?? typed.current.completedOn ?? ''}
+              />
+            </Field>
+          </div>
+        </Fragment>
+        <Save busy={answer.isPending || read.isPending} error={read.error ?? answer.error} />
+        <button type="button" className="button" onClick={props.next}>
+          I have not done it yet
+        </button>
+      </CheckedForm>
+    </div>
   );
 };
 
