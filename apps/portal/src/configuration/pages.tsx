@@ -62,6 +62,58 @@ const Editing = ({
   );
 };
 
+const TOP = 96;
+/** Makes the picture small enough to keep with the settings, and square enough for the header. */
+const smallLogo = async (file: File): Promise<string> => {
+  const picture = await createImageBitmap(file);
+  const scale = Math.min(1, TOP / picture.height, (TOP * 3) / picture.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(picture.width * scale));
+  canvas.height = Math.max(1, Math.round(picture.height * scale));
+  canvas.getContext('2d')?.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png');
+};
+
+const Logo = ({
+  logo,
+  change,
+}: {
+  readonly logo: string;
+  readonly change: (logo: string) => void;
+}) => {
+  const [problem, setProblem] = useState('');
+  return (
+    <div className="stack tight">
+      <Field
+        label="Logo"
+        hint="A PNG or JPEG. It shows on the sign-in page, the application and both apps."
+      >
+        <input
+          type="file"
+          accept="image/png,image/jpeg"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            setProblem('');
+            smallLogo(file).then(change, () =>
+              setProblem('That picture cannot be read. Try another.'),
+            );
+          }}
+        />
+      </Field>
+      {problem ? <p className="problem">{problem}</p> : null}
+      {logo ? (
+        <div className="row">
+          <img className="mark logo" src={logo} alt="Your logo" />
+          <button type="button" className="button text small" onClick={() => change('')}>
+            Remove it
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
 export const BrandPage = () => {
   const { settings, change } = useEditor();
   const { brand, support } = settings;
@@ -76,6 +128,10 @@ export const BrandPage = () => {
             }
           />
         </Field>
+        <Logo
+          logo={brand.logo}
+          change={(logo) => change({ ...settings, brand: { ...brand, logo } })}
+        />
         <Field
           label="Color"
           hint="For buttons, links and charts. Choose one dark enough to read on white."
@@ -238,6 +294,28 @@ const Disclosures = ({
             />
           </Field>
           <div className="form-grid">
+            <Field label="Who gets it">
+              <select
+                value={row.who}
+                onChange={(event) =>
+                  update(row.key, { who: event.target.value as DisclosureRow['who'] })
+                }
+              >
+                <option value="EVERYONE">People and agencies</option>
+                <option value="PERSON">Only people</option>
+                <option value="BUSINESS">Only agencies</option>
+              </select>
+            </Field>
+            {row.who === 'EVERYONE' ? (
+              <Field label="Wording for an agency" hint="Empty uses the same words.">
+                <input
+                  value={row.agencyText}
+                  onChange={(event) => update(row.key, { agencyText: event.target.value })}
+                />
+              </Field>
+            ) : null}
+          </div>
+          <div className="form-grid">
             <Field label="Only for these states" hint="Empty means everyone.">
               <input
                 defaultValue={row.states.join(', ')}
@@ -296,6 +374,8 @@ const Disclosures = ({
                 states: [],
                 lines: [],
                 followUp: true,
+                agencyText: '',
+                who: 'EVERYONE',
               },
             ])
           }

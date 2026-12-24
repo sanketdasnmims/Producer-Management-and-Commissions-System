@@ -2,8 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { addMonths } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
 import { toCsv } from '../csv.js';
+import { demoIdentity } from './identity.js';
 import type { Ports, RegistryRecord } from './registry.js';
 import { createSealer } from './sealer.js';
+
+/** The course life and annuity producers need before they sell. */
+export const AML_COURSE = 'Anti-money laundering';
 
 const NOT_SENT = 'Simulated. Nothing was sent to NIPR.';
 
@@ -34,7 +38,7 @@ const newRecord = (npn: string, today: string): RegistryRecord => ({
 /**
  * Stand-ins used until real connections exist. They are deterministic, so tests and demos repeat,
  * and they send nothing anywhere. The last digit of the NPN chooses the case:
- * 7 has a possible background finding, 8 has a regulatory action, 9 is unknown to the registry.
+ * 6 has no finished training, 7 has a possible background finding, 8 has a regulatory action, 9 is unknown to the registry.
  * The registry remembers its answers in a table, so a license can be made to expire on purpose.
  */
 export const samplePorts = (
@@ -121,4 +125,28 @@ export const samplePorts = (
     }),
   },
   files: createSealer(secret),
+  // A tax ID ending in 9 is unknown, as with an NPN.
+  businesses: {
+    source: 'Business registry simulator',
+    simulated: true,
+    find: async (taxId) =>
+      taxId.endsWith('9')
+        ? null
+        : {
+            name: `Sample Agency ${taxId.slice(-4)} LLC`,
+            addressLine: `${Number(taxId.slice(-3)) + 100} Registry Road`,
+            city: 'Columbus',
+            homeState: 'OH',
+            postalCode: '43004',
+          },
+  },
+  training: {
+    source: 'Training provider simulator',
+    simulated: true,
+    completed: async (npn) =>
+      npn.endsWith('6')
+        ? []
+        : [{ course: AML_COURSE, provider: 'LIMRA (sample)', completedOn: addMonths(today(), -8) }],
+  },
+  identity: demoIdentity(),
 });

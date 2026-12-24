@@ -11,7 +11,9 @@ import { answerStep, invite, startOnboarding } from '../modules/onboarding.js';
 import type { Role } from '../modules/permissions.js';
 import { type Frequency, approveRun, payRun, prepareRun } from '../modules/runs.js';
 import { recordEvent, recordPolicy } from '../modules/sales.js';
+import { DEMO_ISSUER } from '../ports/identity.js';
 import type { Ports } from '../ports/registry.js';
+import { AML_COURSE } from '../ports/sample.js';
 import { type SeedParty, addParty, addRates, createRandom, insert, seedCtx } from './build.js';
 
 export interface DemoUser {
@@ -289,6 +291,8 @@ const addNorthfieldSetup = async (tx: Tx, start: IsoDate, today: IsoDate): Promi
     );
   }
   await insert(tx, 'training_rule', { product_line: 'ANNUITY', course: ANNUITY_COURSE });
+  for (const line of ['LIFE', 'ANNUITY'])
+    await insert(tx, 'training_rule', { product_line: line, course: AML_COURSE });
   const year = Number(today.slice(0, 4));
   await insert(tx, 'incentive_program', {
     name: `Life leaders ${year}`,
@@ -980,6 +984,14 @@ export const seedDemo = async (db: Database, ports: Ports, today: IsoDate): Prom
   const [existing] = await db.system((tx) => tx.query('SELECT 1 FROM tenant LIMIT 1'));
   if (existing) return false;
   await seedNorthfield(db, ports, today);
+  await db.system((tx) =>
+    tx.query(
+      `INSERT INTO single_sign_on (tenant_id, label, issuer, client_id, client_secret, is_on, tested_at, tested_by)
+       SELECT id, 'Northfield work account', $1, 'northfield-demo', $2, true, now(), 'Grace Kim'
+       FROM tenant WHERE slug = 'northfield'`,
+      [DEMO_ISSUER, ports.files.seal(randomBytes(24))],
+    ),
+  );
   await seedHarbor(db, ports, today);
   return true;
 };

@@ -18,6 +18,22 @@ export interface NavGroup {
   readonly links: readonly NavLinkItem[];
 }
 
+/** The carrier's logo, or the first letter of its name until there is one. */
+export const Mark = ({
+  name,
+  logo = '',
+}: {
+  readonly name: string;
+  readonly logo?: string | undefined;
+}) =>
+  logo ? (
+    <img className="mark logo" src={logo} alt="" />
+  ) : (
+    <span className="mark" aria-hidden>
+      {name.charAt(0)}
+    </span>
+  );
+
 export interface View {
   readonly label: string;
   readonly to: string;
@@ -111,6 +127,7 @@ const Group = ({ group }: { readonly group: NavGroup }) => {
 /** The outside of both apps: a sidebar with the two views, search and pages, and then the page. */
 export const Frame = ({
   name,
+  logo,
   place,
   color,
   views = [],
@@ -124,6 +141,7 @@ export const Frame = ({
   children,
 }: {
   readonly name: string;
+  readonly logo?: string;
   /** Which app this is, under the carrier's name. */
   readonly place?: string;
   readonly color?: string;
@@ -158,11 +176,6 @@ export const Frame = ({
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
   }, [menu]);
-  const mark = (
-    <span className="mark" aria-hidden>
-      {name.charAt(0)}
-    </span>
-  );
   return (
     <div
       className={`shell ${panel ? 'with-panel' : ''}`}
@@ -185,7 +198,7 @@ export const Frame = ({
       <div className={`side ${menu ? 'open' : ''}`}>
         <div className="side-top">
           <div className="name">
-            {mark}
+            <Mark name={name} logo={logo} />
             <span>
               <strong>{name}</strong>
               {place ? <span className="quiet small">{place}</span> : null}

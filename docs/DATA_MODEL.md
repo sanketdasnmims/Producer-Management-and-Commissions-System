@@ -14,12 +14,14 @@ That server listens on your computer only. The user owns the tables, so it sees 
 
 ## Changing it, and going back
 
-Each migration runs once, when the app starts. The last two can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
+Each migration runs once, when the app starts. The last four can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/009_safe_approval_and_changes.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/011_single_sign_on_and_application.sql
 ```
 
+- **011** removes single sign-on settings and sealed tax IDs.
+- **010** keeps pictures of signatures as other files and forgets initials.
 - **009** removes selling approvals, background answers, level names, saved lists and second-step sign-in. It refuses once a policy was moved or a contract ended, because going back would change who is paid.
 - **008** removes documents, notes and messages. It refuses once an event was repaired or an advance was written off.
 
@@ -75,6 +77,7 @@ Carriers and the people who sign in.
 | `app_user`       | Someone who signs in: a producer or agency, or an operations person.         |
 | `password_reset` | Links to choose a new password. Each works once and only a hash is kept.     |
 | `session`        | Open sign-ins. Only a hash of each token is kept.                            |
+| `single_sign_on` |                                                                              |
 | `tenant`         | An insurance carrier. Every other business row belongs to one.               |
 
 ```mermaid
@@ -102,6 +105,7 @@ erDiagram
     bytea second_step
     boolean second_step_on
     bigint second_step_last
+    text sso_subject
   }
   password_reset {
     text token_hash PK
@@ -112,6 +116,16 @@ erDiagram
     text token_hash PK
     uuid user_id
     timestamptz expires_at
+  }
+  single_sign_on {
+    text label
+    text issuer
+    text client_id
+    bytea client_secret
+    boolean required_for_operations
+    boolean is_on
+    timestamptz tested_at
+    text tested_by
   }
   tenant {
     uuid id PK
@@ -338,6 +352,8 @@ erDiagram
     boolean ended_for_cause
     date renewals_end_on
     text mailing_address
+    bytea tax_id
+    text tax_id_last4
   }
   payment_method {
     uuid id PK
@@ -376,6 +392,7 @@ erDiagram
     text provider
     date completed_on
     boolean verified
+    text source
   }
   party ||--o{ appointment : "party_id"
   appointment ||--o{ appointment_filing : "appointment_id"

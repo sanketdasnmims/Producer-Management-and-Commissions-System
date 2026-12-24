@@ -20,6 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
 import { AccessPage, ConnectionsPage } from './configuration/access.js';
+import { SignInSettingsPage } from './configuration/sign-in.js';
 import { ChangePage, ChangesPage, HistoryPage } from './configuration/changes.js';
 import { DraftProvider } from './configuration/draft.js';
 import { PlanPage, PlansPage } from './configuration/plans.js';
@@ -85,7 +86,8 @@ const CONFIGURATION: readonly NavGroup[] = [
     links: [
       { to: '/configuration/changes', label: 'Changes' },
       { to: '/configuration/history', label: 'History' },
-      { to: '/configuration/access', label: 'Access' },
+      { to: '/configuration/access', label: 'People and access' },
+      { to: '/configuration/sign-in', label: 'Sign-in' },
       { to: '/configuration/connections', label: 'Connections' },
     ],
   },
@@ -177,6 +179,7 @@ const Operations = () => {
       ) : null}
       <Frame
         name={session.tenant.name}
+        logo={session.tenant.logo}
         place="Operations"
         search={
           <SearchBox
@@ -245,6 +248,7 @@ const Operations = () => {
             <Route path="changes/:id" element={<ChangePage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="access" element={<AccessPage />} />
+            <Route path="sign-in" element={<SignInSettingsPage />} />
             <Route path="connections" element={<ConnectionsPage />} />
           </Route>
           <Route path="production">

@@ -24,6 +24,8 @@ export interface Session {
     readonly name: string;
     readonly slug: string;
     readonly brandColor: string;
+    /** A picture as a data address, or empty. */
+    readonly logo: string;
     readonly usesSampleData: boolean;
   };
   readonly today: string;
@@ -180,6 +182,7 @@ export interface Producer {
   readonly postalCode: string | null;
   readonly contactBy: 'EMAIL' | 'TEXT' | 'MAIL';
   readonly mailingAddress: string;
+  readonly taxIdEnding: string | null;
   readonly endedOn: string | null;
   readonly endedReason?: string | null;
   readonly renewalsEndOn: string | null;
@@ -237,6 +240,8 @@ export interface Producer {
     readonly provider: string;
     readonly completedOn: string;
     readonly verified: boolean;
+    /** The provider that confirmed it, or empty when a person did. */
+    readonly source: string;
   }[];
   readonly checks: {
     readonly kind: 'BACKGROUND' | 'SANCTIONS' | 'INSURANCE';
@@ -388,6 +393,7 @@ export interface PortalSettings {
     readonly displayName: string;
     readonly color: string;
     readonly welcome: string;
+    readonly logo: string;
   };
   readonly pages: readonly {
     readonly key: string;
@@ -413,6 +419,8 @@ export interface PortalSettings {
     readonly disclosures: readonly {
       readonly key: string;
       readonly text: string;
+      readonly agencyText: string;
+      readonly who: 'EVERYONE' | 'PERSON' | 'BUSINESS';
       readonly states: readonly string[];
       readonly lines: readonly ProductLine[];
       readonly followUp: boolean;

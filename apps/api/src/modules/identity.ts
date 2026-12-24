@@ -44,7 +44,7 @@ export interface NewSession {
   readonly maxAge: number;
 }
 
-const openSession = async (tx: Tx, userId: string): Promise<NewSession> => {
+export const openSession = async (tx: Tx, userId: string): Promise<NewSession> => {
   const token = randomBytes(32).toString('base64url');
   await tx.query('DELETE FROM session WHERE expires_at < now()');
   await tx.query(
@@ -63,6 +63,8 @@ const REFUSED =
 export type SignInResult =
   | { readonly next: 'DONE'; readonly session: NewSession; readonly role: Role }
   /** The password was right. Now the six digits from their authenticator app. */
+  /** The carrier's own people use their work account. Said only once the password was right. */
+  | { readonly next: 'SSO' }
   | { readonly next: 'CODE' }
   /** First time: they add this secret to an authenticator app and answer with a code. */
   | { readonly next: 'SET_UP'; readonly secret: string };
@@ -86,9 +88,12 @@ export const signIn = async (
       second_step: Buffer | null;
       second_step_on: boolean;
       second_step_last: string | null;
+      work_account: boolean;
     }>(
       `SELECT id, role, password_hash, coalesce(locked_until > now(), false) AS locked, second_step, second_step_on,
-              second_step_last FROM app_user WHERE email = lower($1) FOR UPDATE`,
+              second_step_last, role = 'OPERATIONS' AND EXISTS (SELECT 1 FROM single_sign_on s
+                WHERE s.tenant_id = app_user.tenant_id AND s.is_on AND s.required_for_operations) AS work_account
+       FROM app_user WHERE email = lower($1) FOR UPDATE`,
       [input.email],
     );
     const matches = await passwordMatches(input.password, user?.password_hash ?? NOBODY);
@@ -103,6 +108,7 @@ export const signIn = async (
       return null;
     };
     if (!matches) return fail();
+    if (user.work_account) return { next: 'SSO' };
     let sealed = user.second_step;
     if (!sealed || (!user.second_step_on && !input.code)) {
       const secret = newSecret();
@@ -269,4 +275,25 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
     },
     email: row.email,
   };
+};
+
+/** A new colleague has no password. They use single sign-on, or choose one from the reset link. */
+export const addColleague = async (
+  db: Database,
+  tenantId: string,
+  person: { readonly name: string; readonly email: string },
+): Promise<string> => {
+  const hashed = await hashPassword(randomBytes(32).toString('hex'));
+  return db.system(async (tx) => {
+    const [taken] = await tx.query('SELECT 1 FROM app_user WHERE email = lower($1)', [
+      person.email,
+    ]);
+    if (taken) throw new AppError(409, 'CONFLICT', 'Someone already signs in with that email.');
+    const [added] = await tx.query<{ id: string }>(
+      `INSERT INTO app_user (tenant_id, email, name, role, password_hash)
+       VALUES ($1, lower($2), $3, 'OPERATIONS', $4) RETURNING id`,
+      [tenantId, person.email, person.name, hashed],
+    );
+    return added?.id ?? '';
+  });
 };

@@ -33,13 +33,7 @@ const Resume = ({ slug, back }: { readonly slug: string; readonly back: () => vo
           <p>If we have an application with those details, we have emailed you a link to it.</p>
           {send.data.demoPath ? (
             <p className="note">
-              This demo sends no email.{' '}
-              <a
-                href={send.data.demoPath}
-                onClick={() => window.setTimeout(() => window.location.reload())}
-              >
-                Open your application
-              </a>
+              This demo sends no email. <a href={send.data.demoPath}>Open your application</a>
             </p>
           ) : null}
         </>

@@ -3,25 +3,37 @@ import { z } from 'zod';
 import type { Config } from '../../config.js';
 import {
   type NewSession,
+  addColleague,
   createSession,
   finishReset,
   signIn,
   signOut,
   startReset,
 } from '../../modules/identity.js';
+import { audit } from '../../modules/context.js';
 import { levelNames } from '../../modules/levels.js';
 import { ROLES, type Role } from '../../modules/permissions.js';
 import { livePortal } from '../../modules/portal.js';
 import { DEMO_USERS } from '../../seed/demo.js';
-import { notFound } from '../errors.js';
-import { type Services, requireSignIn } from '../route.js';
+import { forbidden, notFound } from '../errors.js';
+import { type Services, requireSignIn, withCtx } from '../route.js';
 import { newPassword } from '../schemas.js';
+
+export type FinishSignIn = (
+  reply: FastifyReply,
+  asked: 'portal' | 'operations',
+  signedIn: { readonly session: NewSession; readonly role: Role },
+) => { readonly next: 'DONE'; readonly app: 'portal' | 'operations'; readonly wrongApp: boolean };
 
 /** Each app has its own sign-in, so one browser can hold both without mixing them up. */
 export const cookieFor = (request: FastifyRequest): string =>
   request.headers['x-app'] === 'portal' ? 'pmc_portal' : 'pmc_operations';
 
-export const sessionRoutes = (app: FastifyInstance, services: Services, config: Config): void => {
+export const sessionRoutes = (
+  app: FastifyInstance,
+  services: Services,
+  config: Config,
+): FinishSignIn => {
   const cookie = {
     path: '/',
     httpOnly: true,
@@ -32,15 +44,10 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
   const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
 
   /** Operations people work in both apps, so signing in to one signs them in to the other. */
-  const finish = (
-    request: FastifyRequest,
-    reply: FastifyReply,
-    { session, role }: { readonly session: NewSession; readonly role: Role },
-  ) => {
+  const finish: FinishSignIn = (reply, asked, { session, role }) => {
     const names = role === 'OPERATIONS' ? ['pmc_operations', 'pmc_portal'] : ['pmc_portal'];
     for (const name of names)
       reply.setCookie(name, session.token, { ...cookie, maxAge: session.maxAge });
-    const asked = request.headers['x-app'] === 'portal' ? 'portal' : 'operations';
     // The list on the page only says where to land. The account decides what is allowed.
     return {
       next: 'DONE',
@@ -49,6 +56,9 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     };
   };
 
+  const askedFor = (request: FastifyRequest) =>
+    request.headers['x-app'] === 'portal' ? 'portal' : 'operations';
+
   app.get('/api/session/options', async (request) => {
     const { carrier } = z.object({ carrier: z.string().max(60).optional() }).parse(request.query);
     const tenants = await services.db.system((tx) =>
@@ -56,7 +66,9 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     );
     const own =
       tenants.find((tenant) => tenant.slug === carrier) ??
-      (tenants.length === 1 ? tenants[0] : undefined);
+      (tenants.length === 1 ? tenants[0] : undefined) ??
+      // The demo has two carriers. It opens on the first, so the page looks as it does for one.
+      (config.DEMO_MODE ? tenants.find((tenant) => tenant.slug === 'northfield') : undefined);
     const portal =
       own &&
       (await services.db.tenant(own.id, (tx) =>
@@ -67,10 +79,24 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
           actor: { id: '', name: '', partyId: null, role: 'PRODUCER' },
         }),
       ));
+    const [sso] = own
+      ? await services.db.system((tx) =>
+          tx.query<{ label: string }>(
+            'SELECT label FROM single_sign_on WHERE tenant_id = $1 AND is_on',
+            [own.id],
+          ),
+        )
+      : [];
     return {
+      sso: sso ?? null,
       carrier:
         own && portal
-          ? { slug: own.slug, name: portal.brand.displayName, color: portal.brand.color }
+          ? {
+              slug: own.slug,
+              name: portal.brand.displayName,
+              color: portal.brand.color,
+              logo: portal.brand.logo,
+            }
           : null,
       demo: config.DEMO_MODE
         ? DEMO_USERS.map(({ email, name, tenant, role }) => ({
@@ -93,7 +119,7 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
       })
       .parse(request.body);
     const result = await signIn(services.db, services.ports.files, input);
-    return result.next === 'DONE' ? finish(request, reply, result) : result;
+    return result.next === 'DONE' ? finish(reply, askedFor(request), result) : result;
   });
   app.post('/api/session/forgot', limited, async (request) => {
     const { email } = z
@@ -120,14 +146,43 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     app.post('/api/session/demo', async (request, reply) => {
       const { email } = z.object({ email: z.string() }).parse(request.body);
       if (!DEMO_USERS.some((user) => user.email === email)) throw notFound('That demo person');
-      return finish(request, reply, await createSession(services.db, email));
+      return finish(reply, askedFor(request), await createSession(services.db, email));
     });
   }
 
+  app.post('/api/colleagues', async (request) => {
+    const { actor, tenant } = requireSignIn(request);
+    if (!actor.seesSensitive || actor.role !== 'OPERATIONS' || request.headers['x-acted-by']) {
+      throw forbidden('Only someone with access to sensitive records can add people.');
+    }
+    const person = z
+      .object({
+        name: z.string().trim().min(2, 'Enter their name.').max(120),
+        email: z.email('Enter a full email address.'),
+      })
+      .parse(request.body);
+    const id = await addColleague(services.db, tenant.id, person);
+    await withCtx(services, request, (ctx) =>
+      audit(ctx, {
+        action: 'PERSON_ADDED',
+        subject: ['user', id],
+        summary: `${person.name} can work in Operations`,
+      }),
+    );
+    const path = await startReset(
+      services.db,
+      services.ports.mail,
+      person.email,
+      `${request.protocol}://${request.host}`,
+    );
+    return { ok: true, demoPath: config.DEMO_MODE && services.ports.mail.simulated ? path : null };
+  });
+
   app.get('/api/session', async (request) => {
     const { actor, tenant, email } = requireSignIn(request);
-    const { levels, party } = await services.db.tenant(tenant.id, async (tx) => ({
+    const { levels, party, logo } = await services.db.tenant(tenant.id, async (tx) => ({
       levels: await levelNames({ tx, actor, today: services.today(), via: 'PERSON' }),
+      logo: (await livePortal({ tx, actor, today: services.today(), via: 'PERSON' })).brand.logo,
       party: actor.partyId
         ? (
             await tx.query<{ status: string; kind: string }>(
@@ -152,6 +207,7 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
         name: tenant.name,
         slug: tenant.slug,
         brandColor: tenant.brandColor,
+        logo,
         usesSampleData: tenant.usesSampleData,
       },
       today: services.today(),
@@ -166,4 +222,5 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     for (const name of ['pmc_operations', 'pmc_portal']) reply.clearCookie(name, cookie);
     return { ok: true };
   });
+  return finish;
 };

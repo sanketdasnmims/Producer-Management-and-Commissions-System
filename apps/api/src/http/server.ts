@@ -20,6 +20,7 @@ import { portalRoutes } from './routes/portal.js';
 import { meRoutes } from './routes/me.js';
 import { producerRoutes } from './routes/producers.js';
 import { cookieFor, sessionRoutes } from './routes/session.js';
+import { singleSignOnRoutes } from './routes/single-sign-on.js';
 
 /** Two separate applications, each built on its own and served from its own address. */
 const APPS = (['portal', 'operations'] as const).map((name) => ({
@@ -110,7 +111,7 @@ export const createServer = async (
     await services.db.system((tx) => tx.query('SELECT 1'));
     return { ok: true };
   });
-  sessionRoutes(app, services, config);
+  singleSignOnRoutes(app, services, config, sessionRoutes(app, services, config));
   applicationRoutes(app, services, config.NODE_ENV === 'test' ? 100_000 : 60);
   meRoutes(app, services);
   portalRoutes(app, services);

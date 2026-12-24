@@ -66,6 +66,7 @@ export const PortalPages = ({
     <SettingsProvider value={settings}>
       <Frame
         name={settings.brand.displayName}
+        logo={settings.brand.logo}
         place="Producer portal"
         color={settings.brand.color}
         bare={preview}

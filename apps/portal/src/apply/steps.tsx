@@ -191,13 +191,87 @@ const Licenses = (props: StepProps) => {
   );
 };
 
+/** FIX-05: an agency's tax ID fills in its registered name and address, which can then be changed. */
+const TaxId = (props: StepProps & { readonly found: (source: string) => void }) => {
+  const { slug, view } = props;
+  const { headers } = useApplication(props);
+  const box = useRef<HTMLInputElement>(null);
+  const look = useMutation({
+    mutationFn: (taxId: string) =>
+      api<{ found: Readonly<Record<string, string>> | null; source: string }>(
+        'POST',
+        `/public/${slug}/application/tax-id`,
+        { taxId },
+        headers,
+      ),
+    onSuccess: ({ found, source }) => {
+      if (found) props.found(source);
+      for (const [name, value] of Object.entries(found ?? {})) {
+        const input = box.current?.form?.elements.namedItem(name);
+        if (input instanceof HTMLInputElement) input.value = value;
+      }
+    },
+  });
+  return (
+    <>
+      <div className="with-button">
+        <Field
+          label="Federal tax ID (EIN)"
+          name="taxId"
+          hint={
+            view.taxIdEnding
+              ? `We have the one ending ${view.taxIdEnding}. Type it again only to change it.`
+              : 'We use it to find the agency’s registered name and address.'
+          }
+        >
+          <input
+            ref={box}
+            name="taxId"
+            inputMode="numeric"
+            autoComplete="off"
+            pattern="\d{2}-?\d{7}"
+            title="A federal tax ID has 9 digits."
+            required={!view.taxIdEnding}
+          />
+        </Field>
+        <button
+          type="button"
+          className="button"
+          disabled={look.isPending}
+          onClick={() => {
+            if (box.current?.reportValidity()) look.mutate(box.current.value);
+          }}
+        >
+          Fill in from this
+        </button>
+      </div>
+      {look.data ? (
+        <p className="note" role="status">
+          {look.data.found
+            ? `Name and address filled in from ${look.data.source}. Check them.`
+            : 'We did not find that number. Type the details yourself.'}
+        </p>
+      ) : null}
+      <Problem error={look.error} />
+    </>
+  );
+};
+
+const REGISTERED = new Set(['addressLine', 'city', 'homeState', 'postalCode']);
+
 const PersonalDetails = (props: StepProps) => {
   const { view } = props;
   const { answer } = useApplication(props);
+  // Set once the tax ID filled in the name and address, so each says where it came from.
+  const [registry, setRegistry] = useState('');
   const confirmed = view.steps.find((step) => step.key === 'details')?.state === 'DONE';
   const now = (key: string): string => view.contact[key] || view.found[key] || '';
   const source = (key: string): string | undefined =>
-    !confirmed && !view.contact[key] && view.found[key] ? 'From your license record' : undefined;
+    registry && REGISTERED.has(key)
+      ? `From ${registry}`
+      : !confirmed && !view.contact[key] && view.found[key]
+        ? 'From your license record'
+        : undefined;
   const ask = (
     label: string,
     name: string,
@@ -221,13 +295,21 @@ const PersonalDetails = (props: StepProps) => {
           postalCode: text(form, 'postalCode'),
           contactBy: text(form, 'contactBy'),
           mailingAddress: form.get('sameAddress') ? '' : text(form, 'mailingAddress'),
+          ...(view.kind === 'BUSINESS' ? { taxId: text(form, 'taxId') } : {}),
         })
       }
     >
+      {view.kind === 'BUSINESS' ? <TaxId {...props} found={setRegistry} /> : null}
       <Field
         label={view.kind === 'BUSINESS' ? 'Agency’s legal name' : 'Full legal name'}
         name="name"
-        hint={!confirmed && view.found.name ? 'From your license record' : undefined}
+        hint={
+          registry
+            ? `From ${registry}`
+            : !confirmed && view.found.name
+              ? 'From your license record'
+              : undefined
+        }
       >
         <input name="name" required minLength={2} defaultValue={view.name} autoComplete="name" />
       </Field>
@@ -553,9 +635,39 @@ const TaxForm = (props: StepProps) => {
 };
 
 const Training = (props: StepProps) => {
-  const { step } = props;
+  const { step, view } = props;
   const { answer, upload } = useApplication(props);
-  const courses = step.detail.replace(/^Still to do: |\.$/g, '').split(', ');
+  const done = (
+    <ul className="rows">
+      {view.training.map((item) => (
+        <li key={`${item.course}${item.completedOn}`}>
+          <div className="grow">
+            <strong>{item.course}</strong>
+            <p className="quiet small">
+              {item.provider}, finished {showDate(item.completedOn)}.{' '}
+              {item.verified
+                ? item.source
+                  ? `Confirmed by ${item.source}.`
+                  : 'Checked.'
+                : 'We are checking this.'}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+  if (step.state !== 'TODO')
+    return (
+      <div className="stack">
+        {done}
+        <button type="button" className="button main" onClick={props.next}>
+          Continue
+        </button>
+      </div>
+    );
+  const courses = step.detail.startsWith('Still to do: ')
+    ? step.detail.replace(/^Still to do: |\.$/g, '').split(', ')
+    : view.training.map((item) => item.course);
   return (
     <CheckedForm
       submit={(form) => {
@@ -571,6 +683,7 @@ const Training = (props: StepProps) => {
         })().catch(() => undefined);
       }}
     >
+      {view.training.length > 0 ? done : null}
       <p>{step.detail} We check it with the provider before it counts.</p>
       <Field label="Course">
         <select name="course">
@@ -587,8 +700,8 @@ const Training = (props: StepProps) => {
           <input name="completedOn" type="date" required />
         </Field>
       </div>
-      <Field label="Certificate" name="file">
-        <input type="file" name="file" accept={FILES} />
+      <Field label="Certificate" name="file" hint="A PDF or a photo.">
+        <input type="file" name="file" accept={FILES} required title="Choose a file." />
       </Field>
       <Save busy={answer.isPending || upload.isPending} error={upload.error ?? answer.error} />
       <button type="button" className="button" onClick={props.next}>

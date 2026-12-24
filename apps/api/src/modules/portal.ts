@@ -59,6 +59,12 @@ export const portalSchema = z.object({
     displayName: label,
     color: z.string().regex(/^#[0-9a-f]{6}$/i, 'Use a color like #1d5fd0.'),
     welcome: z.string().trim().max(200),
+    /** A small PNG or JPEG, kept inside the settings. Empty shows the first letter instead. */
+    logo: z
+      .string()
+      .max(150_000, 'Use a picture under 100 KB.')
+      .regex(/^(data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+)?$/, 'Use a PNG or JPEG picture.')
+      .default(''),
   }),
   pages: z
     .array(z.object({ key: z.enum(PAGE_KEYS), label, visible: z.boolean() }))
@@ -87,6 +93,10 @@ export const portalSchema = z.object({
         z.object({
           key: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/),
           text: z.string().trim().min(5).max(400),
+          /** Asked instead when an agency applies. Empty uses the same words. */
+          agencyText: z.string().trim().max(400).default(''),
+          /** Some questions only make sense for a person, or only for an agency. */
+          who: z.enum(['EVERYONE', 'PERSON', 'BUSINESS']).default('EVERYONE'),
           /** Empty means every applicant. Otherwise only those who ask for one of these. */
           states: z
             .array(z.string().regex(/^[A-Z]{2}$/))
@@ -147,7 +157,7 @@ const step = (
 });
 
 export const defaultPortal = (carrier: string): PortalSettings => ({
-  brand: { displayName: carrier, color: '#1d5fd0', welcome: 'Welcome back' },
+  brand: { displayName: carrier, color: '#1d5fd0', welcome: 'Welcome back', logo: '' },
   pages: [
     { key: 'home', label: 'Home', visible: true },
     { key: 'pay', label: 'Pay', visible: true },
@@ -183,6 +193,9 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
       {
         key: 'crime',
         text: 'Have you ever been convicted of a crime, or do you have charges pending?',
+        agencyText:
+          'Has the agency, or any owner or officer, ever been convicted of a crime or do any have charges pending?',
+        who: 'EVERYONE',
         states: [],
         lines: [],
         followUp: true,
@@ -190,6 +203,9 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
       {
         key: 'license',
         text: 'Has a state ever refused, suspended or taken away your insurance license?',
+        agencyText:
+          'Has a state ever refused, suspended or taken away the agency’s insurance license?',
+        who: 'EVERYONE',
         states: [],
         lines: [],
         followUp: true,
@@ -197,6 +213,8 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
       {
         key: 'regulator',
         text: 'Has a regulator ever fined you or taken action against you?',
+        agencyText: 'Has a regulator ever fined the agency or taken action against it?',
+        who: 'EVERYONE',
         states: [],
         lines: [],
         followUp: true,
@@ -204,6 +222,9 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
       {
         key: 'money',
         text: 'In the last 7 years, have you had a bankruptcy, judgment or unpaid tax lien?',
+        agencyText:
+          'In the last 7 years, has the agency had a bankruptcy, judgment or unpaid tax lien?',
+        who: 'EVERYONE',
         states: [],
         lines: [],
         followUp: true,
@@ -238,7 +259,10 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
   support: { email: '', phone: '' },
 });
 
-const EVERYONE = { states: [], lines: [], followUp: true };
+const EVERYONE: Pick<
+  PortalSettings['onboarding']['disclosures'][number],
+  'states' | 'lines' | 'followUp' | 'agencyText' | 'who'
+> = { states: [], lines: [], followUp: true, agencyText: '', who: 'EVERYONE' };
 
 type Steps = PortalSettings['onboarding']['steps'];
 /** A step that is new since the settings were saved goes right after the one it follows by default. */
@@ -256,6 +280,7 @@ const withMissingSteps = (saved: Steps): Steps => {
 /** Settings saved before a page existed get that page at the end, so every old version still opens. */
 const complete = (saved: PortalSettings): PortalSettings => ({
   ...saved,
+  brand: { ...defaultPortal('').brand, ...saved.brand },
   onboarding: {
     ...saved.onboarding,
     // Older versions have no such list, whatever the type says.
@@ -375,11 +400,22 @@ type Disclosure = PortalSettings['onboarding']['disclosures'][number];
 /** The background questions that apply to what this applicant wants to sell. */
 export const disclosuresFor = (
   settings: PortalSettings,
-  wanted: { readonly states: readonly string[]; readonly lines: readonly string[] },
+  wanted: {
+    readonly states: readonly string[];
+    readonly lines: readonly string[];
+    readonly kind: 'PERSON' | 'BUSINESS';
+  },
 ): Disclosure[] =>
-  settings.onboarding.disclosures.filter(
-    (question) =>
-      (question.states.length === 0 ||
-        question.states.some((code) => wanted.states.includes(code))) &&
-      (question.lines.length === 0 || question.lines.some((line) => wanted.lines.includes(line))),
-  );
+  settings.onboarding.disclosures
+    .filter(
+      (question) =>
+        (question.who === 'EVERYONE' || question.who === wanted.kind) &&
+        (question.states.length === 0 ||
+          question.states.some((code) => wanted.states.includes(code))) &&
+        (question.lines.length === 0 || question.lines.some((line) => wanted.lines.includes(line))),
+    )
+    .map((question) =>
+      wanted.kind === 'BUSINESS' && question.agencyText
+        ? { ...question, text: question.agencyText }
+        : question,
+    );

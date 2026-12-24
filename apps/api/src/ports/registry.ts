@@ -1,5 +1,6 @@
 import type { CheckResult, IsoDate } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
+import type { IdentityGateway } from './identity.js';
 
 /**
  * Every outside service sits behind an interface here. A real adapter replaces one property of
@@ -112,6 +113,33 @@ export interface PayoutFormats {
   ): ExportFile;
 }
 
+/** Looks up an agency by its federal tax ID, so its registered details need no typing. */
+export interface BusinessDirectory {
+  readonly source: string;
+  readonly simulated: boolean;
+  /** Null when the number is not known. Throws when the service cannot be reached. */
+  find(taxId: string): Promise<{
+    readonly name: string;
+    readonly addressLine: string;
+    readonly city: string;
+    readonly homeState: string;
+    readonly postalCode: string;
+  } | null>;
+}
+
+/** What a training provider says one NPN has finished. */
+export interface TrainingProvider {
+  readonly source: string;
+  readonly simulated: boolean;
+  completed(npn: string): Promise<
+    readonly {
+      readonly course: string;
+      readonly provider: string;
+      readonly completedOn: IsoDate;
+    }[]
+  >;
+}
+
 /** Encrypts files before they reach the database. */
 export interface FileSealer {
   seal(contents: Buffer): Buffer;
@@ -126,4 +154,7 @@ export interface Ports {
   readonly mail: Mailer;
   readonly payouts: PayoutFormats;
   readonly files: FileSealer;
+  readonly businesses: BusinessDirectory;
+  readonly training: TrainingProvider;
+  readonly identity: IdentityGateway;
 }

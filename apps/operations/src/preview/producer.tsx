@@ -25,14 +25,17 @@ import {
   MonthBars,
   Meters,
   plural,
+  post,
   showDate,
   useAct,
+  useToast,
   useLevelName,
   useSession,
   words,
   authorityName,
 } from '@pmc/ui';
 import { type ProductLine, formatMoney } from '@pmc/domain';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Tray } from '../configuration/draft.js';
@@ -107,6 +110,12 @@ const Profile = ({ producer, open }: TabProps) => {
               ['NPN', producer.npn],
               ['Works with us since', showDate(producer.since)],
               ['Channel', words(producer.channel)],
+              [
+                'Tax ID',
+                producer.taxIdEnding ? (
+                  <TaxId key="tax" id={producer.id} ending={producer.taxIdEnding} />
+                ) : null,
+              ],
               ['Email', producer.email],
               ['Phone', producer.phone],
               [
@@ -288,6 +297,53 @@ const CHECKED: Record<string, string> = {
 };
 const RESULT: Record<string, 'good' | 'wait' | 'bad'> = { CLEAR: 'good', FAILED: 'bad' };
 
+/** FIX-05: four digits, and the rest only for those allowed. Each look is in History. */
+const TaxId = ({ id, ending }: { readonly id: string; readonly ending: string }) => {
+  const { seesSensitive } = useSession();
+  const look = useMutation({
+    mutationFn: () => post<{ taxId: string }>(`/producers/${id}/tax-id`),
+  });
+  if (look.data) return look.data.taxId;
+  return (
+    <span className="row">
+      Ending {ending}
+      {seesSensitive ? (
+        <button
+          type="button"
+          className="link-button"
+          disabled={look.isPending}
+          onClick={() => look.mutate()}
+        >
+          Show it
+        </button>
+      ) : null}
+    </span>
+  );
+};
+
+/** FIX-33: asks the training provider by NPN. */
+const TrainingLookUp = ({ id }: { readonly id: string }) => {
+  const client = useQueryClient();
+  const toast = useToast();
+  const look = useMutation({
+    mutationFn: () => post<{ added: number }>(`/producers/${id}/training/look-up`),
+    onSuccess: async ({ added }) => {
+      toast(added > 0 ? `${plural(added, 'course')} confirmed` : 'The provider has nothing new');
+      await client.invalidateQueries();
+    },
+  });
+  return (
+    <button
+      type="button"
+      className="button"
+      disabled={look.isPending}
+      onClick={() => look.mutate()}
+    >
+      Check with provider
+    </button>
+  );
+};
+
 const FIX: Partial<Record<string, 'authority' | 'appoint' | 'training' | 'document' | 'contract'>> =
   {
     AUTHORITY: 'authority',
@@ -433,9 +489,12 @@ const Compliance = ({ producer, open }: TabProps) => {
           title="Checks and training"
           icon="tasks"
           actions={
-            <button type="button" className="button" onClick={() => open({ kind: 'training' })}>
-              Add training
-            </button>
+            <div className="row">
+              <TrainingLookUp id={producer.id} />
+              <button type="button" className="button" onClick={() => open({ kind: 'training' })}>
+                Add training
+              </button>
+            </div>
           }
         >
           <Table
@@ -456,7 +515,13 @@ const Compliance = ({ producer, open }: TabProps) => {
                 name: course.course,
                 tone: course.verified ? ('good' as const) : ('wait' as const),
                 status: course.verified ? 'Verified' : 'To check',
-                detail: showDate(course.completedOn),
+                detail: [
+                  course.provider,
+                  `finished ${showDate(course.completedOn)}`,
+                  course.source ? `confirmed by ${course.source}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(', '),
               })),
             ]}
             rowKey={(row) => row.key}

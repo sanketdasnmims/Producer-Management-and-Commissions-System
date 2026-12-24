@@ -13,6 +13,7 @@ import { levelNames } from './levels.js';
 import { sendMessage } from './messages.js';
 import { loadParameters } from './parameters.js';
 import { checkAnswer, disclosuresFor, livePortal } from './portal.js';
+import { syncTraining } from './training-providers.js';
 import { type Bank, type Contact, changeBank, updateContact } from './people.js';
 import { setContract } from './producers.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
@@ -211,6 +212,7 @@ export const startOnboarding = async (
       ],
     );
   }
+  await syncTraining(ctx, ports, { id: party.id, npn: input.npn });
   const token = randomBytes(24).toString('base64url');
   const [created] = await tx.query<{ id: string }>(
     `INSERT INTO onboarding_case (access_hash, party_id, status, requested_states, requested_lines, source,
@@ -278,15 +280,20 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
       )
     ).map((check) => [check.kind, check]),
   );
-  const courses = await tx.query<{ course: string; done: boolean }>(
+  const courses = await tx.query<{ course: string; done: boolean; sent: boolean }>(
     `SELECT DISTINCT r.course,
             EXISTS (SELECT 1 FROM training_record t
-                    WHERE t.party_id = $1 AND t.course = r.course AND t.verified) AS done
+                    WHERE t.party_id = $1 AND t.course = r.course AND t.verified) AS done,
+            EXISTS (SELECT 1 FROM training_record t
+                    WHERE t.party_id = $1 AND t.course = r.course) AS sent
      FROM training_rule r
      WHERE r.product_line = ANY($2) AND (r.state IS NULL OR r.state = ANY($3)) ORDER BY 1`,
     [row.party_id, row.requested_lines, row.requested_states],
   );
-  const missingCourses = courses.filter((course) => !course.done).map((course) => course.course);
+  const missingCourses = courses.filter((course) => !course.sent).map((course) => course.course);
+  const unproven = courses
+    .filter((course) => course.sent && !course.done)
+    .map((course) => course.course);
   const checked = (['BACKGROUND', 'SANCTIONS'] as const).every(
     (kind) => checks.get(kind)?.result === 'CLEAR',
   );
@@ -303,6 +310,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
   const undisclosed = disclosuresFor(await livePortal(ctx), {
     states: row.requested_states,
     lines: row.requested_lines,
+    kind: row.kind,
   }).filter((item) => !disclosed.has(item.key)).length;
   const [taxForm] = await tx.query<{ status: string; reason: string | null }>(
     `SELECT status, reason FROM document WHERE party_id = $1 AND kind = 'W9' AND status <> 'REPLACED'
@@ -402,10 +410,16 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     {
       key: 'training',
       label: 'Required training',
-      who: 'PRODUCER',
-      state: missingCourses.length === 0 ? 'DONE' : 'TODO',
+      who: missingCourses.length === 0 && unproven.length > 0 ? 'CARRIER' : 'PRODUCER',
+      state: missingCourses.length > 0 ? 'TODO' : unproven.length > 0 ? 'WAITING' : 'DONE',
       detail:
-        missingCourses.length === 0 ? 'Complete.' : `Still to do: ${missingCourses.join(', ')}.`,
+        missingCourses.length > 0
+          ? `Still to do: ${missingCourses.join(', ')}.`
+          : unproven.length > 0
+            ? `We are checking this with the provider: ${unproven.join(', ')}.`
+            : courses.length > 0
+              ? `Finished: ${courses.map((item) => item.course).join(', ')}.`
+              : 'Nothing is needed for these products.',
     },
     {
       key: 'signature',
@@ -511,7 +525,8 @@ export const viewByToken = async (ctx: Ctx, token: string) => {
   const { ownerId: _owner, owner: _name, decisionReason: _why, ...view } = await toView(ctx, row);
   const [party] = await ctx.tx.query<Record<string, string | null>>(
     `SELECT email, phone, address_line AS "addressLine", city, home_state AS "homeState",
-            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress" FROM party WHERE id = $1`,
+            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress",
+            tax_id_last4 AS "taxIdEnding" FROM party WHERE id = $1`,
     [row.party_id],
   );
   const found = (
@@ -537,6 +552,7 @@ export const viewByToken = async (ctx: Ctx, token: string) => {
     questions: disclosuresFor(await livePortal(ctx), {
       states: row.requested_states,
       lines: row.requested_lines,
+      kind: row.kind,
     }),
     disclosures: await ctx.tx.query(
       'SELECT question_key AS key, answer, explanation, details FROM onboarding_disclosure WHERE case_id = $1',
@@ -546,6 +562,12 @@ export const viewByToken = async (ctx: Ctx, token: string) => {
       'SELECT question_key AS key, question, answer FROM onboarding_answer WHERE case_id = $1',
       [row.id],
     ),
+    training: await ctx.tx.query(
+      `SELECT course, provider, completed_on::text AS "completedOn", verified, source FROM training_record
+       WHERE party_id = $1 ORDER BY completed_on DESC`,
+      [row.party_id],
+    ),
+    taxIdEnding: party?.taxIdEnding ?? null,
     cover:
       (
         await ctx.tx.query(
@@ -928,7 +950,12 @@ export type OnboardingAnswer =
       readonly states: readonly string[];
       readonly lines: readonly ProductLine[];
     }
-  | ({ readonly step: 'details'; readonly name: string } & Contact)
+  | ({
+      readonly step: 'details';
+      readonly name: string;
+      /** An agency's federal tax ID. Kept sealed, and shown only by its last four digits. */
+      readonly taxId?: string | undefined;
+    } & Contact)
   | {
       readonly step: 'background';
       readonly answers: readonly {
@@ -993,7 +1020,8 @@ export const answerStep = async (
       );
       break;
     case 'details': {
-      const { step: _step, name, ...contact } = answer;
+      const { step: _step, name, taxId, ...contact } = answer;
+      if (row.kind === 'BUSINESS') await keepTaxId(ctx, ports, row, taxId ?? '');
       await tx.query('UPDATE party SET name = $2 WHERE id = $1', [row.party_id, name]);
       await updateContact(ctx, row.party_id, contact);
       await tx.query('UPDATE onboarding_case SET details_at = now() WHERE id = $1', [row.id]);
@@ -1050,7 +1078,7 @@ export const answerStep = async (
       await openWorkItem(ctx, {
         type: 'CREDENTIAL',
         title: `Verify training: ${row.name}`,
-        detail: `${answer.course}, ${answer.provider}, completed ${answer.completedOn}`,
+        detail: `${answer.course}, ${answer.provider}, completed ${formatDate(answer.completedOn)}`,
         subject: ['party', row.party_id],
         blocksProducer: true,
       });
@@ -1111,6 +1139,39 @@ export const answerStep = async (
   return viewByToken(ctx, token);
 };
 
+const keepTaxId = async (ctx: Ctx, ports: Ports, row: CaseRow, taxId: string): Promise<void> => {
+  const digits = taxId.replace(/\D/g, '');
+  if (!digits) {
+    const [kept] = await ctx.tx.query('SELECT 1 FROM party WHERE id = $1 AND tax_id IS NOT NULL', [
+      row.party_id,
+    ]);
+    if (kept) return;
+  }
+  if (digits.length !== 9)
+    throw invalid('A federal tax ID has 9 digits.', [
+      { path: ['taxId'], message: 'A federal tax ID has 9 digits.' },
+    ]);
+  await ctx.tx.query('UPDATE party SET tax_id = $2, tax_id_last4 = $3 WHERE id = $1', [
+    row.party_id,
+    ports.files.seal(Buffer.from(digits)),
+    digits.slice(-4),
+  ]);
+};
+
+/** FIX-05: what a business registry knows about an agency, offered for the applicant to check. */
+export const lookUpBusiness = async (ctx: Ctx, ports: Ports, token: string, taxId: string) => {
+  const row = await byToken(ctx, token);
+  if (row.status !== 'IN_PROGRESS' || row.kind !== 'BUSINESS')
+    throw conflict('Only an agency can look up its tax ID.');
+  const found = await ports.businesses.find(taxId).catch(() => null);
+  await audit(ctx, {
+    action: 'TAX_ID_LOOKUP',
+    subject: ['party', row.party_id],
+    summary: `Tax ID ending ${taxId.slice(-4)}: ${found ? 'found' : 'not found'}`,
+  });
+  return { found, source: ports.businesses.source };
+};
+
 /** What the contract says, or what was sworn to. Changing it means signing again. */
 const SIGNED_FOR = new Set(['licenses', 'details', 'background']);
 
@@ -1132,7 +1193,7 @@ const settleCorrection = async (ctx: Ctx, row: CaseRow, step: string): Promise<v
 };
 
 /** What a person can sensibly send back. The carrier does the rest itself. */
-const RETURNABLE = new Set(['licenses', 'details', 'background', 'tax', 'payment', 'insurance']);
+const OURS = new Set(['checks']);
 
 /** FIX-39: asks for one or more sections again. Every other answer stays. */
 export const returnCase = async (
@@ -1148,16 +1209,22 @@ export const returnCase = async (
   const steps = await buildSteps(ctx, row);
   const labels = corrections.map(({ step }) => {
     const found = steps.find((item) => item.key === step);
-    if (!found || (!RETURNABLE.has(step) && found.input === null))
-      throw invalid('That section cannot be sent back.');
+    if (!found || OURS.has(step)) throw invalid('That section cannot be sent back.');
     return found.label;
   });
   const merged = new Map(
     [...row.corrections, ...corrections].map((item) => [item.step, item.note]),
   );
   await ctx.tx.query(
-    `UPDATE onboarding_case SET status = 'IN_PROGRESS', corrections = $2, updated_at = now() WHERE id = $1`,
-    [id, JSON.stringify([...merged].map(([step, note]) => ({ step, note })))],
+    `UPDATE onboarding_case SET status = 'IN_PROGRESS', corrections = $2, updated_at = now(),
+       signed_at = CASE WHEN $3 THEN NULL ELSE signed_at END,
+       consent_at = CASE WHEN $4 THEN NULL ELSE consent_at END WHERE id = $1`,
+    [
+      id,
+      JSON.stringify([...merged].map(([step, note]) => ({ step, note }))),
+      merged.has('signature'),
+      merged.has('consent'),
+    ],
   );
   await closeWorkItem(ctx, 'ONBOARDING_REVIEW', id, 'Sent back');
   await audit(ctx, {
@@ -1235,6 +1302,7 @@ const saveDisclosures = async (
   const disclosures = disclosuresFor(await livePortal(ctx), {
     states: row.requested_states,
     lines: row.requested_lines,
+    kind: row.kind,
   });
   const told: string[] = [];
   for (const question of disclosures) {
@@ -1589,6 +1657,21 @@ export const verifyTraining = async (ctx: Ctx, ports: Ports, partyId: string): P
   });
   await advanceCase(ctx, ports, partyId);
   await retryHeldFor(ctx, partyId);
+};
+
+/** FIX-33: asks the provider again, and lets go whatever was waiting for the course. */
+export const lookUpTraining = async (ctx: Ctx, ports: Ports, partyId: string): Promise<number> => {
+  const [party] = await ctx.tx.query<{ npn: string }>('SELECT npn FROM party WHERE id = $1', [
+    partyId,
+  ]);
+  if (!party) throw notFound('That producer');
+  const added = await syncTraining(ctx, ports, { id: partyId, npn: party.npn });
+  if (added > 0) {
+    await closeWorkItem(ctx, 'CREDENTIAL', partyId, 'Confirmed by the provider');
+    await advanceCase(ctx, ports, partyId);
+    await retryHeldFor(ctx, partyId);
+  }
+  return added;
 };
 
 /** Operations saw the proof, so it counts at once and releases what was waiting for it. */

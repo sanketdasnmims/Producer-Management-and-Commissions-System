@@ -346,6 +346,12 @@ input[type='file']::file-selector-button {
   color: #fff;
   font-weight: 700;
 }
+.mark.logo {
+  width: auto;
+  max-width: 6rem;
+  background: none;
+  object-fit: contain;
+}
 .avatar {
   border-radius: 50%;
   background: var(--accent-wash);
@@ -1752,4 +1758,27 @@ dialog.centered {
 }
 .card-body > .empty {
   padding: 0;
+}
+
+.with-button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+.or {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.or::before,
+.or::after {
+  flex: 1;
+  border-top: 1px solid var(--line);
+  content: '';
+}
+@media (max-width: 30rem) {
+  .with-button {
+    grid-template-columns: 1fr;
+  }
 }

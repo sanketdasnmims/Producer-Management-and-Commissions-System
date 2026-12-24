@@ -8,6 +8,7 @@ import {
   approvedApplicant,
   attachCertificate,
   keepReading,
+  lookUpBusiness,
   readInvitation,
   resumeApplication,
   startOnboarding,
@@ -57,6 +58,7 @@ const answer = z.discriminatedUnion('step', [
     city: z.string().trim().min(2, 'Enter your city.').max(60),
     homeState: state,
     postalCode: z.string().trim().min(5, 'Enter your ZIP code.').max(12),
+    taxId: z.string().trim().max(20).optional(),
   }),
   z.object({
     step: z.literal('background'),
@@ -202,6 +204,19 @@ export const applicationRoutes = (
       return { ok: true };
     }),
   );
+  app.post('/api/public/:slug/application/tax-id', limited, (request) => {
+    const { taxId } = z
+      .object({
+        taxId: z
+          .string()
+          .transform((value) => value.replace(/\D/g, ''))
+          .refine((value) => value.length === 9, 'A federal tax ID has 9 digits.'),
+      })
+      .parse(request.body);
+    return forCarrier(request, (ctx) =>
+      lookUpBusiness(ctx, services.ports, tokenOf(request), taxId),
+    );
+  });
   app.post('/api/public/:slug/application/sign-in', limited, async (request) => {
     const { password } = z.object({ password: newPassword }).parse(request.body);
     const { tenantId, person } = await forCarrier(request, async (ctx) => ({

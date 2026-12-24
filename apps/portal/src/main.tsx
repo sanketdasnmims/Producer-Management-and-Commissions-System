@@ -57,6 +57,7 @@ const LINKS = [
 const OperationsView = ({ groups }: { readonly groups: Parameters<typeof Frame>[0]['groups'] }) => (
   <Frame
     name={useSession().tenant.name}
+    logo={useSession().tenant.logo}
     place="Producer portal"
     views={[
       { label: 'Set up', to: '/configuration' },

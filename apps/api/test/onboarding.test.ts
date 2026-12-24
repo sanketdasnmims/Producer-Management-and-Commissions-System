@@ -314,7 +314,7 @@ describe('the application (FIX-04 to FIX-09, UX-01)', () => {
   });
 
   it('leads from approval straight to a sign-in', async () => {
-    const person = await applicant(world, { npn: '70000136', email: 'signin@example.com' });
+    const person = await applicant(world, { npn: '70000135', email: 'signin@example.com' });
     const early = await person.send('/application/sign-in', { password: 'long enough password' });
     expect(early.status).toBe(409);
     await finishApplication(person);
@@ -498,7 +498,7 @@ describe('findings (ONB-12, BGC-4)', () => {
       provider: 'Self',
       completedOn: '2026-10-01',
     });
-    expect(stepOf(await finishApplication(person), 'training')).toBe('TODO');
+    expect(stepOf(await finishApplication(person), 'training')).toBe('WAITING');
     const id = await partyFor('70000033');
     await grace.post(`/api/producers/${id}/training/verify`);
     expect(stepOf(await person.view(), 'training')).toBe('DONE');

@@ -1,5 +1,6 @@
 import { type HierarchyLink, type IsoDate, addDays, formatDate, isActiveOn } from '@pmc/domain';
-import { invalid, notFound } from '../http/errors.js';
+import { forbidden, invalid, notFound } from '../http/errors.js';
+import type { FileSealer } from '../ports/registry.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
 import { type EducationStatus, educationFor } from './people.js';
@@ -50,6 +51,7 @@ export interface ProducerDetail {
   readonly bankLast4: string | null;
   readonly phone: string | null;
   readonly addressLine: string | null;
+  readonly taxIdEnding: string | null;
   readonly city: string | null;
   readonly homeState: string | null;
   readonly postalCode: string | null;
@@ -97,7 +99,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
   >(
     `SELECT id, name, kind, npn, email, channel, status, pay_frequency AS "payFrequency",
             bank_last4 AS "bankLast4", phone, address_line AS "addressLine", city, home_state AS "homeState",
-            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", bank_changed_on AS "bankChangedOn",
+            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", tax_id_last4 AS "taxIdEnding", bank_changed_on AS "bankChangedOn",
             pay_hold_reason AS "payHold", synced_at::text AS "syncedAt", sync_source AS "syncSource",
             sync_problem AS "syncProblem", ended_on AS "endedOn", ended_reason AS "endedReason", renewals_end_on AS "renewalsEndOn",
             (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account
@@ -136,7 +138,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
       [id],
     ),
     training: await tx.query(
-      `SELECT id, course, provider, completed_on AS "completedOn", verified
+      `SELECT id, course, provider, completed_on AS "completedOn", verified, source
        FROM training_record WHERE party_id = $1 ORDER BY completed_on DESC`,
       [id],
     ),
@@ -224,4 +226,26 @@ export const setContract = async (
     before: current ?? null,
     after: terms,
   });
+};
+
+/** FIX-05: the whole tax ID, for the few who may see it. Every look is recorded. */
+export const revealTaxId = async (
+  ctx: Ctx,
+  files: FileSealer,
+  id: string,
+): Promise<{ readonly taxId: string }> => {
+  if (!seesSensitive(ctx) || ctx.via === 'AGENT')
+    throw forbidden('Only someone with access to sensitive records can see a tax ID.');
+  const [party] = await ctx.tx.query<{ name: string; tax_id: Buffer | null }>(
+    'SELECT name, tax_id FROM party WHERE id = $1',
+    [id],
+  );
+  if (!party?.tax_id) throw notFound('A tax ID');
+  await audit(ctx, {
+    action: 'TAX_ID_OPENED',
+    subject: ['party', id],
+    summary: `Looked at the tax ID of ${party.name}`,
+  });
+  const digits = files.open(party.tax_id).toString('utf8');
+  return { taxId: `${digits.slice(0, 2)}-${digits.slice(2)}` };
 };

@@ -18,6 +18,7 @@ import {
   kindName,
   plural,
   showDate,
+  useSession,
 } from '@pmc/ui';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -151,10 +152,13 @@ const widgets: Record<string, (home: Home) => ReactNode> = {
 
 export const ProducerHome = () => {
   const settings = useSettings();
+  const { partyKind } = useSession();
   return (
     <Load<Home> path="/me/home">
       {(home) => (
-        <Page title={`${settings.brand.welcome}, ${home.name.split(' ')[0] ?? ''}`}>
+        <Page
+          title={`${settings.brand.welcome}, ${partyKind === 'BUSINESS' ? home.name : (home.name.split(' ')[0] ?? '')}`}
+        >
           {home.checklist.length > 0 ? (
             <Section
               title="Your first week"

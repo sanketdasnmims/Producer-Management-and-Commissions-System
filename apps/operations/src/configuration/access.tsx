@@ -1,4 +1,5 @@
 import {
+  CheckedForm,
   Drawer,
   Field,
   Load,
@@ -24,13 +25,59 @@ interface Colleague {
   readonly seesSensitive: boolean;
 }
 
+const NewPersonDrawer = ({ close }: { readonly close: () => void }) => {
+  const client = useQueryClient();
+  const add = useMutation({
+    mutationFn: (form: FormData) =>
+      post<{ demoPath: string | null }>('/colleagues', Object.fromEntries(form)),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['/colleagues'] }),
+  });
+  return (
+    <Drawer title="Add a person to Operations" close={close}>
+      {add.data ? (
+        <div className="note accent stack tight">
+          <p>They are added. We emailed a link to choose a password. A work account also works.</p>
+          {add.data.demoPath ? (
+            <p>
+              This demo sends no email. <a href={add.data.demoPath}>Open their link</a>
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <CheckedForm submit={(form) => add.mutate(form)}>
+          <Field label="Name" name="name">
+            <input name="name" required minLength={2} />
+          </Field>
+          <Field label="Work email" name="email">
+            <input name="email" type="email" required title="Enter a full email address." />
+          </Field>
+          <Problem error={add.error} />
+          <div>
+            <button className="button main" disabled={add.isPending}>
+              Add them
+            </button>
+          </div>
+        </CheckedForm>
+      )}
+    </Drawer>
+  );
+};
+
 export const AccessPage = () => {
   const session = useSession();
+  const [adding, setAdding] = useState(false);
   const act = useAct();
   return (
     <Page
-      title="Access"
-      lead="Who in operations may open W-9s, voided checks and background findings."
+      title="People and access"
+      lead="Who works in Operations, and who may open W-9s, tax IDs, voided checks and background findings."
+      actions={
+        session.seesSensitive ? (
+          <button type="button" className="button main" onClick={() => setAdding(true)}>
+            Add a person
+          </button>
+        ) : null
+      }
     >
       <Problem error={act.error} />
       <Load<Colleague[]> path="/colleagues">
@@ -78,9 +125,8 @@ export const AccessPage = () => {
           />
         )}
       </Load>
-      <p className="quiet small">
-        Add a new person from the server, as the setup guide shows. Every change here is in History.
-      </p>
+      <p className="quiet small">Every change here is in History.</p>
+      {adding ? <NewPersonDrawer close={() => setAdding(false)} /> : null}
     </Page>
   );
 };
@@ -153,6 +199,8 @@ const SERVICES = [
   ['State filings', 'Sends appointments, renewals and endings to the states'],
   ['Background and sanctions checks', 'Screens each applicant'],
   ['Bank accounts', 'Keeps full account numbers, so this system never does'],
+  ['Training', 'Confirms courses by NPN, such as LIMRA and RegEd'],
+  ['Business registry', 'Finds an agency’s registered name and address from its tax ID'],
   ['Email', 'Invitations, reminders and messages to producers'],
   ['Payments', 'Turns a paid run into a bank file'],
 ] as const;

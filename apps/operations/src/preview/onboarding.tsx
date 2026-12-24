@@ -503,7 +503,7 @@ interface CaseDetail extends OnboardingView {
   }[];
 }
 /** What an applicant can put right. The rest is the carrier's own work. */
-const RETURNABLE = new Set(['licenses', 'details', 'background', 'tax', 'payment', 'insurance']);
+const OURS = new Set(['checks']);
 const tone = { DONE: 'good', WAITING: 'wait', TODO: 'plain' } as const;
 const state = { DONE: 'Done', WAITING: 'With us', TODO: 'With the producer' } as const;
 
@@ -543,7 +543,7 @@ const Owner = ({ row }: { readonly row: CaseDetail }) => {
 /** FIX-39: asks for one or more sections again. Everything else stays as it is. */
 const ReturnDrawer = ({ row, close }: { readonly row: CaseDetail; readonly close: () => void }) => {
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
-  const sections = row.steps.filter((step) => RETURNABLE.has(step.key) || step.input !== null);
+  const sections = row.steps.filter((step) => !OURS.has(step.key));
   return (
     <FormDrawer
       title="Send it back for a correction"

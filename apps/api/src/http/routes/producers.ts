@@ -10,6 +10,7 @@ import { decideCover } from '../../modules/insurance.js';
 import { renameLevel } from '../../modules/levels.js';
 import {
   addTraining,
+  lookUpTraining,
   sendFirstNotice,
   approveCase,
   decideCheck,
@@ -17,7 +18,7 @@ import {
   onboardingFunnel,
   verifyTraining,
 } from '../../modules/onboarding.js';
-import { getProducer, listProducers, setContract } from '../../modules/producers.js';
+import { getProducer, listProducers, revealTaxId, setContract } from '../../modules/producers.js';
 import { assignWorkItem, finishWorkItem, listWorkItems } from '../../modules/work-items.js';
 import { type Services, byId, routesFor } from '../route.js';
 import { date, positiveAmount, productLine, reason, state } from '../schemas.js';
@@ -138,6 +139,18 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     params: byId,
     body: z.object({ kind: z.enum(['BACKGROUND', 'SANCTIONS']), clear: z.boolean(), reason }),
     handle: (ctx, { params, body }) => decideCheck(ctx, services.ports, params.id, body),
+  });
+  route('POST', '/api/producers/:id/tax-id', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => revealTaxId(ctx, services.ports.files, params.id),
+  });
+  route('POST', '/api/producers/:id/training/look-up', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: async (ctx, { params }) => ({
+      added: await lookUpTraining(ctx, services.ports, params.id),
+    }),
   });
   route('POST', '/api/producers/:id/training/verify', {
     for: 'OPERATIONS',

@@ -87,6 +87,8 @@ docker compose exec -e USER_PASSWORD app node apps/api/dist/cli/add-user.js \
 
 A new carrier starts empty. In Operations, under Setup, add products, plans and rates. Producers then apply at `/portal/apply/acme`.
 
+To let people use their work account, open Operations, Setup, Sign-in. Save the details from your IT team, test it with your own account, then switch it on. It works with any OpenID Connect provider. Once it is on, operations people can no longer use a password, unless you allow it there.
+
 Everyone who signs in with a password adds an authenticator app the first time. Five wrong tries lock an account for 15 minutes. Send people to `/?carrier=acme` to show the carrier's name on the sign-in page.
 
 Serve it over HTTPS. The sign-in cookie is not sent over plain HTTP in production.

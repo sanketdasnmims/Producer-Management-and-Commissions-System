@@ -1,6 +1,7 @@
 import { type IsoDate, addDays } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
 import type { Ctx } from '../modules/context.js';
+import { AML_COURSE } from '../ports/sample.js';
 
 /** Repeatable pseudo-random numbers, so every demo and test starts from the same data. */
 export const createRandom = (seed: number): (() => number) => {
@@ -124,7 +125,9 @@ export const addParty = async (
     "UPDATE party SET synced_at = now(), sync_source = 'NIPR simulator' WHERE id = $1",
     [id],
   );
-  for (const course of party.courses ?? []) {
+  const courses = [...(party.courses ?? [])];
+  if (party.authorities.includes('LIFE')) courses.push(AML_COURSE);
+  for (const course of courses) {
     await insert(tx, 'training_record', {
       party_id: id,
       course,

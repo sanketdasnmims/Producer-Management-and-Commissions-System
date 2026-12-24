@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
 import { api, get, post } from './api.js';
+import { Mark } from './frame.js';
 import { Field, Problem } from './ui.js';
 
 type App = 'portal' | 'operations';
@@ -8,7 +9,14 @@ const APPS: Record<App, string> = { portal: 'Producer portal', operations: 'Oper
 const REMEMBERED = 'pmc-open';
 
 interface Options {
-  readonly carrier: { readonly slug: string; readonly name: string; readonly color: string } | null;
+  readonly carrier: {
+    readonly slug: string;
+    readonly name: string;
+    readonly color: string;
+    readonly logo: string;
+  } | null;
+  /** Set when the carrier's own people sign in with their work account. */
+  readonly sso: { readonly label: string } | null;
   readonly demo: readonly {
     readonly email: string;
     readonly name: string;
@@ -19,6 +27,7 @@ interface Options {
 }
 type Answer =
   | { readonly next: 'DONE'; readonly app: App; readonly wrongApp: boolean }
+  | { readonly next: 'SSO' }
   | { readonly next: 'CODE' }
   | { readonly next: 'SET_UP'; readonly secret: string };
 
@@ -42,6 +51,25 @@ const remember = (app: App): void => {
     window.localStorage.setItem(REMEMBERED, app);
   } catch {
     // Private windows can refuse. The choice is then simply not kept.
+  }
+};
+const CARRIER = 'pmc-carrier';
+/** Which carrier this browser belongs to: from the address, or else from last time. */
+const carrierHere = (): string => {
+  const asked = new URLSearchParams(window.location.search).get('carrier');
+  try {
+    if (asked) window.localStorage.setItem(CARRIER, asked);
+    return asked ?? window.localStorage.getItem(CARRIER) ?? '';
+  } catch {
+    return asked ?? '';
+  }
+};
+/** Kept after a good sign-in, so the page shows the right name and logo next time. */
+export const rememberCarrier = (slug: string): void => {
+  try {
+    window.localStorage.setItem(CARRIER, slug);
+  } catch {
+    // Not kept. The page then asks nothing and shows no carrier.
   }
 };
 const resetToken = (): string | null =>
@@ -68,9 +96,7 @@ const Door = ({
     >
       <div className="door-card stack">
         <div className="row">
-          <span className="mark" aria-hidden>
-            {(carrier?.name ?? 'P').charAt(0)}
-          </span>
+          <Mark name={carrier?.name ?? 'P'} logo={carrier?.logo} />
           <strong>{carrier?.name ?? 'Producer management and commissions'}</strong>
         </div>
         <h1>{title}</h1>
@@ -138,10 +164,7 @@ const Forgot = ({
           <p>If that email has an account, a link is on its way. It works for 30 minutes.</p>
           {send.data.demoPath ? (
             <p className="note">
-              This demo sends no email.{' '}
-              <a href={send.data.demoPath} onClick={() => setTimeout(() => location.reload())}>
-                Open the link
-              </a>
+              This demo sends no email. <a href={send.data.demoPath}>Open the link</a>
             </p>
           ) : null}
         </>
@@ -222,7 +245,7 @@ const CodeForm = ({
 /** One page for everyone. The list only says where to land: the account decides what it may open. */
 export const SignIn = ({ app }: { readonly app: App }) => {
   const client = useQueryClient();
-  const carrier = new URLSearchParams(window.location.search).get('carrier') ?? '';
+  const [carrier] = useState(carrierHere);
   const { data: options } = useQuery({
     queryKey: ['/session/options', carrier],
     queryFn: () =>
@@ -233,6 +256,13 @@ export const SignIn = ({ app }: { readonly app: App }) => {
   const [forgot, setForgot] = useState(false);
   const [token, setToken] = useState(resetToken);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
+  // A reset link opened in this same tab changes only the part after the #.
+  useEffect(() => {
+    const changed = (): void => setToken(resetToken());
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  const [workOnly, setWorkOnly] = useState(false);
   const [elsewhere, setElsewhere] = useState<App | null>(null);
 
   const land = async (to: App): Promise<void> => {
@@ -249,6 +279,10 @@ export const SignIn = ({ app }: { readonly app: App }) => {
         else await land(answer.app);
         return;
       }
+      if (answer.next === 'SSO') {
+        setWorkOnly(true);
+        return;
+      }
       const { email, password } = body as { email: string; password: string };
       setWaiting({ email, password, secret: answer.next === 'SET_UP' ? answer.secret : null });
     },
@@ -262,6 +296,7 @@ export const SignIn = ({ app }: { readonly app: App }) => {
         done={() => {
           window.history.replaceState(null, '', window.location.pathname);
           setToken(null);
+          setForgot(false);
         }}
       />
     );
@@ -307,8 +342,27 @@ export const SignIn = ({ app }: { readonly app: App }) => {
 
   const people = options?.demo ?? [];
   const slug = options?.carrier?.slug ?? (people.length > 0 ? 'northfield' : null);
+  const withWork = (): void => {
+    remember(open);
+    window.location.assign(
+      `/api/session/sso/start?${new URLSearchParams({ carrier: options?.carrier?.slug ?? '', app: open }).toString()}`,
+    );
+  };
   return (
     <Door options={options} title="Sign in">
+      {options?.sso ? (
+        <>
+          <button type="button" className={workOnly ? 'button main' : 'button'} onClick={withWork}>
+            Sign in with your {options.sso.label}
+          </button>
+          {workOnly ? (
+            <p className="note" role="alert">
+              Your company asks its own people to use their work account. Use the button above.
+            </p>
+          ) : null}
+          <p className="or quiet small">or with email and password</p>
+        </>
+      ) : null}
       <form
         className="stack"
         onSubmit={(event) => {
@@ -326,20 +380,20 @@ export const SignIn = ({ app }: { readonly app: App }) => {
         <Field label="Password">
           <input name="password" type="password" autoComplete="current-password" required />
         </Field>
-        <Field label="Open">
-          <select value={open} onChange={(event) => setOpen(event.target.value as App)}>
-            {Object.entries(APPS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
         <Problem error={enter.error} />
         <button className="button main" disabled={enter.isPending}>
           Sign in
         </button>
       </form>
+      <Field label="Open">
+        <select value={open} onChange={(event) => setOpen(event.target.value as App)}>
+          {Object.entries(APPS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
       <div className="row between">
         <button type="button" className="button text" onClick={() => setForgot(true)}>
           Forgot password?
@@ -349,6 +403,10 @@ export const SignIn = ({ app }: { readonly app: App }) => {
       {people.length > 0 ? (
         <details className="demo-people">
           <summary>Demo: sign in as a sample person</summary>
+          <p className="quiet small">
+            To try a password and the second step, choose Forgot password and use a sample email,
+            such as {people.find((person) => person.role === 'PRODUCER')?.email}.
+          </p>
           {[...new Set(people.map((person) => person.tenant))].map((tenant) => (
             <section key={tenant} className="stack tight">
               <h2 className="small quiet">{tenant}</h2>

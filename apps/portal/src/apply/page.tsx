@@ -1,4 +1,4 @@
-import { LINE_NAMES, Problem, api, get, showDate } from '@pmc/ui';
+import { LINE_NAMES, Mark, Problem, api, get, showDate } from '@pmc/ui';
 import { formatMoney } from '@pmc/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -67,6 +67,7 @@ const answersOf = (view: Application, step: Step): ReactNode => {
       return [
         view.name,
         view.principal ? `Principal: ${view.principal}` : '',
+        view.taxIdEnding ? `Federal tax ID ending ${view.taxIdEnding}` : '',
         view.contact.email,
         view.contact.phone,
         [
@@ -120,7 +121,7 @@ const Review = ({
           <div key={step.key}>
             <dt>{step.label}</dt>
             <dd>{answersOf(view, step)}</dd>
-            {step.key === 'consent' && step.state === 'DONE' ? null : (
+            {step.state === 'DONE' && ['consent', 'training'].includes(step.key) ? null : (
               <button
                 type="button"
                 className="link-button"
@@ -233,18 +234,23 @@ const Guided = ({
   const correcting = view.corrections.length > 0;
   const steps = view.steps.filter(
     (step) =>
-      step.who === 'PRODUCER' &&
+      (step.who === 'PRODUCER' || step.key === 'training') &&
       step.key !== 'signature' &&
       (correcting
         ? view.corrections.some((item) => item.step === step.key)
-        : step.key !== 'training' || step.state === 'TODO'),
+        : step.key !== 'training' || step.state === 'TODO' || view.training.length > 0),
   );
   // Papers were sent back, so there is nothing to sign again.
   const pages = correcting
-    ? steps.map((step) => step.key)
+    ? [
+        ...steps.map((step) => step.key),
+        ...(view.corrections.some((item) => item.step === 'signature') ? ['sign'] : []),
+      ]
     : [...steps.map((step) => step.key), 'review', 'sign'];
   const [page, setPage] = useState(
-    () => steps.find((step) => step.state === 'TODO' && !step.optional)?.key ?? 'review',
+    () =>
+      steps.find((step) => step.state === 'TODO' && !step.optional)?.key ??
+      (correcting ? 'sign' : 'review'),
   );
   const [fromReview, setFromReview] = useState(false);
   const at = Math.max(0, pages.indexOf(page));
@@ -272,7 +278,11 @@ const Guided = ({
     <div className="stack">
       <div className="progress">
         <span className="quiet small">
-          {correcting ? 'One thing to fix' : `Step ${at + 1} of ${pages.length}`}
+          {correcting
+            ? pages.length === 1
+              ? 'One thing to fix'
+              : `Fix ${at + 1} of ${pages.length}`
+            : `Step ${at + 1} of ${pages.length}`}
         </span>
         <progress max={pages.length} value={at + 1} aria-label="How far you are" />
       </div>
@@ -295,7 +305,7 @@ const Guided = ({
       </h1>
       {step?.help ? <p className="quiet">{step.help}</p> : null}
       {view.corrections
-        .filter((item) => item.step === key)
+        .filter((item) => item.step === (key === 'sign' ? 'signature' : key))
         .map((item) => (
           <p key={item.step} className="note hold">
             We need a correction: {item.note}
@@ -393,9 +403,7 @@ export const ApplyPage = () => {
       <main className="door application">
         <div className="door-card stack">
           <div className="row">
-            <span className="mark" aria-hidden>
-              {data.brand.displayName.charAt(0)}
-            </span>
+            <Mark name={data.brand.displayName} logo={data.brand.logo} />
             <strong>{data.brand.displayName}</strong>
           </div>
           {token ? (

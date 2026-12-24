@@ -39,6 +39,15 @@ export interface Application extends OnboardingView {
     readonly expiresOn: string;
   } | null;
   readonly contract: string;
+  /** The last four digits. The rest is never sent back. */
+  readonly taxIdEnding: string | null;
+  readonly training: {
+    readonly course: string;
+    readonly provider: string;
+    readonly completedOn: string;
+    readonly verified: boolean;
+    readonly source: string;
+  }[];
   readonly terms: {
     readonly level: string;
     readonly advance: string;
