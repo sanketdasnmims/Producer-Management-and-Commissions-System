@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "carrier:create": "tsx src/cli/create-carrier.ts"
+    "carrier:create": "node dist/cli/create-carrier.js",
+    "user:add": "node dist/cli/add-user.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

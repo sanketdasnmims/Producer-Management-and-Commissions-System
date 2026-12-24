@@ -11,6 +11,7 @@
     "apps/*"
   ],
   "scripts": {
+    "demo": "npm run build && node scripts/demo.js",
     "dev": "npm run build -w @pmc/domain && concurrently -k -n api,web -c green,blue \"npm run dev -w @pmc/api\" \"npm run dev -w @pmc/web\"",
     "build": "npm run build -w @pmc/domain && npm run build -w @pmc/api && npm run build -w @pmc/web",
     "start": "npm start -w @pmc/api",

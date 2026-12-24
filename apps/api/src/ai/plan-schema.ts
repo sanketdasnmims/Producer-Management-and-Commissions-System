@@ -10,8 +10,16 @@ const moveByName = z.object({
   effectiveFrom: z.string(),
 });
 
-const [setRate, createPlan, setStateRule, setTraining, setParameter, createIncentive] =
-  changeSchema.options;
+const [
+  setRate,
+  createPlan,
+  setStateRule,
+  setTraining,
+  setParameter,
+  createIncentive,
+  ,
+  createProduct,
+] = changeSchema.options;
 
 export const draftChangeSchema = z.discriminatedUnion('type', [
   setRate,
@@ -20,6 +28,7 @@ export const draftChangeSchema = z.discriminatedUnion('type', [
   setTraining,
   setParameter,
   createIncentive,
+  createProduct,
   moveByName,
 ]);
 

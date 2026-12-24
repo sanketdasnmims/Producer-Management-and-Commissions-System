@@ -1,4 +1,4 @@
-import { type TraceStep, dec, formatMoney } from '@pmc/domain';
+import { type TraceStep, dec, formatDate, formatMoney } from '@pmc/domain';
 import { z } from 'zod';
 import { LINE_LABELS, clearanceMap } from '../modules/clearance.js';
 import { listAdvances, listLines } from '../modules/commissions.js';
@@ -110,9 +110,9 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
     return first
       ? answer(
           `You have ${items.length} open item${items.length === 1 ? '' : 's'}. Start with "${first.title}". ${first.why}.`,
-          { label: 'In-basket', path: '/work' },
+          { label: 'In-basket', path: '/' },
         )
-      : answer('Nothing is waiting for you.', { label: 'In-basket', path: '/work' });
+      : answer('Nothing is waiting for you.', { label: 'In-basket', path: '/' });
   }
   const subject = await subjectOf(ctx, question);
   if (!subject || question.intent === 'UNKNOWN') {
@@ -134,7 +134,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
       const pay = await nextPay(ctx, subject.id);
       const held = dec(pay.held).isZero() ? '' : ` Another ${formatMoney(pay.held)} is held.`;
       return answer(
-        `So far ${formatMoney(pay.amount)} is ready for the payment around ${pay.date}.${held} It can still change before the run.`,
+        `So far ${formatMoney(pay.amount)} is ready for the payment around ${formatDate(pay.date)}.${held} It can still change before the run.`,
         { label: 'Pay', path: subject.self ? '/pay' : home },
       );
     }
@@ -149,7 +149,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
         );
       }
       return answer(
-        `${formatMoney(line.amount)}${line.policyNumber ? ` on ${line.policyNumber}` : ''}, earned ${line.earnedOn}.${line.holdReason ? ` It is held: ${line.holdReason}` : ''} Here is how it was worked out.`,
+        `${formatMoney(line.amount)}${line.policyNumber ? ` on ${line.policyNumber}` : ''}, earned ${formatDate(line.earnedOn)}.${line.holdReason ? ` It is held: ${line.holdReason}` : ''} Here is how it was worked out.`,
         { label: 'Pay', path: subject.self ? '/pay' : home },
         line.trace,
       );
@@ -198,7 +198,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
         { label: 'Advances', path: subject.self ? '/pay' : home },
         accounts.slice(0, 5).map((item) => ({
           label: item.policyNumber,
-          detail: `${formatMoney(item.advanced)} advanced ${item.openedOn}`,
+          detail: `${formatMoney(item.advanced)} advanced ${formatDate(item.openedOn)}`,
           value: formatMoney(item.balance),
         })),
       );

@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
-import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import pg from 'pg';
 
 export type Row = Record<string, unknown>;
@@ -30,7 +29,6 @@ const connectPglite = async (directory: string | undefined): Promise<Database> =
   if (directory) mkdirSync(directory, { recursive: true });
   const db = await PGlite.create({
     ...(directory ? { dataDir: directory } : {}),
-    extensions: { pgcrypto },
     parsers: { [DATE_OID]: asText },
   });
   const run = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>

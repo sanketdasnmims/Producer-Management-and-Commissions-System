@@ -197,6 +197,7 @@ export const resolveDispute = async (
   id: string,
   input: { readonly reply: string; readonly amount: string | null },
 ): Promise<void> => {
+  await ctx.tx.query('SELECT 1 FROM dispute WHERE id = $1 FOR UPDATE', [id]);
   const dispute = await getDispute(ctx, id);
   if (dispute.status !== 'WITH_PERSON') throw conflict('This dispute is not waiting for a person.');
   if (input.amount !== null && !dec(input.amount).isZero()) {

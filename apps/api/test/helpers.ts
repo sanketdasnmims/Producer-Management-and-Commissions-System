@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
 import type { LanguageModel } from '../src/ai/language-model.js';
 import { loadConfig } from '../src/config.js';
 import { type Database, openDatabase } from '../src/db/database.js';
@@ -28,9 +30,25 @@ export interface Client {
   readonly post: <T = Record<string, unknown>>(url: string, body?: object) => Promise<T>;
 }
 
-/** A full server on an in-memory PostgreSQL, with the same migrations and policies as production. */
+/**
+ * A full server with the same migrations and policies as production. It uses an in-memory
+ * PostgreSQL, or a new database on the server at TEST_DATABASE_URL when that is set, as in CI.
+ */
+const openTestDatabase = async (): Promise<Database> => {
+  const server = process.env.TEST_DATABASE_URL;
+  if (!server) return openDatabase({});
+  const name = `pmc_test_${randomBytes(6).toString('hex')}`;
+  const admin = new pg.Client({ connectionString: server });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+  const url = new URL(server);
+  url.pathname = `/${name}`;
+  return openDatabase({ url: url.href });
+};
+
 export const createWorld = async (model: LanguageModel | null = null): Promise<World> => {
-  const db = await openDatabase({});
+  const db = await openTestDatabase();
   const ports = samplePorts(() => TODAY);
   await seedDemo(db, ports, TODAY);
   const config = loadConfig({ NODE_ENV: 'test', DEMO_MODE: '1' });

@@ -1,4 +1,4 @@
-import { type IsoDate, addDays } from '@pmc/domain';
+import { type IsoDate, addDays, formatDate } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
 import { type Ctx, audit } from './context.js';
 import type { Permission } from './permissions.js';
@@ -90,11 +90,11 @@ interface ItemRow {
 }
 
 const explainOrder = (row: ItemRow, today: IsoDate): string => {
-  if (row.due_on < today) return `Overdue since ${row.due_on}`;
+  if (row.due_on < today) return `Overdue since ${formatDate(row.due_on)}`;
   if (row.due_on === today) return 'Due today';
   if (row.blocks_producer) return 'A producer cannot sell until this is done';
   if (Number(row.amount) !== 0) return 'Money is waiting';
-  return `Due ${row.due_on}`;
+  return `Due ${formatDate(row.due_on)}`;
 };
 
 /** INB-2 and INB-3: only what this person may decide, most urgent first. */

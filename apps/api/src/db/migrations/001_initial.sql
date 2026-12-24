@@ -1,6 +1,4 @@
 -- Every business table carries tenant_id and gets a row-level security policy at the end of this file.
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 CREATE TABLE tenant (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text NOT NULL UNIQUE,

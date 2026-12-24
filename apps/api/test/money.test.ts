@@ -200,7 +200,12 @@ describe('a payment run (PAY)', () => {
       'x-acted-by': 'agent',
     });
     expect(byAgent.status).toBe(403);
-    await finance.post(`/api/runs/${runId}/pay`);
+    // Pressed twice at the same moment, it still pays once.
+    const both = await Promise.all([
+      finance.send('POST', `/api/runs/${runId}/pay`),
+      finance.send('POST', `/api/runs/${runId}/pay`),
+    ]);
+    expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
     const { journal, run } = await finance.get<{
       journal: { debit: string; credit: string }[];
       run: { status: string };

@@ -45,3 +45,13 @@ export const isActiveOn = (period: Period, date: IsoDate): boolean =>
 
 export const policyYear = (effective: IsoDate, on: IsoDate): number =>
   Math.max(1, Math.floor(monthsBetween(effective, on) / 12) + 1);
+
+const spoken = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+/** "Dec 31, 2026", for sentences people read. */
+export const formatDate = (date: IsoDate): string => spoken.format(new Date(`${date}T00:00:00Z`));

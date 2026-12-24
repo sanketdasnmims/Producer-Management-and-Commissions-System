@@ -1,0 +1,316 @@
+import type { EligibilityResult, ProductLine, ProgramOutcome, TraceStep } from '@pmc/domain';
+
+/** What the API returns. Amounts are strings, so nothing is rounded on the way (ADR-002). */
+export interface Session {
+  readonly name: string;
+  readonly partyId: string | null;
+  readonly roles: string[];
+  readonly permissions: string[];
+  readonly tenant: {
+    readonly name: string;
+    readonly slug: string;
+    readonly brandColor: string;
+    readonly usesSampleData: boolean;
+  };
+  readonly today: string;
+  readonly aiModel: boolean;
+}
+
+export interface ClearanceCell extends EligibilityResult {
+  readonly state: string;
+  readonly productLine: ProductLine;
+}
+
+export interface Line {
+  readonly id: string;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly policyId: string | null;
+  readonly policyNumber: string | null;
+  readonly product: string | null;
+  readonly sellerName: string | null;
+  readonly kind: string;
+  readonly status: string;
+  readonly amount: string;
+  readonly earnedOn: string;
+  readonly holdReason: string | null;
+  readonly runId: string | null;
+  readonly trace: TraceStep[];
+}
+
+export interface Payment {
+  readonly id: string;
+  readonly runId: string;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly periodEnd: string;
+  readonly openingBalance: string;
+  readonly activity: string;
+  readonly paid: string;
+  readonly closingBalance: string;
+  readonly holdReason: string | null;
+  readonly unusual?: string | null;
+  readonly breakdown: Record<string, number>;
+}
+
+export interface Run {
+  readonly id: string;
+  readonly frequency: string;
+  readonly periodEnd: string;
+  readonly status: 'PREPARED' | 'APPROVED' | 'PAID';
+  readonly preparedBy: string;
+  readonly approvedBy: string | null;
+  readonly people: number;
+  readonly paid: string;
+  readonly held: number;
+  readonly unusual: number;
+}
+
+export interface Advance {
+  readonly id: string;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly policyNumber: string;
+  readonly policyStatus: string;
+  readonly advanced: string;
+  readonly repaid: string;
+  readonly recovered: string;
+  readonly balance: string;
+  readonly recoveryPct: string;
+  readonly pausedUntil: string | null;
+}
+
+export interface Policy {
+  readonly id: string;
+  readonly number: string;
+  readonly product: string;
+  readonly productLine: ProductLine;
+  readonly state: string;
+  readonly customer: string;
+  readonly status: string;
+  readonly endReason: string | null;
+  readonly saleDate: string;
+  readonly annualPremium: string;
+  readonly sellers: { readonly name: string; readonly pct: number; readonly plan: string }[];
+}
+
+export interface Dispute {
+  readonly id: string;
+  readonly number: number;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly lineId: string | null;
+  readonly policyNumber: string | null;
+  readonly status: 'ANSWERED' | 'WITH_PERSON' | 'CLOSED';
+  readonly finding: string;
+  readonly proposedAmount: string | null;
+  readonly createdAt: string;
+  readonly messages: {
+    readonly author: 'PRODUCER' | 'AI' | 'PERSON';
+    readonly authorName: string;
+    readonly body: string;
+    readonly steps: TraceStep[];
+  }[];
+}
+
+export interface Program {
+  readonly id: string;
+  readonly name: string;
+  readonly productLine: ProductLine | null;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly finalizedOn: string | null;
+}
+
+export interface Standing extends Omit<ProgramOutcome, 'payout'> {
+  readonly program: Program;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly premium: string;
+  readonly payout: string;
+}
+
+export interface NextPay {
+  readonly amount: string;
+  readonly held: string;
+  readonly date: string;
+  readonly owed: string;
+  readonly parts: { readonly kind: string; readonly lines: number; readonly amount: string }[];
+}
+
+export interface Producer {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly npn: string | null;
+  readonly email: string | null;
+  readonly channel: string;
+  readonly status: string;
+  readonly payFrequency: string;
+  readonly bankLast4: string | null;
+  readonly clearance: ClearanceCell[];
+  readonly licenses: {
+    readonly id: string;
+    readonly state: string;
+    readonly number: string;
+    readonly lineOfAuthority: string;
+    readonly status: string;
+    readonly expiresOn: string;
+  }[];
+  readonly appointments: {
+    readonly id: string;
+    readonly state: string;
+    readonly lineOfAuthority: string;
+    readonly status: string;
+    readonly effectiveFrom: string | null;
+    readonly note: string | null;
+  }[];
+  readonly training: {
+    readonly id: string;
+    readonly course: string;
+    readonly provider: string;
+    readonly completedOn: string;
+    readonly verified: boolean;
+  }[];
+  readonly checks: {
+    readonly kind: 'BACKGROUND' | 'SANCTIONS' | 'INSURANCE';
+    readonly result: string;
+    readonly detail: string;
+    readonly expiresOn: string | null;
+  }[];
+  readonly contracts: {
+    readonly id: string;
+    readonly level: string;
+    readonly advanceMonths: number;
+    readonly recoveryPct: string;
+    readonly effectiveFrom: string;
+    readonly effectiveTo: string | null;
+  }[];
+  readonly uplines: {
+    readonly kind: string;
+    readonly productLine: string | null;
+    readonly name: string;
+    readonly from: string;
+  }[];
+  readonly timeline: {
+    readonly at: string;
+    readonly actor: string;
+    readonly via: string;
+    readonly summary: string;
+  }[];
+}
+
+export interface Rate {
+  readonly id: string;
+  readonly planCode: string;
+  readonly productCode: string | null;
+  readonly state: string | null;
+  readonly level: string;
+  readonly yearFrom: number;
+  readonly yearTo: number;
+  readonly value: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+}
+
+export interface Configuration {
+  readonly plans: {
+    readonly code: string;
+    readonly name: string;
+    readonly method: string;
+    readonly basis: string;
+    readonly bands: { readonly upTo: string | null; readonly ratePct: string }[];
+  }[];
+  readonly rates: Rate[];
+  readonly products: {
+    readonly code: string;
+    readonly name: string;
+    readonly productLine: ProductLine;
+  }[];
+  readonly stateRules: {
+    readonly state: string;
+    readonly appointmentRule: string;
+    readonly filingDays: number;
+  }[];
+  readonly trainingRules: {
+    readonly id: string;
+    readonly productLine: ProductLine;
+    readonly state: string | null;
+    readonly course: string;
+  }[];
+  readonly parameters: {
+    readonly key: string;
+    readonly label: string;
+    readonly unit: string;
+    readonly value: number | boolean | number[];
+  }[];
+}
+
+/** One setting to change. The server owns the exact shape and checks every value. */
+export type Change = { readonly type: string } & Readonly<Record<string, unknown>>;
+
+export interface ChangeSet {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  readonly status: 'DRAFT' | 'TESTED' | 'LIVE' | 'UNDONE';
+  readonly changes: Change[];
+  readonly descriptions: string[];
+  readonly effect: {
+    readonly events: number;
+    readonly people: number;
+    readonly total: string;
+    readonly perMonth: string;
+    readonly biggest: { readonly name: string; readonly difference: string }[];
+    readonly correctsPast: boolean;
+    readonly note: string;
+  } | null;
+  readonly byAgent: boolean;
+  readonly prompt: string | null;
+  readonly createdBy: string;
+  readonly releasedBy: string | null;
+  readonly createdAt: string;
+}
+
+export interface AgentPlan {
+  readonly title: string;
+  readonly steps: {
+    readonly change: Change;
+    readonly say: string;
+    readonly screen: string;
+    readonly anchor: string;
+  }[];
+  readonly questions: string[];
+  readonly refused: string[];
+  readonly canRelease: boolean;
+  readonly plannedBy: 'MODEL' | 'RULES';
+}
+
+export interface OnboardingView {
+  readonly id: string;
+  readonly status: string;
+  readonly name: string;
+  readonly npn: string;
+  readonly states: string[];
+  readonly lines: ProductLine[];
+  readonly steps: {
+    readonly key: string;
+    readonly label: string;
+    readonly state: 'DONE' | 'WAITING' | 'TODO';
+    readonly who: string;
+    readonly detail: string;
+  }[];
+}
+
+export interface WorkItem {
+  readonly id: string;
+  readonly type: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly subjectType: string;
+  readonly subjectId: string;
+  readonly amount: string;
+  readonly dueOn: string;
+  readonly assignee: string | null;
+  readonly why: string;
+}

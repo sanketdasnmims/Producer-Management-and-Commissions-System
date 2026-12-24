@@ -121,6 +121,7 @@ export const programStandings = async (ctx: Ctx, programId: string): Promise<Pro
 
 /** INC-5: freezes the results and posts the bonuses. It can only happen once, after the period. */
 export const finalizeProgram = async (ctx: Ctx, programId: string): Promise<{ paid: number }> => {
+  await ctx.tx.query('SELECT 1 FROM incentive_program WHERE id = $1 FOR UPDATE', [programId]);
   const standings = await programStandings(ctx, programId);
   const program = (await listPrograms(ctx)).find((item) => item.id === programId);
   if (!program) throw notFound('That program');

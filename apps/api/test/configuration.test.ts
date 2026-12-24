@@ -188,6 +188,14 @@ describe('change sets (CFG, RAT-7)', () => {
       { type: 'SET_STATE_RULE', state: 'GA', appointmentRule: 'NONE' },
       { type: 'SET_PARAMETER', key: 'min_payment', value: 50 },
       {
+        type: 'CREATE_PRODUCT',
+        code: 'UL',
+        name: 'Universal Life',
+        productLine: 'LIFE',
+        termMonths: 1200,
+        chargeback: 'FIRST_YEAR',
+      },
+      {
         type: 'SET_TRAINING_RULE',
         productLine: 'ANNUITY',
         course: 'Annuity best interest',

@@ -138,7 +138,8 @@ export const LINE_LABELS: Record<ProductLine, string> = {
   GROUP: 'Group',
 };
 
-const AUTHORITY: Record<ProductLine, string> = {
+/** The license authority each product line needs. */
+export const AUTHORITY: Record<ProductLine, string> = {
   PC: 'PROPERTY_CASUALTY',
   LIFE: 'LIFE',
   ANNUITY: 'LIFE',

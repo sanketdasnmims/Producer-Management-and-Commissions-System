@@ -3,6 +3,7 @@ import {
   ZERO,
   addDays,
   dec,
+  formatDate,
   formatMoney,
   money,
   recoverFromOther,
@@ -83,6 +84,12 @@ export const listPayments = (
      ORDER BY r.period_end DESC, p.paid DESC, y.name`,
     [filter.runId ?? null, filter.partyId ?? null],
   );
+
+/** Locks the run first, so two people pressing the same button cannot both succeed. */
+const lockRun = async (ctx: Ctx, id: string): Promise<RunSummary> => {
+  await ctx.tx.query('SELECT 1 FROM commission_run WHERE id = $1 FOR UPDATE', [id]);
+  return getSummary(ctx, id);
+};
 
 export const getRun = async (
   ctx: Ctx,
@@ -219,7 +226,7 @@ export const prepareRun = async (
       party.bank_changed_on &&
       addDays(party.bank_changed_on, parameters.bank_change_hold_days) > ctx.today
     ) {
-      holds.push(`Bank details changed on ${party.bank_changed_on}.`);
+      holds.push(`Bank details changed on ${formatDate(party.bank_changed_on)}.`);
     }
     const outcome = settle({
       openingBalance: party.opening,
@@ -261,7 +268,7 @@ export const prepareRun = async (
 
 /** Puts everything back as it was, so the run can be prepared again after a fix. */
 export const discardRun = async (ctx: Ctx, id: string): Promise<void> => {
-  const run = await getSummary(ctx, id);
+  const run = await lockRun(ctx, id);
   if (run.status !== 'PREPARED')
     throw conflict('Only a run that is not yet approved can be discarded.');
   // Recovery from other business is the only thing a run posts itself.
@@ -287,7 +294,7 @@ export const discardRun = async (ctx: Ctx, id: string): Promise<void> => {
 
 /** PAY-4: the person who prepared a run cannot approve it. The database enforces it too. */
 export const approveRun = async (ctx: Ctx, id: string): Promise<void> => {
-  const run = await getSummary(ctx, id);
+  const run = await lockRun(ctx, id);
   if (run.status !== 'PREPARED') throw conflict('This run is already approved.');
   if (run.preparedById === ctx.actor.id) {
     throw forbidden('You prepared this run, so someone else must approve it.');
@@ -305,7 +312,7 @@ export const approveRun = async (ctx: Ctx, id: string): Promise<void> => {
 
 /** PAY-7, PAY-11: releases the payment file and posts entries that must balance. */
 export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
-  const run = await getSummary(ctx, id);
+  const run = await lockRun(ctx, id);
   if (run.status !== 'APPROVED') throw conflict('A run must be approved before it is paid.');
   if (ctx.via === 'AGENT') throw forbidden('The agent never releases payments.');
   const [totals] = await ctx.tx.query<{
@@ -361,6 +368,8 @@ export const nextPay = async (
   readonly held: string;
   readonly date: IsoDate;
   readonly owed: string;
+  /** What the amount is made of, by kind of line, plus any balance carried in. */
+  readonly parts: { readonly kind: string; readonly lines: number; readonly amount: string }[];
 }> => {
   const [row] = await ctx.tx.query<{
     ready: string;
@@ -382,6 +391,16 @@ export const nextPay = async (
     [partyId],
   );
   if (!row) throw notFound('That producer');
+  const parts = await ctx.tx.query<{ kind: string; lines: number; amount: string }>(
+    `SELECT l.kind, count(*)::int AS lines, sum(l.amount)::text AS amount
+     FROM commission_line l LEFT JOIN commission_run r ON r.id = l.run_id
+     WHERE l.party_id = $1 AND l.status = 'READY' AND (l.run_id IS NULL OR r.status <> 'PAID')
+     GROUP BY l.kind ORDER BY sum(l.amount) DESC`,
+    [partyId],
+  );
+  if (!dec(row.opening).isZero()) {
+    parts.unshift({ kind: 'CARRIED', lines: 0, amount: row.opening });
+  }
   const owed = (await listAdvances(ctx, partyId)).reduce(
     (total, account) => total.plus(account.balance),
     ZERO,
@@ -393,6 +412,7 @@ export const nextPay = async (
     held: row.held,
     date: due < ctx.today ? ctx.today : due,
     owed: money(owed),
+    parts,
   };
 };
 

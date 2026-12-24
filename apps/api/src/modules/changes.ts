@@ -1,6 +1,14 @@
-import { type IsoDate, addDays, dec, isIsoDate } from '@pmc/domain';
+import {
+  type ChargebackRule,
+  type IsoDate,
+  addDays,
+  dec,
+  formatDate,
+  isIsoDate,
+} from '@pmc/domain';
 import { z } from 'zod';
 import { conflict, invalid, notFound } from '../http/errors.js';
+import { AUTHORITY, LINE_LABELS } from './clearance.js';
 import type { Ctx } from './context.js';
 import { moveProducer } from './hierarchy.js';
 import { PARAMETERS } from './parameters.js';
@@ -95,9 +103,30 @@ export const changeSchema = z.discriminatedUnion('type', [
     productLine: line.nullable().default(null),
     effectiveFrom: date,
   }),
+  z.object({
+    type: z.literal('CREATE_PRODUCT'),
+    code: z.string().regex(/^[A-Z0-9_]{2,20}$/, 'Use capital letters, numbers and underscores.'),
+    name: z.string().min(2).max(60),
+    productLine: line,
+    termMonths: z.number().int().min(1).max(1200),
+    chargeback: z.enum(['NONE', 'UNEARNED_PREMIUM', 'FIRST_YEAR']),
+  }),
 ]);
 
 export type Change = z.infer<typeof changeSchema>;
+
+/** Commission products pay back on an early end. The first-year scale is a common starting point. */
+const CHARGEBACKS = {
+  NONE: { kind: 'NONE' },
+  UNEARNED_PREMIUM: { kind: 'UNEARNED_PREMIUM' },
+  FIRST_YEAR: {
+    kind: 'MONTH_BANDS',
+    bands: [
+      { throughMonth: 6, pct: '100' },
+      { throughMonth: 12, pct: '50' },
+    ],
+  },
+} as const satisfies Record<string, ChargebackRule>;
 
 /** How to put one change back: delete what it added, restore what it altered. */
 export interface Undo {
@@ -125,19 +154,21 @@ const years = (from: number, to: number): string =>
 export const describeChange = (change: Change): string => {
   switch (change.type) {
     case 'SET_RATE':
-      return `${change.planCode}, ${change.level}, ${change.state ?? 'all states'}, ${years(change.yearFrom, change.yearTo)}: ${change.value} from ${change.effectiveFrom}`;
+      return `${change.planCode}, ${change.level}, ${change.state ?? 'all states'}, ${years(change.yearFrom, change.yearTo)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':
       return `${change.state} appointments: ${{ BEFORE_SALE: 'before the first sale', FIRST_BUSINESS: 'with the first sale', NONE: 'not required' }[change.appointmentRule]}, ${change.filingDays} days to file`;
     case 'SET_TRAINING_RULE':
-      return `${change.required ? 'Require' : 'Stop requiring'} ${change.course} for ${change.productLine} in ${change.state ?? 'all states'}`;
+      return `${change.required ? 'Require' : 'Stop requiring'} ${change.course} for ${LINE_LABELS[change.productLine]} in ${change.state ?? 'all states'}`;
     case 'SET_PARAMETER':
       return `${PARAMETERS[change.key].label}: ${Array.isArray(change.value) ? change.value.join(', ') : String(change.value)}`;
     case 'CREATE_INCENTIVE':
       return `New bonus program ${change.name}, ${change.periodStart} to ${change.periodEnd}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}`;
+    case 'CREATE_PRODUCT':
+      return `New product ${change.code}, ${change.name}, ${LINE_LABELS[change.productLine]}`;
     case 'MOVE_PRODUCER':
-      return `Move ${change.partyName} under ${change.uplineName} from ${change.effectiveFrom}`;
+      return `Move ${change.partyName} under ${change.uplineName} from ${formatDate(change.effectiveFrom)}`;
   }
 };
 
@@ -372,6 +403,22 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
         ? { created: [{ table: 'incentive_program', id: created.id }], restored: [] }
         : NOTHING;
     }
+    case 'CREATE_PRODUCT': {
+      const [created] = await tx.query<{ id: string }>(
+        `INSERT INTO product (code, name, product_line, line_of_authority, term_months, chargeback_rule)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (tenant_id, code) DO NOTHING RETURNING id`,
+        [
+          change.code,
+          change.name,
+          change.productLine,
+          AUTHORITY[change.productLine],
+          change.termMonths,
+          JSON.stringify(CHARGEBACKS[change.chargeback]),
+        ],
+      );
+      if (!created) throw conflict(`Product ${change.code} already exists.`);
+      return { created: [{ table: 'product', id: created.id }], restored: [] };
+    }
     case 'MOVE_PRODUCER': {
       const [before] = await tx.query<{
         id: string;
@@ -415,6 +462,7 @@ const UNDOABLE = new Set([
   'training_rule',
   'hierarchy_link',
   'incentive_program',
+  'product',
   'state_rule',
   'parameter',
 ]);
@@ -429,6 +477,10 @@ export const revertChange = async (ctx: Ctx, undo: Undo): Promise<void> => {
     return name;
   };
   for (const { table, id } of undo.created) {
+    if (table === 'product') {
+      const [sold] = await ctx.tx.query('SELECT 1 FROM policy WHERE product_id = $1 LIMIT 1', [id]);
+      if (sold) throw conflict('Policies have been sold on this product, so it cannot be undone.');
+    }
     await ctx.tx.query(`DELETE FROM ${safe(table)} WHERE id = $1`, [id]);
   }
   for (const { table, key, row } of undo.restored) {
