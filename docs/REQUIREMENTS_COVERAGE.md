@@ -49,3 +49,4 @@ This is a working first version, not a finished product. The gaps that would sto
 - A back-dated change recalculates every affected event in one request. Large carriers will need a background job.
 - A correction caused by a rate change does not pay down an open advance.
 - Payments in one run are in one currency, US dollars.
+- The container files are written but have not been built yet. The same app has run in production mode against PostgreSQL 16.
