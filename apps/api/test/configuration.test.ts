@@ -288,6 +288,125 @@ describe('the configuration agent (AGT)', () => {
     ]);
   });
 
+  it('makes a new plan with its rates from one sentence', async () => {
+    const plan = await ask(
+      'Create a new plan called Life Plus on collected premium that pays 60% first year and 5% on renewals for all levels from 2027-02-01',
+    );
+    expect(plan.questions).toEqual([]);
+    expect(plan.steps[0]?.change).toMatchObject({
+      type: 'CREATE_PLAN',
+      code: 'LIFE_PLUS',
+      method: 'PERCENT',
+      basis: 'COLLECTED',
+    });
+    const rates = plan.steps.slice(1).map((step) => step.change);
+    expect(rates.length).toBeGreaterThanOrEqual(8);
+    expect(rates.slice(0, 2)).toMatchObject([
+      { yearFrom: 1, yearTo: 1, value: 60, effectiveFrom: '2027-02-01' },
+      { yearFrom: 2, yearTo: 99, value: 5 },
+    ]);
+    // It can be tested, put live and taken back in one step.
+    const effect = await admin.post<{ note: string }>(
+      '/api/changes/effect',
+      plan.steps.map((step) => step.change),
+    );
+    expect(effect.note).toBeTruthy();
+  });
+
+  it('makes a bonus program with its levels and dates', async () => {
+    const plan = await ask(
+      'Start a bonus program called Growth Club for life in the first quarter of 2027: 2% at $100,000 of premium and 3% at $250k; also start a contest called Ohio Sprint in Ohio in 2027 that pays $500 for 20 policies every quarter',
+    );
+    expect(plan.questions).toEqual([]);
+    expect(plan.steps.map((step) => step.change)).toMatchObject([
+      {
+        type: 'CREATE_INCENTIVE',
+        name: 'Growth Club',
+        productLine: 'LIFE',
+        periodStart: '2027-01-01',
+        periodEnd: '2027-03-31',
+        levels: [
+          { bonusPct: '2', gates: [{ measure: 'PREMIUM', atLeast: '100000' }] },
+          { bonusPct: '3', gates: [{ measure: 'PREMIUM', atLeast: '250000' }] },
+        ],
+      },
+      {
+        name: 'Ohio Sprint',
+        filters: { states: ['OH'] },
+        paySchedule: 'QUARTERLY',
+        levels: [{ flatAmount: '500', gates: [{ measure: 'POLICY_COUNT', atLeast: '20' }] }],
+      },
+    ]);
+  });
+
+  it('changes part of a state rule and keeps the rest', async () => {
+    const config = await admin.get<{ stateRules: { state: string; filingDays: number }[] }>(
+      '/api/configuration',
+    );
+    const ohio = config.stateRules.find((rule) => rule.state === 'OH');
+    const plan = await ask('Set the appointment fee in Ohio to $30');
+    expect(plan.steps[0]?.change).toMatchObject({
+      type: 'SET_STATE_RULE',
+      state: 'OH',
+      filingDays: ohio?.filingDays,
+      appointmentFee: 30,
+    });
+  });
+
+  it('puts a producer on a plan, by name', async () => {
+    const plan = await ask('Put Sam Rivera on Life level for life from 2027-01-01');
+    expect(plan.steps[0]?.change).toMatchObject({
+      type: 'ASSIGN_PLAN',
+      partyName: 'Sam Rivera',
+      planCode: 'LIFE_LEVEL',
+      productLine: 'LIFE',
+    });
+  });
+
+  it('asks about what is missing from a new plan or bonus', async () => {
+    const first = async (prompt: string) => {
+      const plan = await ask(prompt);
+      expect(plan.steps).toEqual([]);
+      return plan.questions[0];
+    };
+    expect(await first('Create a new plan')).toMatch(/called/);
+    expect(await first('Create a new plan called Gold')).toMatch(/written premium or on collected/);
+    expect(await first('Create a new plan called Gold on written premium at 10%')).toMatch(
+      /Which levels/,
+    );
+    expect(await first('Set up a bonus called Spring Push')).toMatch(/start and end/);
+    expect(await first('Set up a bonus called Spring Push in 2027')).toMatch(
+      /must a producer reach/,
+    );
+    expect(await first('Texas appointments please')).toMatch(/Should TX appoint/);
+    expect(await first('Make things better')).toMatch(/another way/);
+  });
+
+  it('undoes each kind of change in one step, past newer changes to other settings', async () => {
+    const setUp = async (prompt: string) => {
+      const plan = await ask(prompt);
+      const { id } = await admin.post<{ id: string }>('/api/change-sets', {
+        title: 'By request',
+        prompt,
+      });
+      await admin.post(`/api/change-sets/${id}/changes/many`, {
+        changes: plan.steps.map((step) => step.change),
+      });
+      await admin.post(`/api/change-sets/${id}/test`);
+      await admin.post(`/api/change-sets/${id}/release`);
+      return id;
+    };
+    const snapshot = () => admin.get('/api/configuration');
+    const before = await snapshot();
+    const fee = await setUp('Set the appointment fee in Ohio to $31');
+    const plan = await setUp(
+      'Create a new plan called Undo Me on written premium at 10% for all levels',
+    );
+    const bonus = await setUp('Start a bonus called Brief in 2027: 2% at $1,000 of premium');
+    for (const id of [fee, plan, bonus]) await admin.post(`/api/change-sets/${id}/undo`);
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('asks instead of guessing', async () => {
     expect((await ask('Change the commission to 30%')).questions[0]).toMatch(/Which plan/);
     expect((await ask('Set Life heaped to 30%')).questions[0]).toMatch(/Which level/);

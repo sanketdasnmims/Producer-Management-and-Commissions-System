@@ -24,7 +24,7 @@ import { tryPlan } from '../../modules/what-if.js';
 import { loadPlans, loadRates } from '../../modules/terms.js';
 import { forbidden } from '../errors.js';
 import { type Services, byId, requireSignIn, routesFor, withCtx } from '../route.js';
-import { document, percent, positiveAmount, state } from '../schemas.js';
+import { percent, positiveAmount, state, upload } from '../schemas.js';
 
 const readConfiguration = async (ctx: Ctx) => {
   const values = await loadParameters(ctx);
@@ -97,7 +97,11 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
   });
   route('POST', '/api/changes/effect', {
     for: 'OPERATIONS',
-    body: changeSchema,
+    // One change from a form, or every step of the agent's plan together.
+    body: z.union([
+      changeSchema.transform((change) => [change]),
+      z.array(changeSchema).min(1).max(200),
+    ]),
     handle: (ctx, { body }) => effectOf(ctx, body),
   });
   route('POST', '/api/change-sets/:id/changes/many', {
@@ -151,8 +155,10 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
   });
   route('POST', '/api/configuration/read-schedule', {
     for: 'OPERATIONS',
-    body: document,
-    handle: async (ctx, { body }) => readRateSchedule(body, ctx.today),
+    body: upload,
+    handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
+    after: (minimumConfidence, body) =>
+      readRateSchedule(body, services.today(), { model: services.model, minimumConfidence }),
   });
   route('GET', '/api/audit', {
     for: 'OPERATIONS',

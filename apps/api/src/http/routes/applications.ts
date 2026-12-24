@@ -1,13 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { readInsurance } from '../../ai/documents.js';
+import { readAdded } from '../../modules/document-reading.js';
 import type { Ctx } from '../../modules/context.js';
 import {
   abandonCase,
   answerStep,
   approvedApplicant,
   attachCertificate,
-  keepReading,
   lookUpBusiness,
   readInvitation,
   resumeApplication,
@@ -15,7 +14,6 @@ import {
   viewByToken,
 } from '../../modules/onboarding.js';
 import { addProducerSignIn } from '../../modules/identity.js';
-import { loadParameters } from '../../modules/parameters.js';
 import { livePortal } from '../../modules/portal.js';
 import { notFound } from '../errors.js';
 import type { Services } from '../route.js';
@@ -111,15 +109,6 @@ const answer = z.discriminatedUnion('step', [
       .optional(),
   }),
 ]);
-
-const nothing = { value: null, confidence: 0, quote: '' };
-/** The file is kept and a person checks it. The applicant types what it says. */
-const UNREAD = {
-  read: false,
-  result: { carrier: nothing, limit: nothing, expiresOn: nothing },
-  confirm: ['carrier', 'limit', 'expiresOn'],
-  warnings: [],
-} as const;
 
 /** For applicants, who have no account yet. A secret in a header stands in for signing in. */
 export const applicationRoutes = (
@@ -235,21 +224,25 @@ export const applicationRoutes = (
       return viewByToken(ctx, tokenOf(request));
     });
   });
-  /** Reads a certificate and offers the values. The applicant confirms them before they count. */
+  /** Reads a file and offers the values. The applicant confirms them before they count. */
   app.post('/api/public/:slug/application/read-certificate', limited, async (request) => {
-    const file = upload.parse(request.body);
-    const { id, minimumConfidence } = await forCarrier(request, async (ctx) => ({
-      id: await attachCertificate(ctx, services.ports, tokenOf(request), file),
-      minimumConfidence: (await loadParameters(ctx)).ai_confidence_min,
-    }));
-    const { mediaType } = file;
-    if (mediaType === 'image/png' || mediaType === 'image/jpeg') return { ...UNREAD };
-    if (mediaType === 'application/pdf' && !services.model) return { ...UNREAD };
-    const reading = await readInsurance(
-      { ...file, mediaType },
-      { model: services.model, today: services.today(), minimumConfidence },
+    const { kind, ...file } = upload
+      .extend({
+        kind: z.enum(['INSURANCE', 'W9', 'TRAINING', 'VOIDED_CHECK']).default('INSURANCE'),
+      })
+      .parse(request.body);
+    const id = await forCarrier(request, (ctx) =>
+      attachCertificate(ctx, services.ports, tokenOf(request), file, kind),
     );
-    await forCarrier(request, (ctx) => keepReading(ctx, id, reading));
-    return { ...reading, read: true };
+    const reading = await readAdded(
+      { ...file, id, kind },
+      {
+        run: (work) => forCarrier(request, work),
+        model: services.model,
+        today: services.today(),
+      },
+    );
+    // A check fills in the bank form, so its numbers go back once to the person who added it.
+    return kind === 'VOIDED_CHECK' ? reading?.full : reading?.kept;
   });
 };

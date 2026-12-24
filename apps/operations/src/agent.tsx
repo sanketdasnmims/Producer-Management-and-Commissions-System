@@ -1,11 +1,14 @@
 import {
   Problem,
   actAsAgent,
+  api,
+  useToast,
   plural,
   post,
   type AgentPlan,
   type ChangeSet,
   EffectNote,
+  type PayEffect,
 } from '@pmc/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -22,6 +25,8 @@ const MODES: Record<Mode, string> = {
   ALL: 'Do everything. Changes to pay still wait for a colleague',
 };
 const IDEAS = [
+  'Create a plan called Life Plus on collected premium: 60% first year and 5% on renewals for all levels',
+  'Start a bonus program called Growth Club for life in 2027: 2% at $100,000 of premium and 3% at $250,000',
   'Raise Life level by 1 point for all levels from next month',
   'Set the minimum payment to $50',
   'Texas should appoint before the sale, with 20 days to file',
@@ -33,6 +38,8 @@ export const Agent = () => {
   const client = useQueryClient();
   const draft = useDraft();
   const latest = useRef(draft);
+  const made = useRef<string | null>(null);
+  const toast = useToast();
   useEffect(() => {
     latest.current = draft;
   }, [draft]);
@@ -45,6 +52,7 @@ export const Agent = () => {
   const [done, setDone] = useState(0);
   const [set, setSet] = useState<ChangeSet | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [effect, setEffect] = useState<PayEffect | null>(null);
 
   // Kept outside React, so the working loop always reads the newest value.
   const control = useRef<{ state: 'RUN' | 'PAUSE' | 'STOP'; resume: () => void }>({
@@ -97,11 +105,20 @@ export const Agent = () => {
     setPrompt('');
     setError(null);
     setSet(null);
+    setEffect(null);
     setDone(0);
     setPhase('PLANNING');
     try {
-      setPlan(await post<AgentPlan>('/agent/plan', { prompt: whole }));
+      const made = await post<AgentPlan>('/agent/plan', { prompt: whole });
+      setPlan(made);
       setPhase('PLANNED');
+      if (made.steps.length > 0)
+        setEffect(
+          await post<PayEffect>(
+            '/changes/effect',
+            made.steps.map((step) => step.change),
+          ),
+        );
     } catch (failure) {
       setError(failure);
       setPhase('IDLE');
@@ -115,6 +132,7 @@ export const Agent = () => {
     actAsAgent(true);
     try {
       const id = await latest.current.start(chosen.title, asked);
+      made.current = id;
       hands.current = createHands({
         go: (path) => void navigate(path),
         open: (change) => latest.current.edit(change),
@@ -145,6 +163,22 @@ export const Agent = () => {
     }
   };
 
+  /** Before going live nothing has changed, so throwing the draft away is the undo. */
+  const discard = async (): Promise<void> => {
+    if (!made.current) return;
+    try {
+      await api('DELETE', `/change-sets/${made.current}`);
+      made.current = null;
+      setSet(null);
+      setPlan(null);
+      setPhase('IDLE');
+      setAsked('');
+      toast('Thrown away. Nothing changed.');
+      await client.invalidateQueries();
+    } catch (failure) {
+      setError(failure);
+    }
+  };
   const decide = async (path: 'release' | 'undo'): Promise<void> => {
     if (!set) return;
     try {
@@ -224,6 +258,7 @@ export const Agent = () => {
             ) : null}
           </>
         ) : null}
+        {!set?.effect && effect && phase === 'PLANNED' ? <EffectNote effect={effect} /> : null}
         {set?.effect ? <EffectNote effect={set.effect} /> : null}
         {phase === 'LIVE' ? (
           <p>
@@ -270,6 +305,11 @@ export const Agent = () => {
           {phase === 'TESTED' && !set?.needsSecond ? (
             <button type="button" className="button main" onClick={() => void decide('release')}>
               Go live
+            </button>
+          ) : null}
+          {phase === 'TESTED' || phase === 'STOPPED' ? (
+            <button type="button" className="button" onClick={() => void discard()}>
+              Throw it all away
             </button>
           ) : null}
           {phase === 'LIVE' ? (

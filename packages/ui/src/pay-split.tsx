@@ -410,7 +410,10 @@ export const PaySplit = ({
                   An account in someone else’s name waits until we check who they are. Commission
                   can only be shared with people who may receive it.
                 </p>
-                <BankFields holder={person.name} />
+                <BankFields
+                  holder={person.name}
+                  readPath={path === '/me' ? '/me/read-check' : '/read-check'}
+                />
               </FormDrawer>
             ) : null}
             {open === 'split' ? (

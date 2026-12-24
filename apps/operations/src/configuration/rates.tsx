@@ -256,15 +256,15 @@ const ScheduleField = ({ file }: { readonly file: (file: File) => void }) => (
     Add a rate schedule
     <input
       type="file"
-      accept=".csv,.tsv,.txt"
+      accept=".csv,.tsv,.txt,.pdf,.png,.jpg,.jpeg"
       onChange={(event) => {
         const [chosen] = event.target.files ?? [];
         if (chosen) file(chosen);
       }}
     />
     <small>
-      CSV with the columns plan, level, year and rate. State, product, age, face amount and from are
-      optional. Write ages like 18-45 or 66+.
+      A CSV, or a PDF or photo of the table, with the columns plan, level, year and rate. State,
+      product, age, face amount and from are optional. Write ages like 18-45 or 66+.
     </small>
   </label>
 );

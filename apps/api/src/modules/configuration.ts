@@ -231,7 +231,9 @@ const measureEffect = async (
       perMonth: '0.00',
       biggest: [],
       correctsPast: false,
-      note: 'This changes no pay. Every step was applied in a rehearsal without a problem.',
+      note: changes.some((change) => TOUCHES_PAY.has(change.type))
+        ? 'Pay already worked out stays the same. New business can pay differently. Every step was applied in a rehearsal without a problem.'
+        : 'This changes no pay. Every step was applied in a rehearsal without a problem.',
     };
   }
   const after = startsLater ? changes.reduce(projectTerms, before) : await loadTerms(ctx);
@@ -283,8 +285,8 @@ const summarize = async (
 };
 
 /** UX-08: what one change would do, before it is even added. Nothing is kept. */
-export const effectOf = (ctx: Ctx, change: Change): Promise<Effect> =>
-  rehearse(ctx, () => measureEffect(ctx, [change], affectsPayFrom(change)));
+export const effectOf = (ctx: Ctx, changes: readonly Change[]): Promise<Effect> =>
+  rehearse(ctx, () => measureEffect(ctx, changes, firstPayDate(changes)));
 
 /** The same for new contract terms: the last three months, as if they had applied then. */
 export const contractEffect = (
@@ -368,18 +370,35 @@ export const releaseChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet>
 };
 
 /** AGT-12: puts every setting back, newest first, and posts the reverse of any corrections. */
+const touched = (undo: Undo): string[] => [
+  ...undo.created.map(({ table, id }) => `${table}:${id}`),
+  ...undo.restored.map(({ table, key }) => `${table}:${String(Object.values(key)[0])}`),
+];
+
 export const undoChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet> => {
   const row = await load(ctx, id);
   if (row.status !== 'LIVE' || !row.undo) throw conflict('Only a live change can be undone.');
-  const [newer] = await ctx.tx.query<{ number: number }>(
-    "SELECT number::int FROM change_set WHERE status = 'LIVE' AND released_at > $1 LIMIT 1",
+  const later = await ctx.tx.query<{ number: number; undo: Undo[] | null }>(
+    "SELECT number::int, undo FROM change_set WHERE status = 'LIVE' AND released_at > $1 ORDER BY released_at DESC",
     [row.releasedAt],
   );
+  // Only a newer change to the same records is in the way. Others keep working.
+  const mine = new Set(row.undo.flatMap(touched));
+  const newer = later.find(({ undo }) =>
+    (undo ?? []).flatMap(touched).some((key) => mine.has(key)),
+  );
   if (newer) {
-    throw conflict(`Change set ${newer.number} went live after this one. Undo that first.`);
+    throw conflict(
+      `Change set ${newer.number} changed the same settings after this one. Undo that first.`,
+    );
   }
   const before = await loadTerms(ctx);
-  for (const step of [...row.undo].reverse()) await revertChange(ctx, step);
+  for (const step of [...row.undo].reverse())
+    await revertChange(ctx, step).catch((failure: unknown) => {
+      if ((failure as { code?: string }).code === '23503')
+        throw conflict('Something newer uses what this change added. Take that away first.');
+      throw failure;
+    });
   const from = firstPayDate(row.changes);
   if (from !== null && from <= ctx.today)
     await recalculate(ctx, from, before, `Undo of change set ${row.number}`);

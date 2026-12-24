@@ -110,6 +110,12 @@ interface RouteOptions<P extends z.ZodType, Q extends z.ZodType, B extends z.Zod
     },
     reply: FastifyReply,
   ) => Promise<R>;
+  /** Slow work, such as a language model, that must not hold the transaction open. */
+  readonly after?: (
+    value: R,
+    body: z.output<B>,
+    run: <T>(work: (ctx: Ctx) => Promise<T>) => Promise<T>,
+  ) => Promise<unknown>;
 }
 
 export type DefineRoute = <
@@ -141,7 +147,10 @@ export const routesFor =
           body: parse(options.body ?? (anything as never), request.body),
         };
         const value = await withCtx(services, request, (ctx) => options.handle(ctx, input, reply));
-        return value ?? { ok: true };
+        const later = await options.after?.(value, input.body, (work) =>
+          withCtx(services, request, work),
+        );
+        return later ?? value ?? { ok: true };
       },
     });
   };

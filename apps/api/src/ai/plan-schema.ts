@@ -10,6 +10,14 @@ const moveByName = z.object({
   effectiveFrom: z.string(),
 });
 
+const assignByName = z.object({
+  type: z.literal('ASSIGN_PLAN'),
+  partyName: z.string().min(2),
+  productLine: z.enum(['PC', 'LIFE', 'ANNUITY', 'GROUP']),
+  planCode: z.string().min(1),
+  effectiveFrom: z.string(),
+});
+
 const [
   setRate,
   createPlan,
@@ -20,6 +28,8 @@ const [
   ,
   setEntity,
   createProduct,
+  setPlan,
+  setProduct,
 ] = changeSchema.options;
 
 export const draftChangeSchema = z.discriminatedUnion('type', [
@@ -31,7 +41,10 @@ export const draftChangeSchema = z.discriminatedUnion('type', [
   createIncentive,
   setEntity,
   createProduct,
+  setPlan,
+  setProduct,
   moveByName,
+  assignByName,
 ]);
 
 export const draftPlanSchema = z.object({

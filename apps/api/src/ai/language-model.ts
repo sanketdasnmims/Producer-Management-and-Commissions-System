@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 
 export interface ModelDocument {
-  readonly mediaType: 'application/pdf';
+  readonly mediaType: 'application/pdf' | 'image/png' | 'image/jpeg';
   readonly base64: string;
 }
 
@@ -38,7 +38,19 @@ export const anthropicModel = (apiKey: string, model: string): LanguageModel => 
           {
             role: 'user',
             content: [
-              ...(document
+              ...(document && document.mediaType !== 'application/pdf'
+                ? [
+                    {
+                      type: 'image' as const,
+                      source: {
+                        type: 'base64' as const,
+                        media_type: document.mediaType,
+                        data: document.base64,
+                      },
+                    },
+                  ]
+                : []),
+              ...(document?.mediaType === 'application/pdf'
                 ? [
                     {
                       type: 'document' as const,

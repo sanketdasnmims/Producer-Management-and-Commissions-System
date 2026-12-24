@@ -16,8 +16,10 @@ import {
   showDate,
   useAct,
   authorityName,
+  ReadingFields,
+  readValues,
 } from '@pmc/ui';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { BulkDrawer } from './filings.js';
 
@@ -224,14 +226,22 @@ const ReviewDrawer = ({
   readonly close: () => void;
 }) => {
   const act = useAct(close);
+  const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState('');
-  const [expiresOn, setExpiresOn] = useState(document.expiresOn ?? '');
-  const decide = (accept: boolean): void =>
+  const { reading } = document;
+  const decide = (accept: boolean): void => {
+    const typed = new FormData(form.current ?? undefined);
     act.mutate({
       path: `/documents/${document.id}/review`,
       said: accept ? 'Document accepted' : 'Document turned down',
-      body: { accept, ...(reason ? { reason } : {}), expiresOn: expiresOn || null },
+      body: {
+        accept,
+        ...(reason ? { reason } : {}),
+        expiresOn: String(typed.get('expiresOn') ?? '') || null,
+        ...(reading ? { values: readValues(reading, typed) } : {}),
+      },
     });
+  };
   return (
     <Drawer title={DOCUMENT_NAMES[document.kind] ?? document.kind} close={close}>
       <p>
@@ -250,14 +260,26 @@ const ReviewDrawer = ({
       </div>
       {document.reason ? <p className="note debit">{document.reason}</p> : null}
       {document.status === 'WAITING' && document.canOpen ? (
-        <>
-          <Field label="Ends on" hint="Leave empty if it does not end.">
-            <input
-              type="date"
-              value={expiresOn}
-              onChange={(event) => setExpiresOn(event.target.value)}
-            />
-          </Field>
+        <form ref={form} className="stack" onSubmit={(event) => event.preventDefault()}>
+          {reading ? (
+            <>
+              <h3>What it says</h3>
+              {reading.checkedBy ? (
+                <p className="quiet small">Checked by {reading.checkedBy}.</p>
+              ) : null}
+              {reading.read ? null : (
+                <p className="note hold">
+                  It could not be read automatically. Open it and type what it says.
+                </p>
+              )}
+              <ReadingFields reading={reading} />
+            </>
+          ) : null}
+          {reading ? null : (
+            <Field label="Ends on" hint="Leave empty if it does not end.">
+              <input type="date" name="expiresOn" defaultValue={document.expiresOn ?? ''} />
+            </Field>
+          )}
           <Field label="Reason, if you turn it down" hint="The producer sees this.">
             <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
           </Field>
@@ -280,7 +302,7 @@ const ReviewDrawer = ({
               Turn down
             </button>
           </div>
-        </>
+        </form>
       ) : null}
     </Drawer>
   );

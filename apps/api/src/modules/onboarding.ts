@@ -1292,14 +1292,6 @@ export const attachCertificate = async (
   });
 };
 
-/** Kept with the file, so what is typed can be compared with what the certificate said. */
-export const keepReading = async (ctx: Ctx, documentId: string, reading: object): Promise<void> => {
-  await ctx.tx.query('UPDATE document SET reading = $2 WHERE id = $1', [
-    documentId,
-    JSON.stringify(reading),
-  ]);
-};
-
 /** FIX-04: any yes goes to a person, with the applicant's own explanation. */
 const saveDisclosures = async (
   ctx: Ctx,
@@ -1686,17 +1678,24 @@ export const addTraining = async (
   ctx: Ctx,
   ports: Ports,
   partyId: string,
-  record: { readonly course: string; readonly provider: string; readonly completedOn: string },
+  /** Null when the course is already on file and has just been verified. */
+  record: {
+    readonly course: string;
+    readonly provider: string;
+    readonly completedOn: string;
+  } | null,
 ): Promise<void> => {
-  await ctx.tx.query(
-    `INSERT INTO training_record (party_id, course, provider, completed_on, verified) VALUES ($1, $2, $3, $4, true)`,
-    [partyId, record.course, record.provider, record.completedOn],
-  );
-  await audit(ctx, {
-    action: 'TRAINING_ADDED',
-    subject: ['party', partyId],
-    summary: `${record.course}, ${record.provider}, completed ${formatDate(record.completedOn)}`,
-  });
+  if (record) {
+    await ctx.tx.query(
+      `INSERT INTO training_record (party_id, course, provider, completed_on, verified) VALUES ($1, $2, $3, $4, true)`,
+      [partyId, record.course, record.provider, record.completedOn],
+    );
+    await audit(ctx, {
+      action: 'TRAINING_ADDED',
+      subject: ['party', partyId],
+      summary: `${record.course}, ${record.provider || 'provider not given'}, completed ${formatDate(record.completedOn)}`,
+    });
+  }
   await advanceCase(ctx, ports, partyId);
   await retryHeldFor(ctx, partyId);
 };

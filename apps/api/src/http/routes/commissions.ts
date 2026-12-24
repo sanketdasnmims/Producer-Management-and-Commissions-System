@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { readSale } from '../../ai/read-sale.js';
 import {
   askRecovery,
   decideRecovery,
@@ -9,6 +10,7 @@ import {
   replayLine,
   retryHeld,
 } from '../../modules/commissions.js';
+import { audit } from '../../modules/context.js';
 import { getDispute, listDisputes, resolveDispute } from '../../modules/disputes.js';
 import {
   askException,
@@ -28,6 +30,7 @@ import {
   prepareRun,
 } from '../../modules/runs.js';
 import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
+import { loadPlans } from '../../modules/terms.js';
 import { previewTransfer, transferBook } from '../../modules/transfers.js';
 import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
@@ -40,6 +43,7 @@ import {
   productLine,
   reason,
   state,
+  upload,
 } from '../schemas.js';
 
 const eventBase = {
@@ -118,10 +122,35 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
         ...(query.partyId ? { partyIds: [query.partyId] } : {}),
       }),
   });
+  /** FIX-32: offers who sold it and in what shares. Nothing is saved until a person records it. */
+  route('POST', '/api/policies/read-contract', {
+    for: 'OPERATIONS',
+    body: upload,
+    handle: async (ctx) => ({
+      parties: await ctx.tx.query<{ id: string; name: string; npn: string | null }>(
+        `SELECT id, name, npn FROM party WHERE status <> 'PROSPECT'`,
+      ),
+      plans: await loadPlans(ctx),
+      products: await ctx.tx.query<{ code: string; name: string }>(
+        'SELECT code, name FROM product',
+      ),
+    }),
+    after: (known, body) => readSale(body, { ...known, today: services.today() }, services.model),
+  });
   route('POST', '/api/policies', {
     for: 'OPERATIONS',
-    body: policySchema,
-    handle: async (ctx, { body }) => ({ id: await recordPolicy(ctx, services.ports, body) }),
+    body: policySchema.extend({ contract: z.string().trim().max(200).optional() }),
+    handle: async (ctx, { body: { contract, ...policy } }) => {
+      const id = await recordPolicy(ctx, services.ports, policy);
+      if (contract)
+        await audit(ctx, {
+          action: 'SHARES_CONFIRMED',
+          subject: ['policy', id],
+          summary: `Sellers and shares of ${policy.number} read from ${contract} and confirmed`,
+          after: { sellers: policy.sellers },
+        });
+      return { id };
+    },
   });
   route('POST', '/api/events', {
     for: 'OPERATIONS',

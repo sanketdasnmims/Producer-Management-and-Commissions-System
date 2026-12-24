@@ -1,6 +1,7 @@
 import type { IsoDate } from '@pmc/domain';
 import { conflict, forbidden, invalid, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
+import type { KeptReading } from './document-reading.js';
 import { type Ctx, audit, isOperations, seesSensitive } from './context.js';
 import { sendMessage } from './messages.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
@@ -33,14 +34,19 @@ export interface StoredDocument {
   readonly reviewedBy: string | null;
   /** False when this person may know the file exists but may not open it (ONB-17). */
   readonly canOpen: boolean;
+  /** What was read from it. Null when nothing was, or when this person may not open it. */
+  readonly reading: KeptReading | null;
 }
 
 const DOCUMENT = `SELECT d.id, d.party_id AS "partyId", p.name AS "partyName", d.kind, d.name, d.size,
     d.sensitive, d.status, d.reason, d.expires_on AS "expiresOn", d.uploaded_by AS "uploadedBy",
-    d.uploaded_at::text AS "uploadedAt", d.reviewed_by AS "reviewedBy"
+    d.uploaded_at::text AS "uploadedAt", d.reviewed_by AS "reviewedBy", d.reading
   FROM document d JOIN party p ON p.id = d.party_id`;
 
-const mayOpen = (ctx: Ctx, document: { partyId: string; kind: string; sensitive: boolean }) =>
+export const mayOpen = (
+  ctx: Ctx,
+  document: { partyId: string; kind: string; sensitive: boolean },
+) =>
   isOperations(ctx)
     ? !document.sensitive || seesSensitive(ctx)
     : // A producer reads their own files, but never what a background check found.
@@ -58,7 +64,10 @@ export const listDocuments = async (
     [filter.partyId ?? null, filter.waiting ?? false],
   );
   return rows
-    .map((row) => ({ ...row, canOpen: mayOpen(ctx, row) }))
+    .map((row) => {
+      const canOpen = mayOpen(ctx, row);
+      return { ...row, canOpen, reading: canOpen ? row.reading : null };
+    })
     .filter((row) => isOperations(ctx) || row.canOpen);
 };
 
@@ -135,7 +144,7 @@ export const addDocument = async (
   return row.id;
 };
 
-const findDocument = async (ctx: Ctx, id: string): Promise<StoredDocument> => {
+export const findDocument = async (ctx: Ctx, id: string): Promise<StoredDocument> => {
   const [row] = await ctx.tx.query<StoredDocument>(`${DOCUMENT} WHERE d.id = $1`, [id]);
   // Someone else's file is reported as missing, so its existence is not given away.
   if (!row || (!isOperations(ctx) && row.partyId !== ctx.actor.partyId))

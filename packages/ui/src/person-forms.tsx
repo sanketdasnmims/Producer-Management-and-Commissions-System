@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { api } from './api.js';
+import { Fragment, useState } from 'react';
+import { api, post } from './api.js';
+import { CheckReader, type DocumentReading } from './documents.js';
 import { FormDrawer } from './forms.js';
 import type { Producer } from './types.js';
 import { Field, Load } from './ui.js';
@@ -99,46 +100,61 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
   </FormDrawer>
 );
 
-export const BankFields = ({ holder }: { readonly holder: string }) => (
-  <>
-    <Field label="Name on the account">
-      <input name="holder" required minLength={2} defaultValue={holder} />
-    </Field>
-    <div className="form-grid">
-      <Field label="Bank">
-        <input name="bankName" required minLength={2} />
-      </Field>
-      <Field label="Type">
-        <select name="accountType">
-          <option value="CHECKING">Checking</option>
-          <option value="SAVINGS">Savings</option>
-        </select>
-      </Field>
-    </div>
-    <div className="form-grid">
-      <Field label="Routing number">
-        <input
-          name="routing"
-          inputMode="numeric"
-          autoComplete="off"
-          pattern="\d{9}"
-          title="9 digits"
-          required
-        />
-      </Field>
-      <Field label="Account number">
-        <input
-          name="account"
-          inputMode="numeric"
-          autoComplete="off"
-          pattern="\d{4,17}"
-          title="4 to 17 digits"
-          required
-        />
-      </Field>
-    </div>
-  </>
-);
+export const BankFields = ({
+  holder,
+  readPath,
+}: {
+  readonly holder: string;
+  /** Where a voided check is read, to fill these in. */
+  readonly readPath: string;
+}) => {
+  const [read, setRead] = useState<Readonly<Record<string, string>>>({});
+  return (
+    <>
+      <CheckReader read={(file) => post<DocumentReading>(readPath, file)} found={setRead} />
+      <Fragment key={JSON.stringify(read)}>
+        <Field label="Name on the account">
+          <input name="holder" required minLength={2} defaultValue={read.holder ?? holder} />
+        </Field>
+        <div className="form-grid">
+          <Field label="Bank">
+            <input name="bankName" required minLength={2} defaultValue={read.bankName} />
+          </Field>
+          <Field label="Type">
+            <select name="accountType">
+              <option value="CHECKING">Checking</option>
+              <option value="SAVINGS">Savings</option>
+            </select>
+          </Field>
+        </div>
+        <div className="form-grid">
+          <Field label="Routing number">
+            <input
+              name="routing"
+              defaultValue={read.routing}
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="\d{9}"
+              title="9 digits"
+              required
+            />
+          </Field>
+          <Field label="Account number">
+            <input
+              name="account"
+              defaultValue={read.account}
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="\d{4,17}"
+              title="4 to 17 digits"
+              required
+            />
+          </Field>
+        </div>
+      </Fragment>
+    </>
+  );
+};
 
 /** BNK-1: the numbers go straight to the payment provider. The app keeps the last four digits. */
 export const BankDrawer = ({ path, person, close }: Props) => (
@@ -160,7 +176,7 @@ export const BankDrawer = ({ path, person, close }: Props) => (
     <p className="note hold">
       Only the last four digits are kept here. In the demo, do not enter a real account.
     </p>
-    <BankFields holder={person.name} />
+    <BankFields holder={person.name} readPath={path === '/me' ? '/me/read-check' : '/read-check'} />
     <Load<{ amount: string; date: string; heldUntil: string }> path={`${path}/bank-effect`}>
       {(effect) => (
         <p className="note accent">

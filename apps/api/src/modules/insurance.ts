@@ -1,5 +1,6 @@
 import { type IsoDate, dec, formatDate, formatMoney } from '@pmc/domain';
-import type { InsuranceReading, Reading } from '../ai/documents.js';
+import type { ReadField } from '../ai/read-document.js';
+import type { KeptReading } from './document-reading.js';
 import { conflict, invalid, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
 import { retryHeldFor } from './commissions.js';
@@ -17,7 +18,7 @@ export interface Cover {
 
 interface Certificate {
   readonly id: string;
-  readonly reading: Reading<InsuranceReading> | null;
+  readonly reading: KeptReading | null;
 }
 
 const certificateFor = async (ctx: Ctx, partyId: string): Promise<Certificate | undefined> => {
@@ -38,8 +39,10 @@ const same = (a: string, b: string): boolean => {
 export const doubtsAbout = (cover: Cover, certificate: Certificate | undefined): string[] => {
   if (!certificate) return ['No certificate was added.'];
   const { reading } = certificate;
-  if (!reading) return ['The certificate could not be read automatically.'];
-  const { carrier, limit, expiresOn } = reading.result;
+  if (!reading?.read) return ['The certificate could not be read automatically.'];
+  const read = (name: string): ReadField =>
+    reading.result[name] ?? { value: null, confidence: 0, quote: '' };
+  const [carrier, limit, expiresOn] = [read('carrier'), read('limit'), read('expiresOn')];
   const doubts = [...reading.warnings];
   if (carrier.value && !same(carrier.value, cover.carrier))
     doubts.push(`Insurer typed as ${cover.carrier}, but the certificate says ${carrier.value}.`);

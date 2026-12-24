@@ -27,8 +27,6 @@ export interface AgentPlan {
 
 interface AgentSetup extends Setup {
   readonly parties: readonly { readonly id: string; readonly name: string }[];
-  readonly products: readonly { readonly code: string; readonly name: string }[];
-  readonly names: Readonly<Record<string, string>>;
 }
 
 /** Read in its own short transaction, so no lock is held while the model thinks. */
@@ -41,13 +39,27 @@ export const loadAgentSetup = async (ctx: Ctx): Promise<AgentSetup> => {
     parties: await ctx.tx.query('SELECT id, name FROM party WHERE status <> $1 ORDER BY name', [
       'PROSPECT',
     ]),
-    products: await ctx.tx.query('SELECT code, name FROM product ORDER BY code'),
+    products: await ctx.tx.query(
+      'SELECT code, name, product_line AS "productLine" FROM product ORDER BY code',
+    ),
+    levels: (
+      await ctx.tx.query<{ level: string }>(
+        `SELECT DISTINCT level FROM (SELECT level FROM contract UNION SELECT level FROM commission_rate
+           UNION SELECT code FROM level) l WHERE level <> '' ORDER BY level`,
+      )
+    ).map((row) => row.level),
+    stateRules: await ctx.tx.query(
+      `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays" FROM state_rule`,
+    ),
   };
 };
 
 const INSTRUCTIONS = `You turn an insurance administrator's request into configuration changes for a producer and commission system.
 Use only the change types in the tool. Use only plan codes, levels, products and producer names from the setup.
 If the request leaves out something you cannot infer, return a question and no change for that part.
+A new plan needs its name and whether it pays on written or collected premium. Add its rates as SET_RATE steps after it.
+A bonus program needs its dates, what to reach and what it pays.
+For a state rule, keep the current days to file unless the request gives new ones.
 When no start date is given, use the first day of next month. Dates are YYYY-MM-DD.
 For "raise by N points", add N to the current value in the setup for each matching row.
 Never plan payments, bank details, access rights or changes to history. List those under "refused".
@@ -64,6 +76,8 @@ export const draftPlan = async (
     plans: setup.plans,
     openRates: setup.rates.filter((row) => row.effectiveTo === null),
     products: setup.products,
+    levels: setup.levels.map((code) => ({ code, name: setup.names[code] ?? code })),
+    stateRules: setup.stateRules,
     producers: setup.parties.map((party) => party.name),
     parameters: Object.fromEntries(
       Object.entries(PARAMETERS).map(([key, { label, unit }]) => [key, `${label} (${unit})`]),
@@ -131,6 +145,12 @@ export const finishPlan = (
   const questions = [...draft.questions];
   const steps: AgentStep[] = [];
   const resolve = (change: DraftChange): unknown => {
+    if (change.type === 'ASSIGN_PLAN') {
+      const party = resolveName(change.partyName, setup);
+      if (typeof party !== 'string') return { ...change, partyId: party.id, partyName: party.name };
+      questions.push(party);
+      return null;
+    }
     if (change.type !== 'MOVE_PRODUCER') return change;
     const party = resolveName(change.partyName, setup);
     const upline = resolveName(change.uplineName, setup);
@@ -144,6 +164,19 @@ export const finishPlan = (
       uplineName: upline.name,
     };
   };
+  // A plan made by an earlier step can be used by a later one.
+  const plans = new Set([
+    ...setup.plans.map((plan) => plan.code),
+    ...draft.changes.flatMap((change) => (change.type === 'CREATE_PLAN' ? [change.code] : [])),
+  ]);
+  const names = {
+    ...setup.names,
+    ...Object.fromEntries(
+      draft.changes.flatMap((change) =>
+        change.type === 'CREATE_PLAN' ? [[change.code, change.name] as const] : [],
+      ),
+    ),
+  };
   for (const drafted of draft.changes) {
     const resolved = resolve(drafted);
     if (resolved === null) continue;
@@ -151,14 +184,18 @@ export const finishPlan = (
     if (!change.success) {
       questions.push(change.error.issues[0]?.message ?? 'One step was not complete.');
     } else if (
-      change.data.type === 'SET_RATE' &&
-      !setup.plans.some((plan) => 'planCode' in change.data && plan.code === change.data.planCode)
+      change.data.type === 'CREATE_PLAN' &&
+      setup.plans.some((plan) => 'code' in change.data && plan.code === change.data.code)
     ) {
+      questions.push(
+        `There is already a plan called ${change.data.name}. What should it be called?`,
+      );
+    } else if ('planCode' in change.data && !plans.has(change.data.planCode)) {
       questions.push(`There is no plan called ${change.data.planCode}. Which plan did you mean?`);
     } else {
       steps.push({
         change: change.data,
-        say: describeChange(change.data, setup.names),
+        say: describeChange(change.data, names),
         ...place(change.data),
       });
     }

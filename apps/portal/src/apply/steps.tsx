@@ -1,5 +1,7 @@
 import {
+  CheckReader,
   CheckedForm,
+  type DocumentReading,
   Field,
   FieldProblem,
   LINE_NAMES,
@@ -11,7 +13,13 @@ import {
 } from '@pmc/ui';
 import type { ProductLine } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useRef, useState } from 'react';
+import {
+  Fragment,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from 'react';
 import { type Application, type Carrier, LINES_FOR, type Step } from './types.js';
 
 export interface StepProps {
@@ -509,37 +517,36 @@ const Consent = (props: StepProps) => {
   );
 };
 
-interface Reading {
-  readonly read: boolean;
-  readonly result: Record<
-    'carrier' | 'limit' | 'expiresOn',
-    { readonly value: string | null; readonly quote: string }
-  >;
-  readonly confirm: string[];
-  readonly warnings: string[];
-}
-
-const Cover = (props: StepProps) => {
-  const { slug, view } = props;
-  const { answer, headers } = useApplication(props);
-  const read = useMutation({
-    mutationFn: async (file: File) =>
-      api<Reading>(
+/** Reads a file as soon as it is chosen. It is kept with the application either way. */
+const useReader = (
+  { slug, token }: Pick<StepProps, 'slug' | 'token'>,
+  kind: 'INSURANCE' | 'W9' | 'TRAINING' | 'VOIDED_CHECK',
+) =>
+  useMutation({
+    mutationFn: async (file: File | Awaited<ReturnType<typeof readUpload>>) =>
+      api<DocumentReading>(
         'POST',
         `/public/${slug}/application/read-certificate`,
-        await readUpload(file),
-        headers,
+        { ...(file instanceof File ? await readUpload(file) : file), kind },
+        { 'x-application-token': token },
       ),
   });
+
+const hintFor = (reading: DocumentReading | undefined, name: string): string | undefined =>
+  !reading?.read
+    ? undefined
+    : reading.confirm.includes(name)
+      ? 'Please check this one.'
+      : `Read from: ${reading.result[name]?.quote ?? ''}`;
+
+const Cover = (props: StepProps) => {
+  const { view } = props;
+  const { answer } = useApplication(props);
+  const read = useReader(props, 'INSURANCE');
   const reading = read.data;
-  const value = (key: keyof Reading['result']): string =>
-    reading ? (reading.result[key].value ?? '') : (view.cover?.[key] ?? '');
-  const hint = (key: keyof Reading['result']): string | undefined =>
-    !reading?.read
-      ? undefined
-      : reading.confirm.includes(key)
-        ? 'Please check this one.'
-        : `Read from: ${reading.result[key].quote}`;
+  const value = (key: 'carrier' | 'limit' | 'expiresOn'): string =>
+    reading ? (reading.result[key]?.value ?? '') : (view.cover?.[key] ?? '');
+  const hint = (key: string): string | undefined => hintFor(reading, key);
   return (
     <div className="stack">
       <Field
@@ -607,15 +614,16 @@ const Cover = (props: StepProps) => {
 };
 
 const TaxForm = (props: StepProps) => {
-  const { step, next } = props;
-  const { upload } = useApplication(props);
+  const { step, next, view } = props;
+  const client = useQueryClient();
+  const read = useReader(props, 'W9');
   const done = step.state === 'DONE';
+  const reading = read.data;
+  const named = [reading?.result.name?.value, reading?.result.businessName?.value].filter(Boolean);
   return (
     <CheckedForm
-      submit={(form) => {
-        const file = chosen(form, 'file');
-        if (file) upload.mutate({ file, kind: 'W9' }, { onSuccess: next });
-        else next();
+      submit={() => {
+        void client.invalidateQueries({ queryKey: ['application'] }).then(next);
       }}
     >
       <p>
@@ -627,16 +635,51 @@ const TaxForm = (props: StepProps) => {
         name="file"
         hint="A PDF or a photo."
       >
-        <input type="file" name="file" accept={FILES} required={!done} title="Choose a file." />
+        <input
+          type="file"
+          name="file"
+          accept={FILES}
+          required={!done && !reading}
+          title="Choose a file."
+          onChange={(event) => {
+            const [file] = event.target.files ?? [];
+            if (file) read.mutate(file);
+          }}
+        />
       </Field>
-      <Save busy={upload.isPending} error={upload.error} label={done ? 'Continue' : undefined} />
+      {read.isPending ? <p role="status">Reading your W-9</p> : null}
+      {reading ? (
+        <div role="status" className={reading.doubts?.length ? 'note hold' : 'note'}>
+          {reading.read ? (
+            <>
+              <p>
+                We read the name {named.join(', ') || '(not found)'} and a tax number{' '}
+                {reading.result.taxId?.value ?? '(not found)'}. If this is wrong, choose another
+                file.
+              </p>
+              {reading.doubts?.length ? (
+                <p>This does not match {view.name}. A person checks it.</p>
+              ) : null}
+            </>
+          ) : (
+            <p>Your file is saved. We could not read it, so a person will.</p>
+          )}
+        </div>
+      ) : null}
+      <Save
+        busy={read.isPending}
+        error={read.error}
+        label={done || reading ? 'Continue' : undefined}
+      />
     </CheckedForm>
   );
 };
 
 const Training = (props: StepProps) => {
   const { step, view } = props;
-  const { answer, upload } = useApplication(props);
+  const { answer } = useApplication(props);
+  const read = useReader(props, 'TRAINING');
+  const reading = read.data;
   const done = (
     <ul className="rows">
       {view.training.map((item) => (
@@ -670,40 +713,73 @@ const Training = (props: StepProps) => {
     : view.training.map((item) => item.course);
   return (
     <CheckedForm
-      submit={(form) => {
-        const file = chosen(form, 'file');
-        void (async () => {
-          if (file) await upload.mutateAsync({ file, kind: 'TRAINING' });
-          answer.mutate({
-            step: 'training',
-            course: text(form, 'course'),
-            provider: text(form, 'provider'),
-            completedOn: text(form, 'completedOn'),
-          });
-        })().catch(() => undefined);
-      }}
+      submit={(form) =>
+        answer.mutate({
+          step: 'training',
+          course: text(form, 'course'),
+          provider: text(form, 'provider'),
+          completedOn: text(form, 'completedOn'),
+        })
+      }
     >
       {view.training.length > 0 ? done : null}
       <p>{step.detail} We check it with the provider before it counts.</p>
-      <Field label="Course">
-        <select name="course">
-          {courses.map((course) => (
-            <option key={course}>{course}</option>
-          ))}
-        </select>
+      <Field label="Certificate" name="file" hint="A PDF or a photo. We read what we can.">
+        <input
+          type="file"
+          name="file"
+          accept={FILES}
+          required
+          title="Choose a file."
+          onChange={(event) => {
+            const [file] = event.target.files ?? [];
+            if (file) read.mutate(file);
+          }}
+        />
       </Field>
-      <div className="form-grid">
-        <Field label="Provider" name="provider">
-          <input name="provider" required minLength={2} />
+      {read.isPending ? <p role="status">Reading your certificate</p> : null}
+      {reading ? (
+        <p role="status" className={reading.doubts?.length ? 'note hold' : 'note'}>
+          {reading.doubts?.length
+            ? reading.doubts.join(' ')
+            : reading.read
+              ? 'Check what we read below.'
+              : 'Your file is saved. We could not read it, so type the details.'}
+        </p>
+      ) : null}
+      <Fragment key={JSON.stringify(reading ?? null)}>
+        <Field label="Course" hint={hintFor(reading, 'course')}>
+          <select
+            name="course"
+            defaultValue={courses.find(
+              (course) => course.toLowerCase() === reading?.result.course?.value?.toLowerCase(),
+            )}
+          >
+            {courses.map((course) => (
+              <option key={course}>{course}</option>
+            ))}
+          </select>
         </Field>
-        <Field label="Completed on" name="completedOn">
-          <input name="completedOn" type="date" required />
-        </Field>
-      </div>
-      <Field label="Certificate" name="file" hint="A PDF or a photo.">
-        <input type="file" name="file" accept={FILES} required title="Choose a file." />
-      </Field>
-      <Save busy={answer.isPending || upload.isPending} error={upload.error ?? answer.error} />
+        <div className="form-grid">
+          <Field label="Provider" name="provider" hint={hintFor(reading, 'provider')}>
+            <input
+              name="provider"
+              required
+              minLength={2}
+              defaultValue={reading?.result.provider?.value ?? ''}
+            />
+          </Field>
+          <Field label="Completed on" name="completedOn" hint={hintFor(reading, 'completedOn')}>
+            <input
+              name="completedOn"
+              type="date"
+              required
+              defaultValue={reading?.result.completedOn?.value ?? ''}
+            />
+          </Field>
+        </div>
+      </Fragment>
+      <Save busy={answer.isPending || read.isPending} error={read.error ?? answer.error} />
       <button type="button" className="button" onClick={props.next}>
         I have not done it yet
       </button>
@@ -714,6 +790,8 @@ const Training = (props: StepProps) => {
 const Payment = (props: StepProps) => {
   const { view, step, next, carrier } = props;
   const { answer } = useApplication(props);
+  const reader = useReader(props, 'VOIDED_CHECK');
+  const [read, setRead] = useState<Readonly<Record<string, string>>>({});
   return (
     <CheckedForm submit={(form) => answer.mutate({ step: 'payment', ...Object.fromEntries(form) })}>
       <p>
@@ -724,42 +802,47 @@ const Payment = (props: StepProps) => {
       {carrier.tenant.usesSampleData ? (
         <p className="note hold">This is a demo. Do not enter a real account.</p>
       ) : null}
-      <Field label="Name on the account" name="holder">
-        <input name="holder" required minLength={2} defaultValue={view.name} />
-      </Field>
-      <div className="form-grid">
-        <Field label="Bank" name="bankName">
-          <input name="bankName" required minLength={2} />
+      <CheckReader read={(file) => reader.mutateAsync(file)} found={setRead} />
+      <Fragment key={JSON.stringify(read)}>
+        <Field label="Name on the account" name="holder">
+          <input name="holder" required minLength={2} defaultValue={read.holder ?? view.name} />
         </Field>
-        <Field label="Type">
-          <select name="accountType">
-            <option value="CHECKING">Checking</option>
-            <option value="SAVINGS">Savings</option>
-          </select>
-        </Field>
-      </div>
-      <div className="form-grid">
-        <Field label="Routing number" name="routing">
-          <input
-            name="routing"
-            inputMode="numeric"
-            autoComplete="off"
-            pattern="\d{9}"
-            title="A routing number has 9 digits."
-            required
-          />
-        </Field>
-        <Field label="Account number" name="account">
-          <input
-            name="account"
-            inputMode="numeric"
-            autoComplete="off"
-            pattern="\d{4,17}"
-            title="Use 4 to 17 digits."
-            required
-          />
-        </Field>
-      </div>
+        <div className="form-grid">
+          <Field label="Bank" name="bankName">
+            <input name="bankName" required minLength={2} defaultValue={read.bankName} />
+          </Field>
+          <Field label="Type">
+            <select name="accountType">
+              <option value="CHECKING">Checking</option>
+              <option value="SAVINGS">Savings</option>
+            </select>
+          </Field>
+        </div>
+        <div className="form-grid">
+          <Field label="Routing number" name="routing">
+            <input
+              name="routing"
+              defaultValue={read.routing}
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="\d{9}"
+              title="A routing number has 9 digits."
+              required
+            />
+          </Field>
+          <Field label="Account number" name="account">
+            <input
+              name="account"
+              defaultValue={read.account}
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="\d{4,17}"
+              title="Use 4 to 17 digits."
+              required
+            />
+          </Field>
+        </div>
+      </Fragment>
       <Save busy={answer.isPending} error={answer.error} />
       <button type="button" className="button" onClick={next}>
         {step.state === 'DONE' ? 'Keep it and continue' : 'Add it later'}

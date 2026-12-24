@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { readDocument } from '../../ai/read-document.js';
 import { csvRecords, toCsv } from '../../csv.js';
 import {
   bulkFile,
@@ -8,6 +9,7 @@ import {
   submitFiling,
   withdrawFiling,
 } from '../../modules/appointments.js';
+import { confirmReading, decideDocument, readAdded } from '../../modules/document-reading.js';
 import { listAdvances, listLines } from '../../modules/commissions.js';
 import type { Ctx } from '../../modules/context.js';
 import {
@@ -16,7 +18,6 @@ import {
   addDocument,
   listDocuments,
   openDocument,
-  reviewDocument,
 } from '../../modules/documents.js';
 import {
   applicationArrived,
@@ -79,6 +80,7 @@ import {
   syncMany,
   syncProducer,
 } from '../../modules/sync.js';
+import { loadParameters } from '../../modules/parameters.js';
 import { listWorkItems } from '../../modules/work-items.js';
 import { invalid } from '../errors.js';
 import { sendFile } from '../files.js';
@@ -103,6 +105,8 @@ const newDocument = upload.extend({
   kind: z.enum(kinds),
   expiresOn: date.nullable().default(null),
 });
+/** What a person confirmed, by the name of each field that was read. */
+const values = z.record(z.string().max(40), z.string().max(300));
 const subject = z.object({ type: z.enum(['party', 'policy', 'onboarding_case']), id: z.uuid() });
 
 const simulation: z.ZodType<Simulation> = z.discriminatedUnion('action', [
@@ -141,6 +145,16 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
   const route = routesFor(app, services);
   const { ports } = services;
   const ops = 'OPERATIONS' as const;
+  const readIt = async (
+    { id }: { readonly id: string },
+    file: z.output<typeof newDocument>,
+    run: <T>(work: (ctx: Ctx) => Promise<T>) => Promise<T>,
+  ) => ({
+    id,
+    reading:
+      (await readAdded({ ...file, id }, { run, model: services.model, today: services.today() }))
+        ?.kept ?? null,
+  });
 
   route('GET', '/api/home', { for: ops, handle: homeFigures });
   route('GET', '/api/search', {
@@ -315,7 +329,36 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
         contents: Buffer.from(body.base64, 'base64'),
       }),
     }),
+    after: readIt,
   });
+  route('POST', '/api/documents/:id/confirm', {
+    for: ops,
+    params: byId,
+    body: z.object({ values }),
+    handle: (ctx, { params, body }) => confirmReading(ctx, params.id, body.values),
+  });
+  route('POST', '/api/me/documents/:id/confirm', {
+    for: 'PRODUCER',
+    params: byId,
+    body: z.object({ values }),
+    handle: (ctx, { params, body }) => confirmReading(ctx, params.id, body.values),
+  });
+  /** Fills in a bank form from a voided check. The numbers go back to the person and are not kept. */
+  for (const [address, role] of [
+    ['/api/read-check', ops],
+    ['/api/me/read-check', 'PRODUCER'],
+  ] as const)
+    route('POST', address, {
+      for: role,
+      body: upload,
+      handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
+      after: (minimumConfidence, body) =>
+        readDocument('VOIDED_CHECK', body, {
+          model: services.model,
+          today: services.today(),
+          minimumConfidence,
+        }),
+    });
   route('POST', '/api/documents/:id/review', {
     for: ops,
     params: byId,
@@ -323,8 +366,9 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       accept: z.boolean(),
       reason: z.string().trim().max(500).optional(),
       expiresOn: date.nullable().optional(),
+      values: values.optional(),
     }),
-    handle: (ctx, { params, body }) => reviewDocument(ctx, ports, params.id, body),
+    handle: (ctx, { params, body }) => decideDocument(ctx, ports, params.id, body),
   });
   for (const [address, role] of [
     ['/api/documents/:id/file', ops],
@@ -589,6 +633,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
         contents: Buffer.from(body.base64, 'base64'),
       }),
     }),
+    after: readIt,
   });
   route('PUT', '/api/me/contact', {
     for: 'PRODUCER',
