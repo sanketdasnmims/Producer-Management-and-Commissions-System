@@ -12,6 +12,8 @@ export const PAGE_KEYS = [
   'contract',
   'documents',
   'team',
+  'progress',
+  'earnings',
   'questions',
   'details',
 ] as const;
@@ -137,6 +139,10 @@ export const portalSchema = z.object({
         'Licenses, details, consent, checks, cover and the W-9 cannot be hidden. No one can be cleared without them.',
       ),
   }),
+  /** FIX-44: whether producers see how they rank, and whether others' names show. */
+  progress: z
+    .object({ ranking: z.boolean(), names: z.boolean() })
+    .default({ ranking: true, names: false }),
   assistant: z.object({ enabled: z.boolean(), suggestions: z.array(label).max(6) }),
   support: z.object({
     email: z.union([z.literal(''), z.email('Use a full email address.')]),
@@ -171,6 +177,8 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
     { key: 'contract', label: 'My contract', visible: true },
     { key: 'documents', label: 'Documents', visible: true },
     { key: 'team', label: 'Team', visible: true },
+    { key: 'progress', label: 'My progress', visible: true },
+    { key: 'earnings', label: 'What will I earn?', visible: true },
     { key: 'questions', label: 'Questions', visible: true },
     { key: 'details', label: 'My details', visible: true },
   ],
@@ -252,6 +260,7 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
       step('signature', 'Contract signature', 'Read and sign your producer contract.'),
     ],
   },
+  progress: { ranking: true, names: false },
   assistant: {
     enabled: true,
     suggestions: [
@@ -300,6 +309,7 @@ const withMissingSteps = (saved: Steps): Steps => {
 const complete = (saved: PortalSettings): PortalSettings => ({
   ...saved,
   brand: { ...defaultPortal('').brand, ...saved.brand },
+  progress: { ...defaultPortal('').progress, ...saved.progress },
   onboarding: {
     ...saved.onboarding,
     // Older versions have no such list, whatever the type says.

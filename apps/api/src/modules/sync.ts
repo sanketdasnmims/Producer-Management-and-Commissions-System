@@ -6,7 +6,9 @@ import { retryHeldFor } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { finishEndings } from './ending.js';
 import { sendMessage, sendWaitingMessages } from './messages.js';
+import { listExpiries } from './expiries.js';
 import { payProgramsDue } from './incentives.js';
+import { sendDueReports } from './saved-reports.js';
 import { catchMissed } from './just-in-time.js';
 import { sendRegistryUpdates } from './person-record.js';
 import { lookUpAllTraining, screenWaiting, settleConditions } from './onboarding.js';
@@ -232,41 +234,6 @@ export const syncMany = async (
   return results;
 };
 
-export interface Expiry {
-  readonly kind: 'LICENSE' | 'APPOINTMENT' | 'INSURANCE' | 'DOCUMENT';
-  readonly partyId: string;
-  readonly partyName: string;
-  readonly state: string | null;
-  readonly detail: string;
-  readonly expiresOn: string;
-  readonly appointmentId: string | null;
-}
-
-/** LIC-10: everything that runs out soon. The window is the longest warning set in Limits. */
-export const listExpiries = async (
-  ctx: Ctx,
-  options: { readonly partyId?: string; readonly days?: number } = {},
-): Promise<Expiry[]> => {
-  const days = options.days ?? Math.max(...(await loadParameters(ctx)).license_warning_days);
-  return ctx.tx.query<Expiry>(
-    `SELECT x.kind, x.party_id AS "partyId", p.name AS "partyName", x.state, x.detail,
-            x.expires_on AS "expiresOn", x.appointment_id AS "appointmentId"
-     FROM (
-       SELECT 'LICENSE' AS kind, party_id, state, line_of_authority AS detail, expires_on, NULL::uuid AS appointment_id
-         FROM license WHERE status = 'ACTIVE'
-       UNION ALL SELECT 'APPOINTMENT', party_id, state, line_of_authority, renews_on, id
-         FROM appointment WHERE status = 'ACTIVE' AND renews_on IS NOT NULL
-       UNION ALL SELECT 'INSURANCE', party_id, NULL, detail, expires_on, NULL
-         FROM credential_check WHERE kind = 'INSURANCE' AND expires_on IS NOT NULL
-       UNION ALL SELECT 'DOCUMENT', party_id, NULL, name, expires_on, NULL
-         FROM document WHERE status = 'ACCEPTED' AND kind <> 'INSURANCE' AND expires_on IS NOT NULL
-     ) x JOIN party p ON p.id = x.party_id
-     WHERE x.expires_on <= $1 AND p.status <> 'TERMINATED' AND ($2::uuid IS NULL OR x.party_id = $2)
-     ORDER BY x.expires_on, p.name`,
-    [addDays(ctx.today, days), options.partyId ?? null],
-  );
-};
-
 const EXPIRY_NAMES = {
   LICENSE: 'license',
   APPOINTMENT: 'appointment',
@@ -298,6 +265,7 @@ export const runDaily = async (
   await finishEndings(ctx, ports);
   await catchMissed(ctx);
   const bonuses = await payProgramsDue(ctx);
+  const reports = await sendDueReports(ctx, ports);
   const { license_warning_days: warningDays } = await loadParameters(ctx);
   let warned = 0;
   for (const item of await listExpiries(ctx)) {
@@ -314,7 +282,7 @@ export const runDaily = async (
   }
   const changed = synced.filter((item) => item.changes.length > 0).length;
   const failed = synced.filter((item) => !item.ok).length;
-  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.${courses > 0 ? ` ${courses} courses confirmed.` : ''}${bonuses > 0 ? ` ${bonuses} bonus payments posted.` : ''}`;
+  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.${courses > 0 ? ` ${courses} courses confirmed.` : ''}${reports > 0 ? ` ${reports} report emails.` : ''}${bonuses > 0 ? ` ${bonuses} bonus payments posted.` : ''}`;
   await ctx.tx.query(
     "UPDATE job_run SET result = $2, finished_at = now() WHERE job = 'DAILY' AND ran_on = $1",
     [ctx.today, JSON.stringify({ summary })],

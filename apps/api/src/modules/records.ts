@@ -2,10 +2,8 @@ import {
   type HierarchyLink,
   type IsoDate,
   type ProductLine,
-  addMonths,
   dec,
   isActiveOn,
-  persistency,
   uplineChain,
 } from '@pmc/domain';
 import { notFound } from '../http/errors.js';
@@ -15,7 +13,7 @@ import { loadLinks } from './hierarchy.js';
 import { openStandings } from './incentives.js';
 import { educationGaps } from './people.js';
 import { listPayments, nextPay } from './runs.js';
-import { listExpiries } from './sync.js';
+import { listExpiries } from './expiries.js';
 
 export interface ChainStep {
   readonly id: string;
@@ -265,76 +263,11 @@ export const advanceHistory = async (ctx: Ctx, accountId: string): Promise<DebtS
   return steps;
 };
 
-const change = (now: string | number, before: string | number): string | null =>
+/** How much a figure moved, in percent. Null when there was nothing before. */
+export const change = (now: string | number, before: string | number): string | null =>
   dec(before).isZero()
     ? null
     : dec(now).minus(before).dividedBy(dec(before).abs()).times(100).toFixed(1);
-
-/** One producer's year against the year before. Each measure is shown as it is, not as a score. */
-export const scorecardFor = async (ctx: Ctx, partyId: string) => {
-  const { tx, today } = ctx;
-  const year = addMonths(today, -12);
-  const before = addMonths(today, -24);
-  const [row] = await tx.query<Record<string, string>>(
-    `WITH own AS (
-       SELECT y.*, y.annual_premium * s.credit_pct / 100 AS credited, d.product_line FROM policy y
-       JOIN policy_seller s ON s.policy_id = y.id JOIN product d ON d.id = y.product_id WHERE s.party_id = $1)
-     SELECT coalesce(sum(credited) FILTER (WHERE sale_date > $2), 0)::numeric(14,2)::text AS premium,
-            coalesce(sum(credited) FILTER (WHERE sale_date > $3 AND sale_date <= $2), 0)::numeric(14,2)::text AS "premiumBefore",
-            (count(*) FILTER (WHERE sale_date > $2))::text AS policies,
-            (count(*) FILTER (WHERE sale_date > $3 AND sale_date <= $2))::text AS "policiesBefore",
-            coalesce(sum(credited) FILTER (WHERE effective_on > $4 AND effective_on <= $5), 0)::text AS cohort,
-            coalesce(sum(credited) FILTER (WHERE effective_on > $4 AND effective_on <= $5
-              AND (ended_on IS NULL OR ended_on >= effective_on + interval '13 months')), 0)::text AS kept,
-            coalesce((SELECT sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-              AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND earned_on > $2), 0)::text AS earned,
-            coalesce((SELECT sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-              AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND earned_on > $3 AND earned_on <= $2), 0)::text AS "earnedBefore",
-            coalesce((SELECT -sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-              AND kind = 'CHARGEBACK' AND earned_on > $2), 0)::text AS chargebacks,
-            coalesce((SELECT sum(advanced - repaid - recovered - written_off) FROM advance_account WHERE party_id = $1), 0)::text AS debt
-     FROM own`,
-    [partyId, year, before, addMonths(today, -25), addMonths(today, -13)],
-  );
-  const value = (key: string): string => row?.[key] ?? '0';
-  const months = await tx.query<{
-    month: string;
-    premium: string;
-    policies: number;
-    earned: string;
-    advanced: string;
-  }>(
-    `SELECT to_char(m, 'YYYY-MM') AS month,
-            (SELECT coalesce(sum(y.annual_premium * s.credit_pct / 100), 0) FROM policy y JOIN policy_seller s ON s.policy_id = y.id
-               WHERE s.party_id = $1 AND date_trunc('month', y.sale_date) = m)::numeric(14,2)::text AS premium,
-            (SELECT count(*) FROM policy y JOIN policy_seller s ON s.policy_id = y.id
-               WHERE s.party_id = $1 AND date_trunc('month', y.sale_date) = m)::int AS policies,
-            (SELECT coalesce(sum(amount), 0) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-               AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND date_trunc('month', earned_on) = m)::text AS earned,
-            (SELECT coalesce(sum(amount), 0) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-               AND kind = 'ADVANCE' AND date_trunc('month', earned_on) = m)::text AS advanced
-     FROM generate_series(date_trunc('month', $2::date) - interval '11 months', date_trunc('month', $2::date), interval '1 month') m ORDER BY m`,
-    [partyId, today],
-  );
-  return {
-    premium: { value: value('premium'), change: change(value('premium'), value('premiumBefore')) },
-    policies: {
-      value: value('policies'),
-      change: change(value('policies'), value('policiesBefore')),
-    },
-    earned: { value: value('earned'), change: change(value('earned'), value('earnedBefore')) },
-    persistency: persistency(value('kept'), value('cohort'))?.toFixed(1) ?? null,
-    chargebacks: value('chargebacks'),
-    debt: value('debt'),
-    months,
-    byLine: await tx.query(
-      `SELECT d.product_line AS line, sum(y.annual_premium * s.credit_pct / 100)::numeric(14,2)::text AS amount
-       FROM policy y JOIN policy_seller s ON s.policy_id = y.id JOIN product d ON d.id = y.product_id
-       WHERE s.party_id = $1 AND y.sale_date > $2 GROUP BY 1 ORDER BY 2 DESC`,
-      [partyId, year],
-    ),
-  };
-};
 
 /** The home page: ten figures, who is selling, and who owes most. */
 export const homeFigures = async (ctx: Ctx) => {

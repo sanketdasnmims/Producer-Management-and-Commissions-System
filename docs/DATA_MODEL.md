@@ -25,6 +25,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 - **015** removes workflows, their open steps, payment holds and tax treatment.
 - **016** removes vesting, profit programs, loans and guarantees. It stops if a loan or guarantee is in the ledger.
 - **017** removes extra contacts, birth dates, policy service details, the course list, hours by type, approval conditions and updates sent to the registry.
+- **018** removes goals, dashboards and reports people built, and the schedule and sharing of saved reports.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -157,6 +158,7 @@ Who sells, and everything that clears them to sell.
 | `credential_check`      | Latest background, sanctions and errors and omissions result per producer.                           |
 | `document`              | A file about a producer, encrypted. Its kind decides who may open it.                                |
 | `education_credit`      | Continuing education hours, by state.                                                                |
+| `goal`                  | What a producer wants to sell in a year. It is optional and changes no pay.                          |
 | `hierarchy_link`        | Who is above whom, by date and product line. A move adds a row.                                      |
 | `invitation`            | A private link that starts an application. Only a hash of it is kept.                                |
 | `license`               | A state license and the line of authority it covers, as last seen at NIPR.                           |
@@ -274,6 +276,15 @@ erDiagram
     date completed_on
     text source
     text kind
+  }
+  goal {
+    uuid id PK
+    uuid party_id
+    integer year
+    text measure
+    numeric target
+    text set_by
+    timestamptz set_at
   }
   hierarchy_link {
     uuid id PK
@@ -454,6 +465,7 @@ erDiagram
   party ||--o{ credential_check : "party_id"
   party ||--o{ document : "party_id"
   party ||--o{ education_credit : "party_id"
+  party ||--o{ goal : "party_id"
   party ||--o{ hierarchy_link : "lower_id"
   party ||--o{ hierarchy_link : "upper_id"
   party ||--o{ invitation : "agency_id"
@@ -1010,6 +1022,7 @@ Limits, change sets and the portal.
 | Table            | What it holds                                                                     |
 | ---------------- | --------------------------------------------------------------------------------- |
 | `change_set`     | Configuration changes that are tested, put live and undone together.              |
+| `dashboard`      | Saved reports shown together on one page, in the order someone chose.             |
 | `job_run`        | Each day the daily checks ran, with the result. It stops a second run on one day. |
 | `parameter`      | Limits the carrier has changed from the default.                                  |
 | `portal_draft`   | Portal changes not published yet. Producers never see these.                      |
@@ -1033,6 +1046,14 @@ erDiagram
     uuid released_by
     timestamptz created_at
     timestamptz released_at
+  }
+  dashboard {
+    uuid id PK
+    text name
+    uuid owner_id
+    boolean shared
+    jsonb tiles
+    timestamptz created_at
   }
   job_run {
     text job PK
@@ -1063,6 +1084,13 @@ erDiagram
     jsonb filters
     text created_by
     timestamptz created_at
+    uuid owner_id
+    jsonb layout
+    text period
+    boolean shared
+    text schedule
+    uuid_list send_to
+    date last_sent_on
   }
   saved_view {
     uuid id PK

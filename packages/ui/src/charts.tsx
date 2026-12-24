@@ -13,8 +13,11 @@ const short = (value: number): string =>
 export const MonthBars = ({
   label,
   rows,
+  money = true,
 }: {
   readonly label: string;
+  /** False for counts, such as policies. */
+  readonly money?: boolean;
   readonly rows: readonly { readonly month: string; readonly amount: string }[];
 }) => {
   const [width, height, bottom] = [640, 200, 172];
@@ -34,7 +37,7 @@ export const MonthBars = ({
         const middle = index * slot + slot / 2;
         return (
           <g key={row.month} tabIndex={0}>
-            <title>{`${monthName(row.month)} ${row.month.slice(0, 4)}: ${formatMoney(row.amount)}`}</title>
+            <title>{`${monthName(row.month)} ${row.month.slice(0, 4)}: ${money ? formatMoney(row.amount) : Number(row.amount).toLocaleString('en-US')}`}</title>
             <rect
               x={index * slot}
               y="0"
@@ -54,7 +57,7 @@ export const MonthBars = ({
             </text>
             {(value === top && value > 1) || (index === rows.length - 1 && value > 0) ? (
               <text x={middle} y={base - tall - 7} textAnchor="middle">
-                {short(value)}
+                {money ? short(value) : value.toLocaleString('en-US')}
               </text>
             ) : null}
           </g>

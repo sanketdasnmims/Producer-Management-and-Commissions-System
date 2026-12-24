@@ -18,6 +18,7 @@ import {
   DocumentsPage,
   TeamPage,
 } from './live/pages.js';
+import { EarningsPage, ProgressPage } from './live/progress.js';
 import { PayPage } from './live/pay.js';
 import { QuestionPage, QuestionsPage } from './live/questions.js';
 import { SettingsProvider } from './settings.js';
@@ -28,6 +29,8 @@ const PAGES: Record<string, ReactNode> = {
   credentials: <CredentialsPage />,
   contract: <ContractPage />,
   team: <TeamPage />,
+  progress: <ProgressPage />,
+  earnings: <EarningsPage />,
   questions: <QuestionsPage />,
   documents: <DocumentsPage />,
   details: <DetailsPage />,
@@ -40,6 +43,8 @@ const ICONS: Record<string, IconName> = {
   contract: 'plan',
   documents: 'note',
   team: 'people',
+  progress: 'chart',
+  earnings: 'scale',
   questions: 'mail',
   details: 'gear',
 };

@@ -23,3 +23,4 @@ export * from './ui.js';
 export * from './upload.js';
 export * from './education.js';
 export * from './contacts.js';
+export * from './progress.js';

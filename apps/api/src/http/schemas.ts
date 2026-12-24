@@ -57,3 +57,19 @@ export const bank = z.object({
   routing: z.string().regex(/^\d{9}$/, 'A routing number has 9 digits.'),
   account: z.string().regex(/^\d{4,17}$/, 'An account number has 4 to 17 digits.'),
 });
+
+/** FIX-44: a wish for the year. Null takes it away. */
+export const goal = z.object({
+  measure: z.enum(['PREMIUM', 'POLICY_COUNT']),
+  target: positiveAmount.nullable(),
+});
+
+/** FIX-42: a sale to try out. Nothing is saved. */
+export const estimate = z.object({
+  productCode: z.string().min(1).max(40),
+  state,
+  premium: positiveAmount,
+  employees: positiveAmount.default('0'),
+  insuredAge: z.number().int().min(0).max(120).nullable().optional(),
+  faceAmount: z.union([z.literal(''), positiveAmount]).optional(),
+});

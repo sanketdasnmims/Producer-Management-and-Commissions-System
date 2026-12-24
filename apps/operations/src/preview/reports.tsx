@@ -3,32 +3,39 @@ import {
   ExportLink,
   Field,
   Figure,
-  FormDrawer,
   LINE_NAMES,
   Load,
   Meters,
   Money,
   MonthBars,
   Page,
-  Problem,
   Section,
   Table,
   Tag,
-  post,
   showDate,
-  useAct,
   useSession,
   useLevelName,
 } from '@pmc/ui';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { ProducerRow } from './producers.js';
+import { REPORTS } from './report-names.js';
+import { SaveButtons } from './saved-reports.js';
 
-const FILTERS = ['from', 'to', 'line', 'state', 'level', 'partyId'] as const;
-type FilterKey = (typeof FILTERS)[number];
+const FILTERS = ['period', 'from', 'to', 'line', 'state', 'level', 'partyId', 'team'] as const;
+export type FilterKey = (typeof FILTERS)[number];
+
+/** Periods that move with the calendar, so a saved report stays up to date. */
+export const PERIOD_NAMES: Readonly<Record<string, string>> = {
+  LAST_12_MONTHS: 'Last 12 months',
+  THIS_YEAR: 'This year',
+  LAST_YEAR: 'Last year',
+  THIS_MONTH: 'This month',
+  LAST_MONTH: 'Last month',
+};
 
 /** The filters live in the address, so a filtered page can be bookmarked, saved or sent on. */
-const useFilters = (defaults: Partial<Record<FilterKey, string>>) => {
+export const useFilters = (defaults: Partial<Record<FilterKey, string>>) => {
   const [params, setParams] = useSearchParams();
   const value = (key: FilterKey): string => params.get(key) ?? defaults[key] ?? '';
   const query = new URLSearchParams(
@@ -40,10 +47,16 @@ const useFilters = (defaults: Partial<Record<FilterKey, string>>) => {
     else copy.delete(key);
     setParams(copy, { replace: true });
   };
-  return { value, change, query, reset: () => setParams({}, { replace: true }) };
+  /** What to save: only what somebody chose, and no dates when the period moves by itself. */
+  const chosen = Object.fromEntries(
+    FILTERS.filter(
+      (key) => key !== 'period' && !(value('period') && (key === 'from' || key === 'to')),
+    ).flatMap((key) => (value(key) ? [[key, value(key)]] : [])),
+  );
+  return { value, change, query, chosen, reset: () => setParams({}, { replace: true }) };
 };
 
-const FilterBar = ({
+export const FilterBar = ({
   filters,
   shown = FILTERS,
 }: {
@@ -64,8 +77,23 @@ const FilterBar = ({
     <Load<ProducerRow[]> path="/producers">
       {(producers) => (
         <div className="form-grid note" role="group" aria-label="Filters">
-          {shown.includes('from') ? day('from', 'From') : null}
-          {day('to', 'To')}
+          {shown.includes('period') ? (
+            <Field label="Period">
+              <select
+                value={filters.value('period')}
+                onChange={(event) => filters.change('period', event.target.value)}
+              >
+                <option value="">These dates</option>
+                {Object.entries(PERIOD_NAMES).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+          {shown.includes('from') && !filters.value('period') ? day('from', 'From') : null}
+          {filters.value('period') && shown.includes('period') ? null : day('to', 'To')}
           {shown.includes('line') ? (
             <Field label="Line">
               <select
@@ -125,6 +153,16 @@ const FilterBar = ({
               </select>
             </Field>
           ) : null}
+          {shown.includes('team') && filters.value('partyId') ? (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={filters.value('team') === '1'}
+                onChange={(event) => filters.change('team', event.target.checked ? '1' : '')}
+              />
+              Include their team
+            </label>
+          ) : null}
         </div>
       )}
     </Load>
@@ -143,6 +181,14 @@ interface Insights {
     readonly premium: string;
     readonly earned: string;
   }[];
+  readonly teams: {
+    readonly id: string;
+    readonly name: string;
+    readonly people: number;
+    readonly policies: number;
+    readonly own: string;
+    readonly premium: string;
+  }[];
   readonly totals: {
     readonly premium: string;
     readonly policies: number;
@@ -153,7 +199,7 @@ interface Insights {
 }
 
 /** The last twelve whole months and this one, so no month is cut short on the left. */
-const yearBack = (today: string): string => `${addMonths(today, -11).slice(0, 7)}-01`;
+export const yearBack = (today: string): string => `${addMonths(today, -11).slice(0, 7)}-01`;
 
 export const InsightsPage = () => {
   const { today } = useSession();
@@ -210,6 +256,32 @@ export const InsightsPage = () => {
                 />
               </Section>
             </div>
+            {data.teams.length > 0 ? (
+              <Section
+                title="Agencies and teams"
+                icon="tree"
+                about="Own sales and everyone below them today"
+              >
+                <Table
+                  label="Agencies and teams"
+                  empty=""
+                  rows={data.teams}
+                  rowKey={(row) => row.id}
+                  open={(row) => void navigate(`/production/producers/${row.id}/insights`)}
+                  columns={[
+                    { name: 'Agency or manager', show: (row) => row.name },
+                    { name: 'People below', number: true, show: (row) => row.people },
+                    { name: 'Policies', number: true, show: (row) => row.policies },
+                    { name: 'Own premium', number: true, show: (row) => <Money value={row.own} /> },
+                    {
+                      name: 'With team',
+                      number: true,
+                      show: (row) => <Money value={row.premium} />,
+                    },
+                  ]}
+                />
+              </Section>
+            ) : null}
             <Section title="Producers" icon="people">
               <Table
                 label="Producers"
@@ -232,84 +304,7 @@ export const InsightsPage = () => {
   );
 };
 
-const REPORTS: Record<string, readonly [title: string, about: string]> = {
-  'commission-by-line': [
-    'Commission by line',
-    'Earned by product line, checked against the ledger.',
-  ],
-  persistency: ['Persistency', 'How much premium lasted 13 months.'],
-  chargebacks: ['Chargebacks', 'Commission taken back, and why.'],
-  'advances-owed': ['Advances owed', 'Paid early and not yet earned back.'],
-  'expiring-licenses': ['Expiring licenses', 'Licenses, cover and documents that end soon.'],
-  'time-to-onboard': ['Time to onboard', 'How long applications take.'],
-  'year-end': ['Year-end totals', 'Cash paid to each payee, for 1099 preparation.'],
-};
-
-interface SavedReport {
-  readonly id: string;
-  readonly name: string;
-  readonly report: string;
-  readonly filters: Partial<Record<FilterKey, string>>;
-  readonly createdBy: string;
-}
-
-export const ReportsPage = () => {
-  const act = useAct();
-  return (
-    <Page title="Reports" lead="Open one, choose the filters, then save or export it.">
-      <Problem error={act.error} />
-      <div className="figures">
-        {Object.entries(REPORTS).map(([key, [title, about]]) => (
-          <Link key={key} className="figure" to={`/production/reports/${key}`}>
-            <strong>{title}</strong>
-            <span className="quiet">{about}</span>
-          </Link>
-        ))}
-      </div>
-      <Section title="Saved reports" icon="file">
-        <Load<SavedReport[]> path="/reports">
-          {(saved) =>
-            saved.length === 0 ? (
-              <p className="quiet">No saved reports yet. Open one above and choose Save.</p>
-            ) : (
-              <ul className="rows">
-                {saved.map((row) => (
-                  <li key={row.id}>
-                    <Link
-                      className="grow"
-                      to={`/production/reports/${row.report}?${new URLSearchParams(row.filters).toString()}`}
-                    >
-                      {row.name}
-                    </Link>
-                    <span className="quiet small">
-                      {REPORTS[row.report]?.[0]}, saved by {row.createdBy}
-                    </span>
-                    <button
-                      type="button"
-                      className="link-button"
-                      aria-label={`Delete ${row.name}`}
-                      onClick={() =>
-                        act.mutate({
-                          method: 'DELETE',
-                          path: `/reports/${row.id}`,
-                          said: 'Saved report deleted',
-                        })
-                      }
-                    >
-                      Delete
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-        </Load>
-      </Section>
-    </Page>
-  );
-};
-
-interface Report {
+export interface Report {
   readonly title: string;
   readonly about: string;
   readonly columns: {
@@ -337,6 +332,37 @@ const cell = (value: unknown, kind: Report['columns'][number]['kind']): ReactNod
   }
 };
 
+/** The rows of any report, with its totals underneath. */
+export const ReportTable = ({ report }: { readonly report: Report }) => (
+  <Table<{ row: Record<string, unknown>; key: string }>
+    label={report.title}
+    empty="Nothing matches these filters."
+    rows={report.rows.map((row, index) => ({ row, key: String(index) }))}
+    rowKey={(row) => row.key}
+    columns={report.columns.map((column) => ({
+      name: column.label,
+      number: ['money', 'number', 'percent'].includes(column.kind),
+      show: (item) => cell(item.row[column.key], column.kind),
+    }))}
+    foot={
+      report.total ? (
+        <tr>
+          {report.columns.map((column) => (
+            <td
+              key={column.key}
+              className={
+                ['money', 'number', 'percent'].includes(column.kind) ? 'number' : undefined
+              }
+            >
+              {cell(report.total?.[column.key], column.kind)}
+            </td>
+          ))}
+        </tr>
+      ) : undefined
+    }
+  />
+);
+
 const ReportView = ({ name }: { readonly name: string }) => {
   const { today } = useSession();
   // Licenses that end soon are in the future, so that one report looks ahead.
@@ -345,11 +371,10 @@ const ReportView = ({ name }: { readonly name: string }) => {
     ...(ahead || name === 'year-end' ? {} : { from: yearBack(today) }),
     to: ahead ? addDays(today, 90) : today,
   });
-  const [saving, setSaving] = useState(false);
   const shown: readonly FilterKey[] = ahead
-    ? ['to', 'state', 'partyId']
+    ? ['to', 'state', 'partyId', 'team']
     : name === 'year-end'
-      ? ['to', 'partyId']
+      ? ['to', 'partyId', 'team']
       : FILTERS;
   return (
     <Page
@@ -357,9 +382,13 @@ const ReportView = ({ name }: { readonly name: string }) => {
       back={{ to: '/production/reports', label: 'reports' }}
       actions={
         <>
-          <button type="button" className="button" onClick={() => setSaving(true)}>
-            Save
-          </button>
+          <SaveButtons
+            name={REPORTS[name]?.[0] ?? name}
+            report={name}
+            layout={null}
+            filters={filters.chosen}
+            period={filters.value('period')}
+          />
           <ExportLink href={`/reports/${name}/file?${filters.query}`} />
         </>
       }
@@ -369,35 +398,7 @@ const ReportView = ({ name }: { readonly name: string }) => {
         {(report) => (
           <>
             <p className="quiet">{report.about}</p>
-            <Table<{ row: Record<string, unknown>; key: string }>
-              label={report.title}
-              empty="Nothing matches these filters."
-              rows={report.rows.map((row, index) => ({ row, key: String(index) }))}
-              rowKey={(row) => row.key}
-              columns={report.columns.map((column) => ({
-                name: column.label,
-                number: ['money', 'number', 'percent'].includes(column.kind),
-                show: (item) => cell(item.row[column.key], column.kind),
-              }))}
-              foot={
-                report.total ? (
-                  <tr>
-                    {report.columns.map((column) => (
-                      <td
-                        key={column.key}
-                        className={
-                          ['money', 'number', 'percent'].includes(column.kind)
-                            ? 'number'
-                            : undefined
-                        }
-                      >
-                        {cell(report.total?.[column.key], column.kind)}
-                      </td>
-                    ))}
-                  </tr>
-                ) : undefined
-              }
-            />
+            <ReportTable report={report} />
             {report.ties.length > 0 ? (
               <Section title="Checked against runs and the ledger" icon="scale" about="All time">
                 <ul className="rows">
@@ -418,25 +419,6 @@ const ReportView = ({ name }: { readonly name: string }) => {
           </>
         )}
       </Load>
-      {saving ? (
-        <FormDrawer
-          title="Save this report"
-          button="Save report"
-          close={() => setSaving(false)}
-          save={async (form) => {
-            await post('/reports', {
-              name: form.text('name'),
-              report: name,
-              filters: Object.fromEntries(new URLSearchParams(filters.query)),
-            });
-            return 'Report saved';
-          }}
-        >
-          <Field label="Name">
-            <input name="name" required minLength={2} defaultValue={REPORTS[name]?.[0]} />
-          </Field>
-        </FormDrawer>
-      ) : null}
     </Page>
   );
 };

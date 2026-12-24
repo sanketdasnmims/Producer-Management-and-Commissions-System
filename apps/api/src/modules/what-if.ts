@@ -28,6 +28,8 @@ export interface WhatIf {
     readonly partyId: string;
     readonly planCode: string;
     readonly pct: string;
+    /** Premium already credited this year, for plans whose rate depends on it. */
+    readonly yearToDate?: string;
   }[];
 }
 
@@ -42,7 +44,7 @@ export interface WhatIfResult {
   readonly notes: string[];
 }
 
-const EVENTS: Record<string, PremiumEventKind> = {
+export const EVENTS: Record<string, PremiumEventKind> = {
   WRITTEN: 'ISSUED',
   COLLECTED: 'COLLECTED',
   LIVES: 'ENROLLMENT',
@@ -114,7 +116,7 @@ export const tryPlan = async (
             planCode: seller.planCode,
             premiumPct: seller.pct,
             ineligibleBecause: [],
-            yearToDatePremium: '0',
+            yearToDatePremium: seller.yearToDate ?? '0',
           })),
           plans: using.plans,
           rates: using.rates,

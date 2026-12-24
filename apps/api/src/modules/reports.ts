@@ -1,8 +1,8 @@
 import { type IsoDate, type ProductLine, addDays, dec, money } from '@pmc/domain';
-import { notFound } from '../http/errors.js';
 import { LINE_LABELS } from './clearance.js';
-import { type Ctx, audit } from './context.js';
-import { listExpiries } from './sync.js';
+import type { Ctx } from './context.js';
+import { teamOf } from './hierarchy.js';
+import { listExpiries } from './expiries.js';
 import { yearEndTotals } from './statements.js';
 
 export interface Filters {
@@ -12,9 +12,15 @@ export interface Filters {
   readonly state: string | null;
   readonly level: string | null;
   readonly partyId: string | null;
+  /** Counts everyone below the chosen producer too. */
+  readonly team: boolean;
 }
+/** The same filters with the producer turned into everyone they stand for. */
+export type Resolved = Omit<Filters, 'partyId' | 'team'> & {
+  readonly partyIds: readonly string[] | null;
+};
 
-type Kind = 'text' | 'money' | 'number' | 'date' | 'percent';
+export type Kind = 'text' | 'money' | 'number' | 'date' | 'percent';
 export interface Report {
   readonly key: string;
   readonly title: string;
@@ -26,34 +32,41 @@ export interface Report {
   readonly ties: { readonly label: string; readonly amount: string; readonly ok: boolean | null }[];
 }
 
-const column = (key: string, label: string, kind: Kind = 'text') => ({ key, label, kind });
-const params = (filters: Filters): unknown[] => [
+export const column = (key: string, label: string, kind: Kind = 'text') => ({ key, label, kind });
+export const params = (filters: Resolved): unknown[] => [
   filters.from,
   filters.to,
   filters.line,
   filters.state,
   filters.level,
-  filters.partyId,
+  filters.partyIds,
 ];
+export const resolve = async (
+  ctx: Ctx,
+  { partyId, team, ...rest }: Filters,
+): Promise<Resolved> => ({
+  ...rest,
+  partyIds: partyId === null ? null : team ? [partyId, ...(await teamOf(ctx, partyId))] : [partyId],
+});
 
 /** Level on a date, so a report about last year uses last year's level. */
-const levelOn = (party: string, date: string): string =>
+export const levelOn = (party: string, date: string): string =>
   `(SELECT c.level FROM contract c WHERE c.party_id = ${party} AND c.effective_from <= ${date}
      AND (c.effective_to IS NULL OR c.effective_to >= ${date}) LIMIT 1)`;
 /** Policies a filter keeps. Used by every report about policies, so they agree. */
-const POLICY_FILTER = `($3::text IS NULL OR d.product_line = $3) AND ($4::text IS NULL OR y.state = $4)
-  AND ($5::text IS NULL OR ${levelOn('s.party_id', 'y.sale_date')} = $5) AND ($6::uuid IS NULL OR s.party_id = $6)`;
+export const POLICY_FILTER = `($3::text IS NULL OR d.product_line = $3) AND ($4::text IS NULL OR y.state = $4)
+  AND ($5::text IS NULL OR ${levelOn('s.party_id', 'y.sale_date')} = $5) AND ($6::uuid[] IS NULL OR s.party_id = ANY($6))`;
 /** Commission lines a filter keeps. Bonuses have no policy, so a state filter leaves them out. */
-const LINE_FILTER = `l.earned_on BETWEEN $1 AND $2 AND l.status = 'READY'
+export const LINE_FILTER = `l.earned_on BETWEEN $1 AND $2 AND l.status = 'READY'
   AND ($3::text IS NULL OR d.product_line = $3) AND ($4::text IS NULL OR y.state = $4)
-  AND ($5::text IS NULL OR ${levelOn('l.party_id', 'l.earned_on')} = $5) AND ($6::uuid IS NULL OR l.party_id = $6)`;
-const LINES = `commission_line l LEFT JOIN policy y ON y.id = l.policy_id LEFT JOIN product d ON d.id = y.product_id
+  AND ($5::text IS NULL OR ${levelOn('l.party_id', 'l.earned_on')} = $5) AND ($6::uuid[] IS NULL OR l.party_id = ANY($6))`;
+export const LINES = `commission_line l LEFT JOIN policy y ON y.id = l.policy_id LEFT JOIN product d ON d.id = y.product_id
   LEFT JOIN commission_run r ON r.id = l.run_id JOIN party p ON p.id = l.party_id`;
 
 const sum = (rows: readonly Record<string, unknown>[], key: string): string =>
   money(rows.reduce((total, row) => total.plus(String(row[key] ?? 0)), dec(0)));
 
-const commissionByLine = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const commissionByLine = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT coalesce(d.product_line, 'NONE') AS line,
             coalesce(sum(l.amount) FILTER (WHERE l.kind IN ('COMMISSION', 'ADJUSTMENT', 'TOP_UP')), 0)::text AS commission,
@@ -86,7 +99,7 @@ const commissionByLine = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
       column('overrides', 'Overrides', 'money'),
       column('bonus', 'Bonuses', 'money'),
       column('chargebacks', 'Chargebacks', 'money'),
-      column('advances', 'Advances, loans and draws, net', 'money'),
+      column('advances', 'Advances and loans', 'money'),
       column('total', 'Total', 'money'),
       column('inRuns', 'In paid runs', 'money'),
       column('waiting', 'Waiting for a run', 'money'),
@@ -128,7 +141,7 @@ const tieToLedger = async (ctx: Ctx): Promise<Report['ties']> => {
   ];
 };
 
-const persistencyReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const persistencyReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT p.name AS producer, count(*)::int AS policies,
             sum(y.annual_premium * s.credit_pct / 100)::numeric(14,2)::text AS issued,
@@ -167,7 +180,7 @@ const persistencyReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Repor
   };
 };
 
-const chargebackReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const chargebackReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT l.earned_on AS date, p.name AS producer, y.number AS policy, y.end_reason AS reason, l.amount::text AS amount,
             CASE WHEN r.status = 'PAID' THEN r.period_end END AS run
@@ -194,7 +207,7 @@ const chargebackReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
   };
 };
 
-const advanceReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const advanceReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT p.name AS producer, y.number AS policy, a.opened_on AS opened, y.status, a.advanced::text,
             (a.repaid + a.recovered)::text AS repaid, a.written_off::text AS "writtenOff",
@@ -245,14 +258,14 @@ const advanceReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, '
   };
 };
 
-const expiringReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const expiringReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const days = Math.max(
     0,
     Math.round((Date.parse(filters.to) - Date.parse(ctx.today)) / 86_400_000),
   );
-  const rows = (
-    await listExpiries(ctx, { days, ...(filters.partyId ? { partyId: filters.partyId } : {}) })
-  ).filter((row) => !filters.state || row.state === null || row.state === filters.state);
+  const rows = (await listExpiries(ctx, { days }))
+    .filter((row) => !filters.partyIds || filters.partyIds.includes(row.partyId))
+    .filter((row) => !filters.state || row.state === null || row.state === filters.state);
   const names = {
     LICENSE: 'License',
     APPOINTMENT: 'Appointment',
@@ -285,7 +298,7 @@ const expiringReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 
   };
 };
 
-const onboardingReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const onboardingReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT p.name AS producer, c.source, c.status, c.created_at::date::text AS started, c.submitted_at::date::text AS submitted,
             c.decided_at::date::text AS decided, u.name AS owner,
@@ -293,7 +306,7 @@ const onboardingReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
      FROM onboarding_case c JOIN party p ON p.id = c.party_id LEFT JOIN app_user u ON u.id = c.owner_id
      WHERE c.created_at::date BETWEEN $1 AND $2 AND ($3::text IS NULL OR $3 = ANY(c.requested_lines))
        AND ($4::text IS NULL OR $4 = ANY(c.requested_states)) AND ($5::text IS NULL OR ${levelOn('c.party_id', 'current_date')} = $5)
-       AND ($6::uuid IS NULL OR c.party_id = $6) ORDER BY c.created_at DESC`,
+       AND ($6::uuid[] IS NULL OR c.party_id = ANY($6)) ORDER BY c.created_at DESC`,
     params(filters),
   );
   const approved = rows
@@ -333,10 +346,10 @@ const onboardingReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
   };
 };
 
-const yearEndReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
+const yearEndReport = async (ctx: Ctx, filters: Resolved): Promise<Omit<Report, 'key'>> => {
   const year = Number(filters.to.slice(0, 4));
   const rows = (await yearEndTotals(ctx, year)).filter(
-    (row) => !filters.partyId || row.partyId === filters.partyId,
+    (row) => !filters.partyIds || filters.partyIds.includes(row.partyId),
   );
   return {
     title: 'Year-end totals',
@@ -388,42 +401,8 @@ export const REPORT_KEYS = Object.keys(REPORTS) as [ReportKey, ...ReportKey[]];
 
 export const runReport = async (ctx: Ctx, key: ReportKey, filters: Filters): Promise<Report> => ({
   key,
-  ...(await REPORTS[key](ctx, filters)),
+  ...(await REPORTS[key](ctx, await resolve(ctx, filters))),
 });
-
-export interface SavedReport {
-  readonly id: string;
-  readonly name: string;
-  readonly report: ReportKey;
-  readonly filters: Partial<Filters>;
-  readonly createdBy: string;
-}
-export const listSavedReports = (ctx: Ctx): Promise<SavedReport[]> =>
-  ctx.tx.query<SavedReport>(
-    'SELECT id, name, report, filters, created_by AS "createdBy" FROM saved_report ORDER BY name',
-  );
-export const saveReport = async (
-  ctx: Ctx,
-  input: { readonly name: string; readonly report: ReportKey; readonly filters: object },
-): Promise<void> => {
-  const [row] = await ctx.tx.query<{ id: string }>(
-    'INSERT INTO saved_report (name, report, filters, created_by) VALUES ($1, $2, $3, $4) RETURNING id',
-    [input.name, input.report, JSON.stringify(input.filters), ctx.actor.name],
-  );
-  await audit(ctx, {
-    action: 'REPORT_SAVED',
-    subject: ['saved_report', row?.id ?? ''],
-    summary: input.name,
-  });
-};
-export const deleteSavedReport = async (ctx: Ctx, id: string): Promise<void> => {
-  const [row] = await ctx.tx.query<{ name: string }>(
-    'DELETE FROM saved_report WHERE id = $1 RETURNING name',
-    [id],
-  );
-  if (!row) throw notFound('That report');
-  await audit(ctx, { action: 'REPORT_DELETED', subject: ['saved_report', id], summary: row.name });
-};
 
 export interface Insights {
   readonly premiumByMonth: { readonly month: string; readonly amount: string }[];
@@ -437,6 +416,15 @@ export interface Insights {
     readonly premium: string;
     readonly earned: string;
   }[];
+  /** What each agency's or manager's own sales and team bring in together (FIX-16). */
+  readonly teams: {
+    readonly id: string;
+    readonly name: string;
+    readonly people: number;
+    readonly policies: number;
+    readonly own: string;
+    readonly premium: string;
+  }[];
   readonly totals: {
     readonly premium: string;
     readonly policies: number;
@@ -449,7 +437,7 @@ export interface Insights {
 /** REP-6: figures for managers, all under the same filters. */
 export const insights = async (ctx: Ctx, filters: Filters): Promise<Insights> => {
   const { tx } = ctx;
-  const values = params(filters);
+  const values = params(await resolve(ctx, filters));
   const SOLD = `policy y JOIN policy_seller s ON s.policy_id = y.id JOIN product d ON d.id = y.product_id
     WHERE y.sale_date BETWEEN $1 AND $2 AND ${POLICY_FILTER}`;
   const PREMIUM = 'coalesce(sum(y.annual_premium * s.credit_pct / 100), 0)::numeric(14,2)::text';
@@ -496,6 +484,23 @@ export const insights = async (ctx: Ctx, filters: Filters): Promise<Insights> =>
     premiumByState: await tx.query(
       `SELECT y.state, ${PREMIUM} AS amount FROM ${SOLD} GROUP BY 1 ORDER BY sum(y.annual_premium * s.credit_pct / 100) DESC LIMIT 10`,
       values,
+    ),
+    teams: await tx.query(
+      // UNION keeps each pair once, so a policy sold in a team is never counted twice.
+      `WITH RECURSIVE below AS (
+         SELECT h.upper_id AS top, h.lower_id AS id FROM hierarchy_link h WHERE h.kind = 'COMPENSATION'
+           AND h.effective_from <= $7 AND (h.effective_to IS NULL OR h.effective_to >= $7)
+         UNION SELECT b.top, h.lower_id FROM below b JOIN hierarchy_link h ON h.upper_id = b.id AND h.kind = 'COMPENSATION'
+           AND h.effective_from <= $7 AND (h.effective_to IS NULL OR h.effective_to >= $7)),
+       members AS (SELECT top, id FROM below UNION SELECT top, top FROM below),
+       sold AS (SELECT y.id, s.party_id, y.annual_premium * s.credit_pct / 100 AS premium FROM ${SOLD})
+       SELECT p.id, p.name, (SELECT count(*) FROM below b WHERE b.top = p.id)::int AS people,
+              count(DISTINCT sold.id)::int AS policies,
+              coalesce(sum(sold.premium) FILTER (WHERE sold.party_id = p.id), 0)::numeric(14,2)::text AS own,
+              sum(sold.premium)::numeric(14,2)::text AS premium
+       FROM members m JOIN sold ON sold.party_id = m.id JOIN party p ON p.id = m.top
+       GROUP BY p.id, p.name ORDER BY sum(sold.premium) DESC LIMIT 25`,
+      [...values, ctx.today],
     ),
     producers: await tx.query(
       `SELECT p.id, p.name, x.policies, x.premium::numeric(14,2)::text AS premium,

@@ -16,6 +16,11 @@ import {
   PolicyTable,
   Problem,
   type Producer,
+  type Progress,
+  Goals,
+  Pills,
+  RankingTable,
+  ScoreCard,
   Section,
   type Standing,
   StandingNote,
@@ -37,7 +42,7 @@ import {
   words,
   authorityName,
 } from '@pmc/ui';
-import { type ProductLine, formatMoney } from '@pmc/domain';
+import { type ProductLine, type Score, formatMoney } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -789,6 +794,9 @@ interface Compared {
   readonly change: string | null;
 }
 interface Scorecard {
+  readonly teamSize: number;
+  readonly withTeam: boolean;
+  readonly score: Score;
   readonly premium: Compared;
   readonly policies: Compared;
   readonly earned: Compared;
@@ -805,10 +813,46 @@ interface Scorecard {
   readonly byLine: { readonly line: ProductLine; readonly amount: string }[];
 }
 
-const Insights = ({ producer }: TabProps) => (
-  <Load<Scorecard> path={`/producers/${producer.id}/scorecard`}>
+const Insights = ({ producer }: TabProps) => {
+  // An agency sells through its team, so its own sales alone would say little.
+  const [who, setWho] = useState<'OWN' | 'TEAM'>(producer.kind === 'BUSINESS' ? 'TEAM' : 'OWN');
+  return (
+    <>
+      <Figures producer={producer} who={who} setWho={setWho} />
+      <Load<Progress> path={`/producers/${producer.id}/progress`}>
+        {(progress) => (
+          <div className="even">
+            <Goals path={`/producers/${producer.id}`} progress={progress} />
+            {progress.rankingOn ? <RankingTable progress={progress} you={producer.name} /> : null}
+          </div>
+        )}
+      </Load>
+    </>
+  );
+};
+
+const Figures = ({
+  producer,
+  who,
+  setWho,
+}: Pick<TabProps, 'producer'> & {
+  readonly who: 'OWN' | 'TEAM';
+  readonly setWho: (who: 'OWN' | 'TEAM') => void;
+}) => (
+  <Load<Scorecard> path={`/producers/${producer.id}/scorecard?team=${who === 'TEAM' ? '1' : '0'}`}>
     {(card) => (
       <>
+        {card.teamSize > 0 ? (
+          <Pills
+            label="Whose sales"
+            value={who}
+            choose={setWho}
+            options={[
+              { key: 'OWN', label: 'Own sales' },
+              { key: 'TEAM', label: `With team of ${card.teamSize}` },
+            ]}
+          />
+        ) : null}
         <div className="figures">
           <Figure
             label="Premium sold, 12 months"
@@ -840,6 +884,7 @@ const Insights = ({ producer }: TabProps) => (
           />
           <Figure label="Advances owed" value={<Money value={card.debt} />} note="today" />
         </div>
+        <ScoreCard score={card.score} withTeam={card.withTeam} />
         <div className="even">
           <Section title="Premium sold each month" icon="chart">
             <MonthBars

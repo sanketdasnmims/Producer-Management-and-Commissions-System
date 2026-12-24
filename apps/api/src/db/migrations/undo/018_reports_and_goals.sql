@@ -1,0 +1,10 @@
+DROP TABLE producer.goal;
+DROP TABLE config.dashboard;
+DELETE FROM config.saved_report WHERE layout IS NOT NULL;
+ALTER TABLE config.saved_report DROP COLUMN last_sent_on;
+ALTER TABLE config.saved_report DROP COLUMN send_to;
+ALTER TABLE config.saved_report DROP COLUMN schedule;
+ALTER TABLE config.saved_report DROP COLUMN shared;
+ALTER TABLE config.saved_report DROP COLUMN period;
+ALTER TABLE config.saved_report DROP COLUMN layout;
+ALTER TABLE config.saved_report DROP COLUMN owner_id;

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { progressFor, scorecardFor, setGoal } from '../../modules/scorecard.js';
 import { z } from 'zod';
 import { readDocument } from '../../ai/read-document.js';
 import { csvRecords, toCsv } from '../../csv.js';
@@ -73,7 +74,6 @@ import {
   listHeld,
   listPayees,
   payFor,
-  scorecardFor,
   search,
 } from '../../modules/records.js';
 import {
@@ -87,20 +87,15 @@ import {
 import { bankEffect, listRuns, nextPay } from '../../modules/runs.js';
 import { listPolicies } from '../../modules/sales.js';
 import { getStatement, statementCsv, statementPdf } from '../../modules/statements.js';
-import {
-  type Simulation,
-  listExpiries,
-  runDaily,
-  simulate,
-  syncMany,
-  syncProducer,
-} from '../../modules/sync.js';
+import { listExpiries } from '../../modules/expiries.js';
+import { type Simulation, runDaily, simulate, syncMany, syncProducer } from '../../modules/sync.js';
 import { loadParameters } from '../../modules/parameters.js';
 import { listWorkItems } from '../../modules/work-items.js';
 import { invalid } from '../errors.js';
 import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
 import {
+  goal,
   arrival,
   bank,
   caseTerms,
@@ -465,7 +460,19 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
   route('GET', '/api/producers/:id/scorecard', {
     for: ops,
     params: byId,
-    handle: (ctx, { params }) => scorecardFor(ctx, params.id),
+    query: z.object({ team: z.enum(['0', '1']).default('0') }),
+    handle: (ctx, { params, query }) => scorecardFor(ctx, params.id, query.team === '1'),
+  });
+  route('GET', '/api/producers/:id/progress', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => progressFor(ctx, params.id),
+  });
+  route('PUT', '/api/producers/:id/goals', {
+    for: ops,
+    params: byId,
+    body: goal,
+    handle: (ctx, { params, body }) => setGoal(ctx, params.id, body),
   });
   const contactChange = contact.extend({ tellRegistry: z.boolean().default(false) });
   const changeContact = async (

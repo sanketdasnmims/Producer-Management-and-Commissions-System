@@ -44,6 +44,20 @@ export const PARAMETERS = {
     unit: 'days',
     value: 5,
   },
+  score_premium_goal: {
+    label: 'Score: premium in 12 months for a full production score',
+    unit: '$',
+    value: 100_000,
+  },
+  score_recruit_goal: {
+    label: 'Score: recruiting credits in 12 months for a full recruiting score',
+    unit: 'credits',
+    value: 4,
+  },
+  score_weight_production: { label: 'Score: weight of production', unit: 'parts', value: 40 },
+  score_weight_placement: { label: 'Score: weight of placement', unit: 'parts', value: 20 },
+  score_weight_persistency: { label: 'Score: weight of persistency', unit: 'parts', value: 30 },
+  score_weight_recruiting: { label: 'Score: weight of recruiting', unit: 'parts', value: 10 },
 } as const satisfies Record<
   string,
   { label: string; unit: string; value: number | boolean | number[] }

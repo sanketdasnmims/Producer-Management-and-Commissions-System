@@ -503,6 +503,7 @@ export interface PortalSettings {
       readonly who: 'EVERYONE' | 'PERSON' | 'BUSINESS';
     }[];
   };
+  readonly progress: { readonly ranking: boolean; readonly names: boolean };
   readonly assistant: { readonly enabled: boolean; readonly suggestions: readonly string[] };
   readonly support: { readonly email: string; readonly phone: string };
 }

@@ -1,7 +1,7 @@
 import { Field, Load, Money, Page, Table, plural, showDate } from '@pmc/ui';
 import { formatMoney } from '@pmc/domain';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { BulkDrawer } from './filings.js';
 
 interface Row {
@@ -17,7 +17,6 @@ interface Row {
 
 /** FIX-29: who has stopped selling, what their appointments cost, and a way to end them together. */
 export const InactivePage = () => {
-  const navigate = useNavigate();
   const [months, setMonths] = useState(12);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [ending, setEnding] = useState(false);
@@ -59,7 +58,6 @@ export const InactivePage = () => {
                 empty="Everyone with an appointment has sold in this time."
                 rows={rows}
                 rowKey={(row) => row.partyId}
-                open={(row) => void navigate(`/production/producers/${row.partyId}/compliance`)}
                 columns={[
                   {
                     name: 'Choose',
@@ -68,12 +66,16 @@ export const InactivePage = () => {
                         type="checkbox"
                         aria-label={`Choose ${row.name}`}
                         checked={chosen.has(row.partyId)}
-                        onClick={(event) => event.stopPropagation()}
                         onChange={() => toggle(row.partyId)}
                       />
                     ),
                   },
-                  { name: 'Producer', show: (row) => row.name },
+                  {
+                    name: 'Producer',
+                    show: (row) => (
+                      <Link to={`/production/producers/${row.partyId}/compliance`}>{row.name}</Link>
+                    ),
+                  },
                   { name: 'Last sale', show: (row) => showDate(row.lastSale) || 'Never' },
                   {
                     name: 'Appointed in',

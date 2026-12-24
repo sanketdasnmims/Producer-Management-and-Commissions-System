@@ -220,6 +220,40 @@ export const NavigationPage = () => {
           </div>
         )}
       </SortList>
+      <fieldset className="stack tight">
+        <legend>Ranking</legend>
+        <p className="quiet small">
+          On the {settings.pages.find((page) => page.key === 'progress')?.label ?? 'progress'} page,
+          a producer can see their place by premium this year. Pay is never shown.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.progress.ranking}
+            onChange={(event) =>
+              change({
+                ...settings,
+                progress: { ...settings.progress, ranking: event.target.checked },
+              })
+            }
+          />
+          Show producers how they rank
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.progress.names}
+            disabled={!settings.progress.ranking}
+            onChange={(event) =>
+              change({
+                ...settings,
+                progress: { ...settings.progress, names: event.target.checked },
+              })
+            }
+          />
+          Show the names of other producers
+        </label>
+      </fieldset>
     </Editing>
   );
 };

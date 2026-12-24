@@ -1,22 +1,26 @@
-import { downline } from '@pmc/domain';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ownContract } from '../../modules/own-contract.js';
 import { requestAuthority } from '../../modules/authority.js';
-import { clearanceMap } from '../../modules/clearance.js';
+import { LINE_LABELS, clearanceMap } from '../../modules/clearance.js';
+import { toCsv } from '../../csv.js';
+import { estimateChoices, estimateSale } from '../../modules/estimate.js';
+import { teamReadiness } from '../../modules/readiness.js';
+import { teamOf } from '../../modules/hierarchy.js';
+import { progressFor, setGoal } from '../../modules/scorecard.js';
+import { sendFile } from '../files.js';
 import { getLine, listAdvances, listLines } from '../../modules/commissions.js';
 import type { Ctx } from '../../modules/context.js';
 import { getDispute, listDisputes, raiseDispute, replyAsProducer } from '../../modules/disputes.js';
-import { loadLinks } from '../../modules/hierarchy.js';
 import { openStandings } from '../../modules/incentives.js';
 import { invite, listTeamInvitations } from '../../modules/onboarding.js';
 import { getProducer } from '../../modules/producers.js';
 import { listPayments, nextPay } from '../../modules/runs.js';
-import { listExpiries } from '../../modules/sync.js';
+import { listExpiries } from '../../modules/expiries.js';
 import { listPolicies } from '../../modules/sales.js';
 import { forbidden, notFound } from '../errors.js';
 import { type Services, byId, routesFor } from '../route.js';
-import { productLine, state } from '../schemas.js';
+import { estimate, goal, productLine, state } from '../schemas.js';
 
 const selfOf = (ctx: Ctx): string => {
   if (!ctx.actor.partyId) throw forbidden('This sign-in is not linked to a producer.');
@@ -24,9 +28,7 @@ const selfOf = (ctx: Ctx): string => {
 };
 
 /** POR-6: a producer sees their own team's business, but never what anyone else is paid. */
-const teamOf = async (ctx: Ctx): Promise<string[]> => [
-  ...downline(await loadLinks(ctx), selfOf(ctx), 'COMPENSATION', ctx.today),
-];
+const myTeam = (ctx: Ctx): Promise<string[]> => teamOf(ctx, selfOf(ctx));
 
 /** What a new producer does first. It leaves the page once it is done, or after a month. */
 const firstWeek = async (
@@ -91,10 +93,56 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
            LEFT JOIN policy_seller s ON s.party_id = ANY($1)
            LEFT JOIN policy y ON y.id = s.policy_id AND date_trunc('month', y.sale_date) = m
            GROUP BY m ORDER BY m`,
-          [[id, ...(await teamOf(ctx))], ctx.today],
+          [[id, ...(await myTeam(ctx))], ctx.today],
         ),
       };
     },
+  });
+  route('GET', '/api/me/progress', {
+    for: 'PRODUCER',
+    handle: (ctx) => progressFor(ctx, selfOf(ctx)),
+  });
+  route('PUT', '/api/me/goals', {
+    for: 'PRODUCER',
+    body: goal,
+    handle: (ctx, { body }) => setGoal(ctx, selfOf(ctx), body),
+  });
+  route('GET', '/api/me/estimate', {
+    for: 'PRODUCER',
+    handle: (ctx) => estimateChoices(ctx, selfOf(ctx)),
+  });
+  route('POST', '/api/me/estimate', {
+    for: 'PRODUCER',
+    body: estimate,
+    handle: (ctx, { body }) => estimateSale(ctx, selfOf(ctx), body),
+  });
+  route('GET', '/api/me/team/readiness', {
+    for: 'PRODUCER',
+    handle: (ctx) => teamReadiness(ctx, selfOf(ctx)),
+  });
+  route('GET', '/api/me/team/readiness/file', {
+    for: 'PRODUCER',
+    handle: async (ctx, _input, reply) =>
+      sendFile(reply, {
+        name: `team-ready-to-sell-${ctx.today}.csv`,
+        mediaType: 'text/csv',
+        body: toCsv(
+          [
+            { key: 'name', label: 'Producer' },
+            { key: 'npn', label: 'NPN' },
+            { key: 'state', label: 'State' },
+            { key: 'line', label: 'Line' },
+            { key: 'ready', label: 'Ready to sell' },
+            { key: 'missing', label: 'Still needed' },
+          ],
+          (await teamReadiness(ctx, selfOf(ctx))).map((row) => ({
+            ...row,
+            line: LINE_LABELS[row.line],
+            ready: row.ready ? 'Yes' : 'No',
+            missing: row.missing.join(' '),
+          })),
+        ),
+      }),
   });
   route('GET', '/api/me/profile', {
     for: 'PRODUCER',
@@ -155,7 +203,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
     handle: async (ctx, { query }) => {
       if (!query.team) return listPolicies(ctx, { search: query.search, partyIds: [selfOf(ctx)] });
       // OQ-14: an agency sees what its team sold, but not to whom, and cannot find out by searching.
-      const policies = await listPolicies(ctx, { partyIds: await teamOf(ctx) });
+      const policies = await listPolicies(ctx, { partyIds: await myTeam(ctx) });
       return policies
         .filter((policy) => policy.number.toLowerCase().includes(query.search.toLowerCase()))
         .map((policy) => ({ ...policy, customer: '' }));
@@ -164,7 +212,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
   route('GET', '/api/me/team', {
     for: 'PRODUCER',
     handle: async (ctx) => {
-      const team = await teamOf(ctx);
+      const team = await myTeam(ctx);
       return ctx.tx.query(
         `SELECT p.id, p.name, u.name AS upline,
                 (SELECT level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $2

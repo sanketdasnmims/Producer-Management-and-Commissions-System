@@ -57,6 +57,14 @@ const getProgram = async (ctx: Ctx, id: string): Promise<Program> => {
   return program;
 };
 
+/** A sale that has not happened, to see what it would do to a bonus (FIX-42). */
+export interface ExtraSale {
+  readonly premium: string;
+  readonly productLine: string;
+  readonly productCode: string;
+  readonly state: string;
+}
+
 /**
  * Persistency follows one group of policies: those that had their 13th month within the last year.
  * Growth compares issued premium with the same days last year, so a part-year is fair.
@@ -66,6 +74,7 @@ export const measureOn = async (
   program: Program,
   partyId: string,
   asOf: IsoDate,
+  sale: ExtraSale | null = null,
 ): Promise<Measures> => {
   const cutoff = asOf < program.periodEnd ? asOf : program.periodEnd;
   const [row] = await ctx.tx.query<{
@@ -102,11 +111,20 @@ export const measureOn = async (
       program.filters.productCodes,
     ],
   );
+  const counts =
+    sale !== null &&
+    ctx.today >= program.periodStart &&
+    ctx.today <= program.periodEnd &&
+    (program.productLine === null || program.productLine === sale.productLine) &&
+    (program.filters.states.length === 0 || program.filters.states.includes(sale.state)) &&
+    (program.filters.productCodes.length === 0 ||
+      program.filters.productCodes.includes(sale.productCode));
+  const premium = dec(row?.premium ?? 0).plus(counts ? sale.premium : 0);
   return {
     PERSISTENCY_13: persistency(row?.kept ?? 0, row?.cohort ?? 0),
-    GROWTH: growth(row?.premium ?? 0, row?.previous ?? 0),
-    PREMIUM: dec(row?.premium ?? 0),
-    POLICY_COUNT: dec(row?.policies ?? 0),
+    GROWTH: growth(premium, row?.previous ?? 0),
+    PREMIUM: premium,
+    POLICY_COUNT: dec(row?.policies ?? 0).plus(counts ? 1 : 0),
   };
 };
 
@@ -132,8 +150,9 @@ export const standingFor = async (
   program: Program,
   party: { readonly id: string; readonly name: string },
   asOf: IsoDate = ctx.today,
+  sale: ExtraSale | null = null,
 ): Promise<ProgramStanding> => {
-  const measures = await measureOn(ctx, program, party.id, asOf);
+  const measures = await measureOn(ctx, program, party.id, asOf, sale);
   const [exception] = await ctx.tx.query<NonNullable<ProgramStanding['exception']>>(
     `SELECT x.id, x.kind, x.value, x.reason, x.status, u.name AS "askedBy" FROM incentive_exception x
      JOIN app_user u ON u.id = x.asked_by
@@ -298,6 +317,7 @@ export const payProgramsDue = async (ctx: Ctx): Promise<number> => {
 export const openStandings = async (
   ctx: Ctx,
   party: { readonly id: string; readonly name: string },
+  sale: ExtraSale | null = null,
 ) => {
   const [facts] = await ctx.tx.query<{ npn: string | null; level: string | null }>(
     `SELECT npn, (SELECT level FROM contract WHERE party_id = party.id AND effective_from <= $2
@@ -309,7 +329,7 @@ export const openStandings = async (
     const { npns, levels } = program.filters;
     if (npns.length > 0 && !npns.includes(facts?.npn ?? '')) continue;
     if (levels.length > 0 && !levels.includes(facts?.level ?? '')) continue;
-    const standing = await standingFor(ctx, program, party);
+    const standing = await standingFor(ctx, program, party, ctx.today, sale);
     standings.push({ ...standing, payout: standing.payout.toFixed(2) });
   }
   return standings;

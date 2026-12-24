@@ -48,7 +48,10 @@ import { PoliciesPage } from './preview/policies.js';
 import { PolicyPage } from './preview/policy.js';
 import { ProducerPage } from './preview/producer.js';
 import { ProducersPage } from './preview/producers.js';
-import { InsightsPage, ReportPage, ReportsPage } from './preview/reports.js';
+import { DashboardPage, DashboardsPage } from './preview/dashboards.js';
+import { ReportBuilderPage } from './preview/report-builder.js';
+import { InsightsPage, ReportPage } from './preview/reports.js';
+import { ReportsPage } from './preview/saved-reports.js';
 import { ScenarioPage, ScenariosPage } from './preview/scenarios.js';
 import { UnmatchedPage } from './preview/unmatched.js';
 import { TasksPage } from './preview/work.js';
@@ -139,6 +142,7 @@ const production = (tasks: number): readonly NavGroup[] => [
     icon: 'chart',
     links: [
       { to: '/production/insights', label: 'Overview' },
+      { to: '/production/dashboards', label: 'Dashboards' },
       { to: '/production/reports', label: 'Reports' },
       { to: '/production/scenarios', label: 'Scenarios' },
     ],
@@ -162,6 +166,7 @@ const DO = [
   { to: '/production/policies?new=1', label: 'Record a sale' },
   { to: '/production/runs?new=1', label: 'Prepare a payment run' },
   { to: '/production/hierarchy', label: 'Move a producer' },
+  { to: '/production/reports/build', label: 'Build a report' },
   { to: '/production/import', label: 'Import policies or payments' },
 ];
 const FOUND: Record<string, (id: string) => string> = {
@@ -289,6 +294,9 @@ const Operations = () => {
             <Route path="questions/:id" element={<DisputePage />} />
             <Route path="insights" element={<InsightsPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="reports/build" element={<ReportBuilderPage />} />
+            <Route path="dashboards" element={<DashboardsPage />} />
+            <Route path="dashboards/:id" element={<DashboardPage />} />
             <Route path="reports/:name" element={<ReportPage />} />
             <Route path="scenarios" element={<ScenariosPage />} />
             <Route path="scenarios/:id" element={<ScenarioPage />} />

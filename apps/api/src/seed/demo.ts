@@ -916,6 +916,36 @@ const addRecords = async (
       });
     }
   }
+  // Goals, and a dashboard of saved reports to start from.
+  for (const [name, measure, target] of [
+    ['Sam Rivera', 'PREMIUM', '90000'],
+    ['Blue Ridge Partners', 'PREMIUM', '250000'],
+  ] as const)
+    await insert(tx, 'goal', {
+      party_id: idOf(name),
+      year: Number(today.slice(0, 4)),
+      measure,
+      target,
+      set_by: name,
+    });
+  const tiles = [];
+  for (const [name, columns, chart, source] of [
+    ['Premium by month', ['month', 'premium', 'policies'], 'MONTHS', 'SALES'],
+    ['Premium by producer', ['producer', 'premium', 'policies'], 'BARS', 'SALES'],
+    ['Pay by kind', ['kind', 'earned', 'held'], 'NONE', 'COMMISSION'],
+    ['Licenses by state', ['state', 'licenses', 'people'], 'BARS', 'LICENSES'],
+  ] as const) {
+    const layout = { source, columns, chart, sort: null, descending: true };
+    const reportId = await insert(tx, 'saved_report', {
+      name,
+      report: 'built',
+      layout,
+      period: 'LAST_12_MONTHS',
+      created_by: 'Sample data',
+    });
+    tiles.push({ reportId, wide: chart === 'MONTHS' });
+  }
+  await insert(tx, 'dashboard', { name: 'Sales overview', tiles: JSON.stringify(tiles) });
   // Two cover certificates end soon, so the expiry list and warnings have work to show.
   for (const [name, days] of [
     ['Tom Becker', 60],

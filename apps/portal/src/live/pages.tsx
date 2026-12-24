@@ -1,6 +1,8 @@
 import { usePageLabel } from '../settings.js';
 import {
   EducationDetail,
+  ExportLink,
+  Pills,
   ExtraContacts,
   courseKind,
   BankDrawer,
@@ -34,6 +36,7 @@ import {
   type Producer,
   authorityName,
 } from '@pmc/ui';
+import type { ProductLine } from '@pmc/domain';
 import { useState } from 'react';
 
 export const BusinessPage = () => {
@@ -399,6 +402,103 @@ interface TeamMember {
   readonly premiumThisYear: string;
 }
 
+interface ReadyRow {
+  readonly id: string;
+  readonly name: string;
+  readonly npn: string | null;
+  readonly state: string;
+  readonly line: ProductLine;
+  readonly ready: boolean;
+  readonly missing: string[];
+}
+
+/** FIX-31: who in the team can sell, state by state, and what the others still need. */
+const TeamReadiness = () => {
+  const [state, setState] = useState('');
+  const [line, setLine] = useState('');
+  const [show, setShow] = useState<'ALL' | 'READY' | 'NOT_READY'>('ALL');
+  return (
+    <Load<ReadyRow[]> path="/me/team/readiness">
+      {(all) => {
+        const places = all.filter(
+          (row) => (state === '' || row.state === state) && (line === '' || row.line === line),
+        );
+        const ready = places.filter((row) => row.ready);
+        const rows =
+          show === 'ALL' ? places : places.filter((row) => row.ready === (show === 'READY'));
+        return (
+          <Section
+            title="Ready to sell"
+            icon="shield"
+            about="States and lines your team asked for"
+            actions={<ExportLink href="/me/team/readiness/file" />}
+          >
+            <div className="form-grid">
+              <Field label="State">
+                <select value={state} onChange={(event) => setState(event.target.value)}>
+                  <option value="">Every state</option>
+                  {[...new Set(all.map((row) => row.state))].sort().map((code) => (
+                    <option key={code}>{code}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Line">
+                <select value={line} onChange={(event) => setLine(event.target.value)}>
+                  <option value="">Every line</option>
+                  {[...new Set(all.map((row) => row.line))].sort().map((code) => (
+                    <option key={code} value={code}>
+                      {LINE_NAMES[code]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="row">
+              <Pills
+                label="Show"
+                value={show}
+                choose={setShow}
+                options={[
+                  { key: 'ALL', label: 'All', count: places.length },
+                  { key: 'READY', label: 'Ready', count: ready.length },
+                  { key: 'NOT_READY', label: 'Not ready', count: places.length - ready.length },
+                ]}
+              />
+            </div>
+            <Table
+              label="Ready to sell"
+              empty={
+                all.length === 0
+                  ? 'Nobody in your team has asked to sell in a state yet.'
+                  : 'Nobody matches.'
+              }
+              rows={rows.slice(0, 200)}
+              rowKey={(row) => `${row.id}${row.state}${row.line}`}
+              columns={[
+                { name: 'Name', show: (row) => row.name },
+                { name: 'State', show: (row) => row.state },
+                { name: 'Line', show: (row) => LINE_NAMES[row.line] },
+                {
+                  name: 'Status',
+                  show: (row) => (
+                    <Tag tone={row.ready ? 'good' : 'wait'}>
+                      {row.ready ? 'Ready' : 'Not ready'}
+                    </Tag>
+                  ),
+                },
+                { name: 'Still needed', tall: true, show: (row) => row.missing.join(' ') },
+              ]}
+            />
+            {rows.length > 200 ? (
+              <p className="quiet">These are the first 200. Choose a state, or export them all.</p>
+            ) : null}
+          </Section>
+        );
+      }}
+    </Load>
+  );
+};
+
 export const TeamPage = () => {
   const levelName = useLevelName();
   const { partyKind } = useSession();
@@ -426,6 +526,7 @@ export const TeamPage = () => {
           />
         )}
       </Load>
+      <TeamReadiness />
     </Page>
   );
 };

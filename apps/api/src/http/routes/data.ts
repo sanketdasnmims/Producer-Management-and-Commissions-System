@@ -8,12 +8,31 @@ import {
   type Filters,
   REPORT_KEYS,
   defaultPeriod,
-  deleteSavedReport,
   insights,
-  listSavedReports,
   runReport,
-  saveReport,
 } from '../../modules/reports.js';
+import {
+  PERIODS,
+  type Period,
+  buildReport,
+  datesOf,
+  layoutSchema,
+  reportChoices,
+} from '../../modules/report-builder.js';
+import {
+  changeReport,
+  dashboardSchema,
+  deleteDashboard,
+  deleteSavedReport,
+  getSavedReport,
+  listDashboards,
+  listSavedReports,
+  openDashboard,
+  runSavedReport,
+  saveDashboard,
+  saveReport,
+  saveSchema,
+} from '../../modules/saved-reports.js';
 import { listServices, retryService } from '../../modules/outside-services.js';
 import { listLedger } from '../../modules/runs.js';
 import { listUnmatched, recordEvent, recordPolicy, repairEvent } from '../../modules/sales.js';
@@ -44,16 +63,54 @@ const filters = z.object({
   state: state.optional(),
   level: z.string().max(30).optional(),
   partyId: z.uuid().optional(),
+  team: z.enum(['0', '1']).optional(),
+  period: z.enum(Object.keys(PERIODS) as [Period, ...Period[]]).optional(),
+});
+/** A layout travels in the address, so a report somebody builds can be bookmarked and sent on. */
+const layoutQuery = filters.extend({
+  source: z.string(),
+  columns: z.string().min(1, 'Choose at least one column.').max(400),
+  chart: z.string().optional(),
+  sort: z.string().optional(),
+  descending: z.enum(['0', '1']).default('1'),
+});
+const toLayout = (query: z.output<typeof layoutQuery>) =>
+  parseWith(layoutSchema, {
+    ...query,
+    columns: query.columns.split(',').filter(Boolean),
+    sort: query.sort || null,
+    descending: query.descending === '1',
+  });
+const savedBody = saveSchema.extend({
+  layout: layoutSchema.nullable().default(null),
+  filters: filters.default({}),
+});
+const toSave = ({
+  filters: { team, period: _, ...rest },
+  ...body
+}: z.output<typeof savedBody>) => ({
+  ...body,
+  filters: {
+    ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
+    ...(team === '1' ? { team: true } : {}),
+  },
+});
+const pickDates = ({ from, to }: { from?: string | undefined; to?: string | undefined }) => ({
+  ...(from ? { from } : {}),
+  ...(to ? { to } : {}),
 });
 const toFilters = (query: z.output<typeof filters>, today: string): Filters => {
-  const period = defaultPeriod(today);
+  const period =
+    query.period && query.period !== 'DATES'
+      ? datesOf(query.period, today)
+      : { ...defaultPeriod(today), ...pickDates(query) };
   return {
-    from: query.from ?? period.from,
-    to: query.to ?? period.to,
+    ...period,
     line: query.line ?? null,
     state: query.state ?? null,
     level: query.level ?? null,
     partyId: query.partyId ?? null,
+    team: query.team === '1',
   };
 };
 const reportKey = z.object({ key: z.enum(REPORT_KEYS) });
@@ -75,12 +132,64 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
   route('GET', '/api/reports', { for: ops, handle: listSavedReports });
   route('POST', '/api/reports', {
     for: ops,
-    body: z.object({
-      name: z.string().trim().min(2).max(80),
-      report: z.enum(REPORT_KEYS),
-      filters,
-    }),
-    handle: (ctx, { body }) => saveReport(ctx, body),
+    body: savedBody,
+    handle: (ctx, { body }) => saveReport(ctx, toSave(body)),
+  });
+  route('PUT', '/api/reports/:id', {
+    for: ops,
+    params: byId,
+    body: savedBody,
+    handle: (ctx, { params, body }) => changeReport(ctx, params.id, toSave(body)),
+  });
+  route('GET', '/api/saved-reports/:id', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => getSavedReport(ctx, params.id),
+  });
+  route('GET', '/api/saved-reports/:id/run', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => runSavedReport(ctx, params.id),
+  });
+  route('GET', '/api/report-choices', { for: ops, handle: async () => reportChoices() });
+  route('GET', '/api/built-report', {
+    for: ops,
+    query: layoutQuery,
+    handle: (ctx, { query }) => buildReport(ctx, toLayout(query), toFilters(query, ctx.today)),
+  });
+  route('GET', '/api/built-report/file', {
+    for: ops,
+    query: layoutQuery,
+    handle: async (ctx, { query }, reply) => {
+      const report = await buildReport(ctx, toLayout(query), toFilters(query, ctx.today));
+      return sendFile(reply, {
+        name: `report-${ctx.today}.csv`,
+        mediaType: 'text/csv',
+        body: toCsv(report.columns, [...report.rows, ...(report.total ? [report.total] : [])]),
+      });
+    },
+  });
+  route('GET', '/api/dashboards', { for: ops, handle: listDashboards });
+  route('POST', '/api/dashboards', {
+    for: ops,
+    body: dashboardSchema,
+    handle: (ctx, { body }) => saveDashboard(ctx, null, body),
+  });
+  route('GET', '/api/dashboards/:id', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => openDashboard(ctx, params.id),
+  });
+  route('PUT', '/api/dashboards/:id', {
+    for: ops,
+    params: byId,
+    body: dashboardSchema,
+    handle: (ctx, { params, body }) => saveDashboard(ctx, params.id, body),
+  });
+  route('DELETE', '/api/dashboards/:id', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => deleteDashboard(ctx, params.id),
   });
   route('DELETE', '/api/reports/:id', {
     for: ops,

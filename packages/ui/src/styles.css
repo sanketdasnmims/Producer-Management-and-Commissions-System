@@ -1923,3 +1923,54 @@ table.plain thead th {
 table.plain .number {
   text-align: right;
 }
+
+/* A score or goal: its name, how far along it is, and why */
+.score {
+  display: grid;
+  gap: 1rem;
+}
+.score > li {
+  display: grid;
+  gap: 0.3rem;
+}
+.share {
+  display: block;
+  height: 0.5rem;
+  border-radius: 4px;
+  background: var(--wash);
+}
+.share > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+/* Many small choices side by side */
+.ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.1rem;
+}
+.ticks .check {
+  min-height: 1.6rem;
+}
+.ticks legend {
+  margin-bottom: 0.3rem;
+}
+
+/* A dashboard: two reports beside each other, or one across */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+.tiles > .wide {
+  grid-column: 1 / -1;
+}
+@media (max-width: 60rem) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

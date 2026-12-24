@@ -17,6 +17,11 @@ export const loadLinks = (ctx: Ctx): Promise<HierarchyLink[]> =>
             effective_from AS "effectiveFrom", effective_to AS "effectiveTo" FROM hierarchy_link`,
   );
 
+/** Everyone below them today, at any depth. */
+export const teamOf = async (ctx: Ctx, partyId: string): Promise<string[]> => [
+  ...downline(await loadLinks(ctx), partyId, 'COMPENSATION', ctx.today),
+];
+
 export interface HierarchyNode {
   readonly id: string;
   readonly name: string;
