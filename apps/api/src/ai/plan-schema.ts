@@ -32,6 +32,7 @@ const [
   setProduct,
   ,
   setHoldRule,
+  createProfit,
 ] = changeSchema.options;
 
 export const draftChangeSchema = z.discriminatedUnion('type', [
@@ -46,6 +47,7 @@ export const draftChangeSchema = z.discriminatedUnion('type', [
   setPlan,
   setProduct,
   setHoldRule,
+  createProfit,
   moveByName,
   assignByName,
 ]);

@@ -16,6 +16,7 @@ import {
 import type { ProgramLevel } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useRef, useState } from 'react';
+import { ProfitFields } from './profit.js';
 import { LevelsEditor, firstLevel } from '../levels.js';
 
 const TITLES: Record<string, string> = {
@@ -32,6 +33,7 @@ const TITLES: Record<string, string> = {
   CREATE_INCENTIVE: 'New bonus program',
   SET_ENTITY: 'Insurance company',
   SET_HOLD_RULE: 'Payment hold',
+  CREATE_PROFIT_PROGRAM: 'New profit program',
 };
 
 const text = (change: Change, key: string): string => {
@@ -242,6 +244,28 @@ const collect = (change: Change, form: FormData): Change => {
           productCodes: form.getAll('filterProducts').map(String),
           states: codes(read('filterStates').toUpperCase()),
           npns: codes(read('filterNpns')),
+        },
+      };
+    case 'CREATE_PROFIT_PROGRAM':
+      return {
+        type: change.type,
+        name: read('name'),
+        periodStart: read('periodStart'),
+        periodEnd: read('periodEnd'),
+        rules: {
+          method: read('method'),
+          minimumPremium: read('minimumPremium') || '0',
+          bands: (
+            JSON.parse(read('bandsJson') || '[]') as {
+              lossRatioUpTo: string;
+              growthAtLeast: string;
+              pct: string;
+            }[]
+          ).map((band) => ({ ...band, growthAtLeast: band.growthAtLeast || null })),
+          expensePct: read('expensePct') || '0',
+          sharePct: read('sharePct') || '0',
+          carriesLoss: form.get('carriesLoss') !== null,
+          mostPaid: read('mostPaid') || null,
         },
       };
     case 'SET_HOLD_RULE':
@@ -596,6 +620,8 @@ const Fields = ({ change }: { readonly change: Change }) => {
           <ProgramFilters filters={change.filters as Filters | undefined} />
         </>
       );
+    case 'CREATE_PROFIT_PROGRAM':
+      return <ProfitFields change={change} />;
     case 'SET_HOLD_RULE':
       return <HoldFields change={change} />;
     case 'SET_ENTITY':

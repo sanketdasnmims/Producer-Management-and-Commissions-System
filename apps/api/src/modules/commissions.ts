@@ -110,10 +110,32 @@ export const calculate = async (
     limitPct: terms.limits.get(`${product.productLine}:${policy.state}`) ?? null,
   });
   // Someone whose renewals stopped when their contract ended earns nothing on later premium.
-  return lines.filter((line) => {
-    const stopped = terms.renewalsEnd.get(line.partyId);
-    return stopped === undefined || event.event_date <= stopped;
-  });
+  return lines
+    .filter((line) => {
+      const stopped = terms.renewalsEnd.get(line.partyId);
+      return stopped === undefined || event.event_date <= stopped;
+    })
+    .flatMap((line) => {
+      // FIX-28: after an ending, someone keeps only the share they had earned the right to.
+      const vested = terms.vested.get(line.partyId);
+      if (!vested || event.event_date <= vested.endedOn) return [line];
+      if (vested.pct === 0) return [];
+      const amount = money(dec(line.amount).times(vested.pct).dividedBy(100));
+      return [
+        {
+          ...line,
+          amount,
+          trace: [
+            ...line.trace,
+            {
+              label: 'Vested share',
+              detail: `Kept after the contract ended on ${formatDate(vested.endedOn)}`,
+              value: `${vested.pct}% is ${formatMoney(amount)}`,
+            },
+          ],
+        },
+      ];
+    });
 };
 
 /** FIX-11: how much may still be paid early, from the producer's own limit and the plan's. */
@@ -192,13 +214,15 @@ interface NewLine {
   readonly correctsId?: string | null;
   readonly runId?: string | null;
   readonly earnedOn: IsoDate;
+  /** The loan or draw this line belongs to. */
+  readonly agreementId?: string | null;
 }
 
 export const insertLine = async (ctx: Ctx, line: NewLine): Promise<string> => {
   const [row] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO commission_line (party_id, policy_id, event_id, seller_id, kind, status, amount,
-       basis_amount, rate, plan_code, hold_reason, trace, corrects_id, run_id, earned_on)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+       basis_amount, rate, plan_code, hold_reason, trace, corrects_id, run_id, earned_on, agreement_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
     [
       line.partyId,
       line.policyId,
@@ -215,6 +239,7 @@ export const insertLine = async (ctx: Ctx, line: NewLine): Promise<string> => {
       line.correctsId ?? null,
       line.runId ?? null,
       line.earnedOn,
+      line.agreementId ?? null,
     ],
   );
   if (!row) throw new Error('The line was not saved');

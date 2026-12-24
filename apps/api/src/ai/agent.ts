@@ -115,6 +115,8 @@ const place = (change: Change): Pick<AgentStep, 'screen' | 'anchor'> => {
       return { screen: 'parameters', anchor: `parameter:${change.key}` };
     case 'SET_HOLD_RULE':
       return { screen: 'holds', anchor: `hold:${change.code}` };
+    case 'CREATE_PROFIT_PROGRAM':
+      return { screen: 'incentives', anchor: 'new-profit' };
     case 'CREATE_INCENTIVE':
       return { screen: 'incentives', anchor: 'new-program' };
     case 'MOVE_PRODUCER':

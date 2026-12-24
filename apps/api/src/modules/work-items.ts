@@ -20,7 +20,9 @@ export type WorkItemType =
   | 'RECOVERY_APPROVAL'
   | 'PAYEE_REVIEW'
   | 'BONUS_EXCEPTION'
-  | 'WORKFLOW_STEP';
+  | 'WORKFLOW_STEP'
+  | 'AGREEMENT_APPROVAL'
+  | 'PROFIT_APPROVAL';
 
 export interface WorkItem {
   readonly id: string;

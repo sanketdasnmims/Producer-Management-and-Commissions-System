@@ -1437,7 +1437,7 @@ export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<v
   const automatic = ctx.via === 'SYSTEM' && ctx.actor.role === 'PRODUCER';
   const missing = await applyTerms(ctx, row);
   await tx.query(
-    "UPDATE party SET status = 'ACTIVE', ended_on = NULL, ended_reason = NULL, renewals_end_on = NULL WHERE id = $1",
+    "UPDATE party SET status = 'ACTIVE', ended_on = NULL, ended_reason = NULL, vested_pct = NULL, renewals_end_on = NULL WHERE id = $1",
     [row.party_id],
   );
   await tx.query(

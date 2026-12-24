@@ -49,6 +49,15 @@ export const TAX_NAMES = {
   WITHHELD: 'Tax withheld from every payment',
 } as const;
 
+/** "0: 0, 5: 50" as steps, or null when nothing is typed. */
+const readScale = (text: string): { years: number; pct: number }[] | null => {
+  const steps = [...text.matchAll(/(\d+)\s*:\s*(\d+(?:\.\d+)?)/g)].map((step) => ({
+    years: Number(step[1]),
+    pct: Number(step[2]),
+  }));
+  return steps.length > 0 ? steps : null;
+};
+
 export const LevelSelect = ({ now }: { readonly now: string }) => (
   <select name="level" defaultValue={now}>
     {Object.entries(useSession().levels).map(([code, name]) => (
@@ -190,6 +199,8 @@ export const ProducerDrawer = ({
               advanceCapMonths: Number(form.text('advanceCapMonths')),
               advanceMonths: Number(form.text('advanceMonths')),
               recoveryPct: Number(form.text('recoveryPct')),
+              vesting: readScale(form.text('vesting')),
+              vestingLostForCause: form.checked('vestingLostForCause'),
               effectiveFrom: form.text('effectiveFrom'),
             });
             return 'New contract terms saved';
@@ -245,6 +256,27 @@ export const ProducerDrawer = ({
               />
             </Field>
           </div>
+          <Field
+            label="Renewals kept after the contract ends"
+            hint="Years served and percent kept, such as 0: 0, 5: 50, 10: 100. Leave empty to keep everything."
+          >
+            <input
+              name="vesting"
+              pattern="\s*(\d+\s*:\s*\d+(\.\d+)?\s*(,|$)\s*)*"
+              title="Such as 0: 0, 5: 50, 10: 100"
+              defaultValue={(contract?.vesting ?? [])
+                .map((step) => `${step.years}: ${step.pct}`)
+                .join(', ')}
+            />
+          </Field>
+          <label className="check">
+            <input
+              type="checkbox"
+              name="vestingLostForCause"
+              defaultChecked={contract?.vestingLostForCause ?? true}
+            />
+            They keep nothing if the contract ends for cause
+          </label>
           <ContractEffect path={path} />
         </FormDrawer>
       );

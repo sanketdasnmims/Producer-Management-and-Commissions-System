@@ -29,6 +29,7 @@ import {
   paymentFile,
   prepareRun,
 } from '../../modules/runs.js';
+import { approveProfit, profitResults, saveProfitResult } from '../../modules/profit.js';
 import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
 import { loadPlans } from '../../modules/terms.js';
 import { previewTransfer, transferBook } from '../../modules/transfers.js';
@@ -254,6 +255,27 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     },
   });
 
+  route('GET', '/api/profit-programs/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => profitResults(ctx, params.id),
+  });
+  route('POST', '/api/profit-programs/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      partyId: z.uuid(),
+      earnedPremium: positiveAmount,
+      priorPremium: positiveAmount.default('0'),
+      incurredLosses: positiveAmount,
+    }),
+    handle: (ctx, { params, body }) => saveProfitResult(ctx, params.id, body),
+  });
+  route('POST', '/api/profit-results/:id/approve', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => approveProfit(ctx, params.id),
+  });
   route('GET', '/api/programs', { for: 'OPERATIONS', handle: listPrograms });
   route('GET', '/api/programs/:id', {
     for: 'OPERATIONS',

@@ -51,7 +51,7 @@ const plan = async (ctx: Ctx, request: TransferRequest) => {
             coalesce((SELECT advanced - repaid - recovered - written_off FROM advance_account a
               WHERE a.policy_id = y.id AND a.party_id = h.party_id), 0)::text AS owed,
             coalesce((SELECT sum(amount) FROM commission_line l WHERE l.policy_id = y.id AND l.party_id = h.party_id AND l.status = 'READY'
-              AND l.kind NOT IN ('ADVANCE', 'RECOVERY') AND l.earned_on > $3), 0)::text AS earned
+              AND l.kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND l.earned_on > $3), 0)::text AS earned
      FROM policy_holder h JOIN policy y ON y.id = h.policy_id JOIN product d ON d.id = y.product_id
      WHERE h.party_id = $1 AND y.status = 'IN_FORCE' AND ($2::uuid[] IS NULL OR y.id = ANY($2)) ORDER BY y.number`,
     [request.fromId, request.policyIds, addMonths(ctx.today, -12)],

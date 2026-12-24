@@ -333,6 +333,7 @@ const TOUCHES_PAY: ReadonlySet<Change['type']> = new Set([
   'CREATE_INCENTIVE',
   'SET_PARAMETER',
   'SET_HOLD_RULE',
+  'CREATE_PROFIT_PROGRAM',
 ]);
 
 /**

@@ -39,6 +39,11 @@ const KIND_NAMES: Record<string, string> = {
   CHARGEBACK: 'Chargeback',
   ADJUSTMENT: 'Adjustment',
   BONUS: 'Bonus',
+  LOAN: 'Loan paid to you',
+  LOAN_REPAID: 'Loan repaid',
+  DRAW: 'Topped up to your guarantee',
+  DRAW_REPAID: 'Guarantee earned back',
+  TOP_UP: 'Topped up, yours to keep',
   CARRIED: 'Carried from last time',
 };
 /** Short meanings for insurance words, shown on hover, tap or focus. One wording everywhere. */

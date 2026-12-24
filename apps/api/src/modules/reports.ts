@@ -56,11 +56,11 @@ const sum = (rows: readonly Record<string, unknown>[], key: string): string =>
 const commissionByLine = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, 'key'>> => {
   const rows = await ctx.tx.query<Record<string, string>>(
     `SELECT coalesce(d.product_line, 'NONE') AS line,
-            coalesce(sum(l.amount) FILTER (WHERE l.kind IN ('COMMISSION', 'ADJUSTMENT')), 0)::text AS commission,
+            coalesce(sum(l.amount) FILTER (WHERE l.kind IN ('COMMISSION', 'ADJUSTMENT', 'TOP_UP')), 0)::text AS commission,
             coalesce(sum(l.amount) FILTER (WHERE l.kind = 'OVERRIDE'), 0)::text AS overrides,
             coalesce(sum(l.amount) FILTER (WHERE l.kind = 'BONUS'), 0)::text AS bonus,
             coalesce(sum(l.amount) FILTER (WHERE l.kind = 'CHARGEBACK'), 0)::text AS chargebacks,
-            coalesce(sum(l.amount) FILTER (WHERE l.kind IN ('ADVANCE', 'RECOVERY')), 0)::text AS advances,
+            coalesce(sum(l.amount) FILTER (WHERE l.kind IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')), 0)::text AS advances,
             sum(l.amount)::text AS total,
             coalesce(sum(l.amount) FILTER (WHERE r.status = 'PAID'), 0)::text AS "inRuns",
             coalesce(sum(l.amount) FILTER (WHERE r.status IS DISTINCT FROM 'PAID'), 0)::text AS waiting
@@ -86,7 +86,7 @@ const commissionByLine = async (ctx: Ctx, filters: Filters): Promise<Omit<Report
       column('overrides', 'Overrides', 'money'),
       column('bonus', 'Bonuses', 'money'),
       column('chargebacks', 'Chargebacks', 'money'),
-      column('advances', 'Advances, net', 'money'),
+      column('advances', 'Advances, loans and draws, net', 'money'),
       column('total', 'Total', 'money'),
       column('inRuns', 'In paid runs', 'money'),
       column('waiting', 'Waiting for a run', 'money'),
@@ -106,10 +106,10 @@ const tieToLedger = async (ctx: Ctx): Promise<Report['ties']> => {
     `SELECT (SELECT coalesce(sum(l.amount), 0) FROM commission_line l JOIN commission_run r ON r.id = l.run_id
                WHERE r.status = 'PAID')::text AS activity,
             (SELECT coalesce(sum(debit - credit), 0) FROM journal_entry
-               WHERE run_id IS NOT NULL AND account IN ('Commission expense', 'Agent advances receivable'))::text AS ledger,
+               WHERE run_id IS NOT NULL AND account IN ('Commission expense', 'Agent advances receivable', 'Loans and draws receivable'))::text AS ledger,
             (SELECT coalesce(sum(p.paid), 0) FROM payment p JOIN commission_run r ON r.id = p.run_id
                WHERE r.status = 'PAID')::text AS paid,
-            (SELECT coalesce(sum(credit - debit), 0) FROM journal_entry WHERE account = 'Cash clearing')::text AS cash`,
+            (SELECT coalesce(sum(credit - debit), 0) FROM journal_entry WHERE account IN ('Cash clearing', 'Tax withheld payable'))::text AS cash`,
   );
   if (!row) return [];
   return [
@@ -120,7 +120,11 @@ const tieToLedger = async (ctx: Ctx): Promise<Report['ties']> => {
       ok: dec(row.activity).equals(row.ledger),
     },
     { label: 'Paid in all runs', amount: row.paid, ok: null },
-    { label: 'Cash in the ledger', amount: row.cash, ok: dec(row.paid).equals(row.cash) },
+    {
+      label: 'Cash and tax withheld in the ledger',
+      amount: row.cash,
+      ok: dec(row.paid).equals(row.cash),
+    },
   ];
 };
 
@@ -454,7 +458,7 @@ export const insights = async (ctx: Ctx, filters: Filters): Promise<Insights> =>
     values,
   );
   const [earned] = await tx.query<{ earned: string; chargebacks: string }>(
-    `SELECT coalesce(sum(l.amount) FILTER (WHERE l.kind NOT IN ('ADVANCE', 'RECOVERY')), 0)::text AS earned,
+    `SELECT coalesce(sum(l.amount) FILTER (WHERE l.kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')), 0)::text AS earned,
             coalesce(sum(l.amount) FILTER (WHERE l.kind = 'CHARGEBACK'), 0)::text AS chargebacks
      FROM ${LINES} WHERE ${LINE_FILTER}`,
     values,
@@ -483,7 +487,7 @@ export const insights = async (ctx: Ctx, filters: Filters): Promise<Insights> =>
     ),
     commissionByMonth: await months(
       `SELECT date_trunc('month', l.earned_on) AS month, sum(l.amount) AS amount FROM ${LINES}
-       WHERE l.kind NOT IN ('ADVANCE', 'RECOVERY') AND ${LINE_FILTER} GROUP BY 1`,
+       WHERE l.kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND ${LINE_FILTER} GROUP BY 1`,
     ),
     premiumByLine: await tx.query(
       `SELECT d.product_line AS line, ${PREMIUM} AS amount FROM ${SOLD} GROUP BY 1 ORDER BY sum(y.annual_premium * s.credit_pct / 100) DESC`,
@@ -496,7 +500,7 @@ export const insights = async (ctx: Ctx, filters: Filters): Promise<Insights> =>
     producers: await tx.query(
       `SELECT p.id, p.name, x.policies, x.premium::numeric(14,2)::text AS premium,
               (SELECT coalesce(sum(l.amount), 0) FROM commission_line l WHERE l.party_id = p.id AND l.status = 'READY'
-                 AND l.kind NOT IN ('ADVANCE', 'RECOVERY') AND l.earned_on BETWEEN $1 AND $2)::text AS earned
+                 AND l.kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND l.earned_on BETWEEN $1 AND $2)::text AS earned
        FROM (SELECT s.party_id, count(*)::int AS policies, sum(y.annual_premium * s.credit_pct / 100) AS premium
              FROM ${SOLD} GROUP BY s.party_id) x JOIN party p ON p.id = x.party_id ORDER BY x.premium DESC LIMIT 25`,
       values,

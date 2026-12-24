@@ -18,6 +18,7 @@ import {
   undoChangeSet,
 } from '../../modules/configuration.js';
 import { type Ctx, seesSensitive } from '../../modules/context.js';
+import { listProfitPrograms } from '../../modules/profit.js';
 import { listPrograms } from '../../modules/incentives.js';
 import { PARAMETERS, loadParameters } from '../../modules/parameters.js';
 import { CONDITIONS, TEMPLATES, TRIGGERS, workflowSchema } from '../../modules/workflow-rules.js';
@@ -56,6 +57,7 @@ const readConfiguration = async (ctx: Ctx) => {
     ),
     entities: await ctx.tx.query('SELECT id, code, name, naic FROM legal_entity ORDER BY name'),
     programs: await listPrograms(ctx),
+    profitPrograms: await listProfitPrograms(ctx),
     holdRules: await ctx.tx.query(
       `SELECT code, kind, value::float AS value, states, levels, reason, is_on AS "isOn" FROM hold_rule ORDER BY code`,
     ),

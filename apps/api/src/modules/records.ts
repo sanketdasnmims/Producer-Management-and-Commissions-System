@@ -201,7 +201,7 @@ export const getPolicy = async (ctx: Ctx, id: string): Promise<PolicyRecord> => 
     events: await tx.query(
       `SELECT e.id, e.source_event_id AS "sourceEventId", e.kind, e.amount::text, e.event_date AS date,
               coalesce((SELECT sum(amount) FROM commission_line l WHERE l.event_id = e.id AND l.status = 'READY'
-                 AND l.kind NOT IN ('ADVANCE', 'RECOVERY')), 0)::text AS earned,
+                 AND l.kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')), 0)::text AS earned,
               coalesce((SELECT sum(amount) FROM commission_line l WHERE l.event_id = e.id AND l.status = 'READY'), 0)::text AS payable
        FROM premium_event e WHERE e.policy_id = $1 AND e.status = 'POSTED' ORDER BY e.seq DESC`,
       [id],
@@ -279,9 +279,9 @@ export const scorecardFor = async (ctx: Ctx, partyId: string) => {
             coalesce(sum(credited) FILTER (WHERE effective_on > $4 AND effective_on <= $5
               AND (ended_on IS NULL OR ended_on >= effective_on + interval '13 months')), 0)::text AS kept,
             coalesce((SELECT sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-              AND kind NOT IN ('ADVANCE', 'RECOVERY') AND earned_on > $2), 0)::text AS earned,
+              AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND earned_on > $2), 0)::text AS earned,
             coalesce((SELECT sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-              AND kind NOT IN ('ADVANCE', 'RECOVERY') AND earned_on > $3 AND earned_on <= $2), 0)::text AS "earnedBefore",
+              AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND earned_on > $3 AND earned_on <= $2), 0)::text AS "earnedBefore",
             coalesce((SELECT -sum(amount) FROM commission_line WHERE party_id = $1 AND status = 'READY'
               AND kind = 'CHARGEBACK' AND earned_on > $2), 0)::text AS chargebacks,
             coalesce((SELECT sum(advanced - repaid - recovered - written_off) FROM advance_account WHERE party_id = $1), 0)::text AS debt
@@ -302,7 +302,7 @@ export const scorecardFor = async (ctx: Ctx, partyId: string) => {
             (SELECT count(*) FROM policy y JOIN policy_seller s ON s.policy_id = y.id
                WHERE s.party_id = $1 AND date_trunc('month', y.sale_date) = m)::int AS policies,
             (SELECT coalesce(sum(amount), 0) FROM commission_line WHERE party_id = $1 AND status = 'READY'
-               AND kind NOT IN ('ADVANCE', 'RECOVERY') AND date_trunc('month', earned_on) = m)::text AS earned,
+               AND kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID') AND date_trunc('month', earned_on) = m)::text AS earned,
             (SELECT coalesce(sum(amount), 0) FROM commission_line WHERE party_id = $1 AND status = 'READY'
                AND kind = 'ADVANCE' AND date_trunc('month', earned_on) = m)::text AS advanced
      FROM generate_series(date_trunc('month', $2::date) - interval '11 months', date_trunc('month', $2::date), interval '1 month') m ORDER BY m`,

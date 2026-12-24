@@ -37,6 +37,8 @@ export interface Terms {
   readonly advanceCaps: ReadonlyMap<string, string>;
   /** The last day someone with an ended contract earns on renewals. */
   readonly renewalsEnd: ReadonlyMap<string, string>;
+  /** Ended contracts where only part of later commission is kept. */
+  readonly vested: ReadonlyMap<string, { readonly endedOn: string; readonly pct: number }>;
 }
 
 export const loadPlans = (ctx: Ctx): Promise<CommissionPlan[]> =>
@@ -80,6 +82,13 @@ export const loadTerms = async (ctx: Ctx): Promise<Terms> => {
           'SELECT id, renewals_end_on AS day FROM party WHERE renewals_end_on IS NOT NULL',
         )
       ).map((row) => [row.id, row.day]),
+    ),
+    vested: new Map(
+      (
+        await tx.query<{ id: string; endedOn: string; pct: number }>(
+          'SELECT id, ended_on AS "endedOn", vested_pct::float AS pct FROM party WHERE ended_on IS NOT NULL AND vested_pct < 100',
+        )
+      ).map(({ id, ...row }) => [id, row]),
     ),
     contracts: await tx.query<Terms['contracts'][number]>(
       `SELECT party_id AS "partyId", level, advance_months AS "advanceMonths",

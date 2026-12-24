@@ -12,6 +12,7 @@ import { conflict, invalid, notFound } from '../http/errors.js';
 import { AUTHORITY, LINE_LABELS } from './clearance.js';
 import type { Ctx } from './context.js';
 import { moveProducer } from './hierarchy.js';
+import { profitRules } from './profit.js';
 import { PARAMETERS } from './parameters.js';
 import type { Terms } from './terms.js';
 
@@ -194,6 +195,14 @@ export const changeSchema = z.discriminatedUnion('type', [
     reason: z.string().trim().min(5, 'Say why it waits. The producer reads this.').max(200),
     isOn: z.boolean().default(true),
   }),
+  z.object({
+    /** FIX-27: contingent commission, or a share of profit. */
+    type: z.literal('CREATE_PROFIT_PROGRAM'),
+    name: z.string().trim().min(2).max(80),
+    periodStart: date,
+    periodEnd: date,
+    rules: profitRules,
+  }),
 ]);
 
 export type Change = z.infer<typeof changeSchema>;
@@ -284,6 +293,8 @@ export const describeChange = (
       return `${change.name}: ${change.advanceMonths === null ? "paid early as each producer's contract says" : change.advanceMonths === 0 ? 'never paid early' : `at most ${change.advanceMonths} months paid early`}`;
     case 'ASSIGN_PLAN':
       return `Pay ${change.partyName} on ${names[change.planCode] ?? change.planCode} for ${LINE_LABELS[change.productLine]} from ${formatDate(change.effectiveFrom)}`;
+    case 'CREATE_PROFIT_PROGRAM':
+      return `New profit program ${change.name}, ${formatDate(change.periodStart)} to ${formatDate(change.periodEnd)}, ${change.rules.method === 'LOSS_RATIO' ? `${change.rules.bands.length} loss ratio band${change.rules.bands.length === 1 ? '' : 's'}` : `${change.rules.sharePct}% of profit`}`;
     case 'SET_HOLD_RULE':
       return `${change.isOn ? 'Hold a payment' : 'Stop holding a payment'} ${holdWords(change)}${change.levels.length > 0 ? ` for ${change.levels.map((code) => names[code] ?? code).join(', ')}` : ''}`;
     case 'MOVE_PRODUCER':
@@ -599,6 +610,17 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
         ? { created: [{ table: 'incentive_program', id: created.id }], restored: [] }
         : NOTHING;
     }
+    case 'CREATE_PROFIT_PROGRAM': {
+      if (change.periodStart >= change.periodEnd)
+        throw invalid('The period must end after it starts.');
+      const [created] = await tx.query<{ id: string }>(
+        'INSERT INTO profit_program (name, period_start, period_end, rules) VALUES ($1, $2, $3, $4) RETURNING id',
+        [change.name, change.periodStart, change.periodEnd, JSON.stringify(change.rules)],
+      );
+      return created
+        ? { created: [{ table: 'profit_program', id: created.id }], restored: [] }
+        : NOTHING;
+    }
     case 'SET_HOLD_RULE': {
       if (change.kind === 'HOME_STATE' && change.states.length === 0)
         throw invalid('Choose at least one state.');
@@ -806,6 +828,7 @@ const UNDOABLE = new Set([
   'state_rule',
   'parameter',
   'hold_rule',
+  'profit_program',
 ]);
 
 export const revertChange = async (ctx: Ctx, undo: Undo): Promise<void> => {

@@ -279,6 +279,8 @@ export interface Producer {
     readonly recoveryPct: string;
     readonly advanceCap: string | null;
     readonly advanceCapMonths: number;
+    readonly vesting: readonly { readonly years: number; readonly pct: number }[] | null;
+    readonly vestingLostForCause: boolean;
     readonly effectiveFrom: string;
     readonly effectiveTo: string | null;
   }[];
@@ -351,6 +353,25 @@ export interface Configuration {
     readonly renewalFee: string | null;
     readonly educationHours: number | null;
     readonly educationMonths: number;
+  }[];
+  readonly profitPrograms: {
+    readonly id: string;
+    readonly name: string;
+    readonly periodStart: string;
+    readonly periodEnd: string;
+    readonly rules: {
+      readonly method: 'LOSS_RATIO' | 'PROFIT_SHARE';
+      readonly minimumPremium: string;
+      readonly bands: readonly {
+        readonly lossRatioUpTo: string;
+        readonly growthAtLeast: string | null;
+        readonly pct: string;
+      }[];
+      readonly expensePct: string;
+      readonly sharePct: string;
+      readonly carriesLoss: boolean;
+      readonly mostPaid: string | null;
+    };
   }[];
   readonly holdRules: {
     readonly code: string;

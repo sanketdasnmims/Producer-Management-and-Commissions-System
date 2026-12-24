@@ -239,6 +239,29 @@ const Decision = ({
             })}
           </div>
         );
+      case 'AGREEMENT_APPROVAL':
+        return (
+          <div className="row">
+            {send('Approve', `/agreements/${item.subjectId}/decide`, 'Approved', {
+              body: { approve: true },
+            })}
+            {send('Say no', `/agreements/${item.subjectId}/decide`, 'Declined', {
+              body: { approve: false },
+              main: false,
+            })}
+          </div>
+        );
+      case 'PROFIT_APPROVAL':
+        return (
+          <>
+            <p className="quiet small">
+              If a figure is wrong, enter the results again on the program’s page.
+            </p>
+            <div>
+              {send('Approve and pay', `/profit-results/${item.subjectId}/approve`, 'Approved')}
+            </div>
+          </>
+        );
       case 'WORKFLOW_STEP':
         return (
           <>
@@ -437,7 +460,15 @@ const GROUPS = {
   },
   PAY: {
     label: 'Pay',
-    types: ['HELD_COMMISSION', 'DISPUTE', 'RECOVERY_APPROVAL', 'PAYEE_REVIEW', 'BONUS_EXCEPTION'],
+    types: [
+      'HELD_COMMISSION',
+      'DISPUTE',
+      'RECOVERY_APPROVAL',
+      'PAYEE_REVIEW',
+      'BONUS_EXCEPTION',
+      'AGREEMENT_APPROVAL',
+      'PROFIT_APPROVAL',
+    ],
   },
   DATA: { label: 'Data', types: ['SUSPENSE', 'EVENT_CONFLICT'] },
 } as const satisfies Record<string, { label: string; types: readonly string[] }>;

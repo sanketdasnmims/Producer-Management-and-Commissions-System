@@ -1,3 +1,4 @@
+import { profitResults } from './profit.js';
 import { stepEvidence } from './workflows.js';
 import { type ProductLine, formatDate, formatMoney, plusWorkingDays } from '@pmc/domain';
 import { notFound } from '../http/errors.js';
@@ -215,6 +216,41 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
             ]
           : [],
       };
+    }
+    case 'AGREEMENT_APPROVAL': {
+      const [row] = await tx.query<{ party_id: string; by: string; reason: string }>(
+        'SELECT g.party_id, u.name AS by, g.reason FROM pay_agreement g JOIN app_user u ON u.id = g.asked_by WHERE g.id = $1',
+        [id],
+      );
+      return row
+        ? {
+            ...EMPTY,
+            partyId: row.party_id,
+            facts: [
+              { label: 'Asked by', value: row.by },
+              { label: 'Why', value: row.reason },
+            ],
+          }
+        : EMPTY;
+    }
+    case 'PROFIT_APPROVAL': {
+      const [row] = await tx.query<{ party_id: string; program_id: string }>(
+        'SELECT party_id, program_id FROM profit_result WHERE id = $1',
+        [id],
+      );
+      const result = row
+        ? (await profitResults(ctx, row.program_id)).find((item) => item.id === id)
+        : undefined;
+      return row && result
+        ? {
+            ...EMPTY,
+            partyId: row.party_id,
+            facts: [
+              { label: 'Entered by', value: result.enteredBy },
+              ...result.steps.map((step) => ({ label: step.label, value: step.value })),
+            ],
+          }
+        : EMPTY;
     }
     case 'WORKFLOW_STEP': {
       const found = await stepEvidence(ctx, id);

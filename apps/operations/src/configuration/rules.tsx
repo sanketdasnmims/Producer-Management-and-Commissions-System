@@ -27,6 +27,7 @@ import { formatMoney } from '@pmc/domain';
 import { useState } from 'react';
 import { HOLD_KINDS } from './change-form.js';
 import { useDraft } from './draft.js';
+import { ProfitPrograms } from './profit.js';
 import { EditButton, Setup, useNextMonth } from './shared.js';
 
 export const ProductsPage = () => (
@@ -546,129 +547,132 @@ export const ProgramsPage = () => {
       }
     >
       {(config) => (
-        <Load<Program[]> path="/programs">
-          {(programs) => {
-            const id = chosen ?? programs[0]?.id;
-            return (
-              <>
-                <Table
-                  label="Programs"
-                  empty="No bonus program yet. Add one with levels, and it measures producers by itself."
-                  rows={programs}
-                  rowKey={(program) => program.id}
-                  open={(program) => setChosen(program.id)}
-                  columns={[
-                    { name: 'Program', show: (program) => program.name },
-                    {
-                      name: 'Line',
-                      show: (program) =>
-                        program.productLine ? LINE_NAMES[program.productLine] : 'Every line',
-                    },
-                    {
-                      name: 'Period',
-                      show: (program) =>
-                        `${showDate(program.periodStart)} to ${showDate(program.periodEnd)}`,
-                    },
-                    {
-                      name: 'Status',
-                      show: (program) => (
-                        <Tag tone={program.finalizedOn ? 'good' : 'wait'}>
-                          {program.finalizedOn ? 'Final' : 'Running'}
-                        </Tag>
-                      ),
-                    },
-                  ]}
-                />
-                <LevelTable program={config.programs.find((program) => program.id === id)} />
-                {id ? (
-                  <Load<Standing[]> path={`/programs/${id}`}>
-                    {(standings) => (
-                      <Section title="Where everyone stands">
-                        <Table
-                          label="Standings"
-                          empty="No one has sold in this program."
-                          rows={standings}
-                          rowKey={(row) => row.partyId}
-                          columns={[
-                            { name: 'Producer', show: (row) => row.partyName },
-                            {
-                              name: 'Standing',
-                              show: (row) => <StandingNote standing={row} named={false} />,
-                            },
-                            {
-                              name: 'Bonus so far',
-                              number: true,
-                              show: (row) => <Money value={row.payout} />,
-                            },
-                            {
-                              name: 'Already paid',
-                              number: true,
-                              show: (row) => <Money value={row.paidSoFar} />,
-                            },
-                            {
-                              name: 'Exception',
-                              show: (row) =>
-                                row.exception ? (
-                                  <span title={row.exception.reason}>
-                                    <Tag
-                                      tone={row.exception.status === 'APPROVED' ? 'good' : 'wait'}
+        <>
+          <Load<Program[]> path="/programs">
+            {(programs) => {
+              const id = chosen ?? programs[0]?.id;
+              return (
+                <>
+                  <Table
+                    label="Programs"
+                    empty="No bonus program yet. Add one with levels, and it measures producers by itself."
+                    rows={programs}
+                    rowKey={(program) => program.id}
+                    open={(program) => setChosen(program.id)}
+                    columns={[
+                      { name: 'Program', show: (program) => program.name },
+                      {
+                        name: 'Line',
+                        show: (program) =>
+                          program.productLine ? LINE_NAMES[program.productLine] : 'Every line',
+                      },
+                      {
+                        name: 'Period',
+                        show: (program) =>
+                          `${showDate(program.periodStart)} to ${showDate(program.periodEnd)}`,
+                      },
+                      {
+                        name: 'Status',
+                        show: (program) => (
+                          <Tag tone={program.finalizedOn ? 'good' : 'wait'}>
+                            {program.finalizedOn ? 'Final' : 'Running'}
+                          </Tag>
+                        ),
+                      },
+                    ]}
+                  />
+                  <LevelTable program={config.programs.find((program) => program.id === id)} />
+                  {id ? (
+                    <Load<Standing[]> path={`/programs/${id}`}>
+                      {(standings) => (
+                        <Section title="Where everyone stands">
+                          <Table
+                            label="Standings"
+                            empty="No one has sold in this program."
+                            rows={standings}
+                            rowKey={(row) => row.partyId}
+                            columns={[
+                              { name: 'Producer', show: (row) => row.partyName },
+                              {
+                                name: 'Standing',
+                                show: (row) => <StandingNote standing={row} named={false} />,
+                              },
+                              {
+                                name: 'Bonus so far',
+                                number: true,
+                                show: (row) => <Money value={row.payout} />,
+                              },
+                              {
+                                name: 'Already paid',
+                                number: true,
+                                show: (row) => <Money value={row.paidSoFar} />,
+                              },
+                              {
+                                name: 'Exception',
+                                show: (row) =>
+                                  row.exception ? (
+                                    <span title={row.exception.reason}>
+                                      <Tag
+                                        tone={row.exception.status === 'APPROVED' ? 'good' : 'wait'}
+                                      >
+                                        {row.exception.status === 'APPROVED'
+                                          ? 'Agreed'
+                                          : 'Waits for a second person'}
+                                      </Tag>
+                                    </span>
+                                  ) : programs.find((program) => program.id === id)
+                                      ?.finalizedOn ? null : (
+                                    <button
+                                      type="button"
+                                      className="link-button"
+                                      onClick={() => setException(row)}
                                     >
-                                      {row.exception.status === 'APPROVED'
-                                        ? 'Agreed'
-                                        : 'Waits for a second person'}
-                                    </Tag>
-                                  </span>
-                                ) : programs.find((program) => program.id === id)
-                                    ?.finalizedOn ? null : (
-                                  <button
-                                    type="button"
-                                    className="link-button"
-                                    onClick={() => setException(row)}
-                                  >
-                                    Ask for one
-                                  </button>
-                                ),
-                            },
-                          ]}
-                        />
-                        <Problem error={act.error} />
-                        {programs.find((program) => program.id === id)?.finalizedOn ? null : (
-                          <div>
-                            <ConfirmButton
-                              label="Make results final"
-                              title="Make these results final?"
-                              confirm="Make them final"
-                              busy={act.isPending}
-                              act={() =>
-                                act.mutate({
-                                  path: `/programs/${id}/finalize`,
-                                  said: 'Results are final and wait for a payment run',
-                                })
-                              }
-                            >
-                              <p>
-                                Everyone keeps the level they have now, and what is left to pay
-                                joins the next payment run. This cannot be undone.
-                              </p>
-                            </ConfirmButton>
-                          </div>
-                        )}
-                        {exception ? (
-                          <ExceptionDrawer
-                            programId={id}
-                            program={config.programs.find((program) => program.id === id)}
-                            row={exception}
-                            close={() => setException(null)}
+                                      Ask for one
+                                    </button>
+                                  ),
+                              },
+                            ]}
                           />
-                        ) : null}
-                      </Section>
-                    )}
-                  </Load>
-                ) : null}
-              </>
-            );
-          }}
-        </Load>
+                          <Problem error={act.error} />
+                          {programs.find((program) => program.id === id)?.finalizedOn ? null : (
+                            <div>
+                              <ConfirmButton
+                                label="Make results final"
+                                title="Make these results final?"
+                                confirm="Make them final"
+                                busy={act.isPending}
+                                act={() =>
+                                  act.mutate({
+                                    path: `/programs/${id}/finalize`,
+                                    said: 'Results are final and wait for a payment run',
+                                  })
+                                }
+                              >
+                                <p>
+                                  Everyone keeps the level they have now, and what is left to pay
+                                  joins the next payment run. This cannot be undone.
+                                </p>
+                              </ConfirmButton>
+                            </div>
+                          )}
+                          {exception ? (
+                            <ExceptionDrawer
+                              programId={id}
+                              program={config.programs.find((program) => program.id === id)}
+                              row={exception}
+                              close={() => setException(null)}
+                            />
+                          ) : null}
+                        </Section>
+                      )}
+                    </Load>
+                  ) : null}
+                </>
+              );
+            }}
+          </Load>
+          <ProfitPrograms config={config} />
+        </>
       )}
     </Setup>
   );

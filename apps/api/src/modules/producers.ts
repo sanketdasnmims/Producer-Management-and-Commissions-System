@@ -1,4 +1,11 @@
-import { type HierarchyLink, type IsoDate, addDays, formatDate, isActiveOn } from '@pmc/domain';
+import {
+  type HierarchyLink,
+  type IsoDate,
+  type VestingStep,
+  addDays,
+  formatDate,
+  isActiveOn,
+} from '@pmc/domain';
 import { forbidden, invalid, notFound } from '../http/errors.js';
 import type { FileSealer } from '../ports/registry.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
@@ -153,7 +160,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
     ),
     contracts: await tx.query(
       `SELECT id, level, advance_months AS "advanceMonths", recovery_pct AS "recoveryPct",
-              advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths",
+              advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths", vesting, vesting_lost_for_cause AS "vestingLostForCause",
               effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
        FROM contract WHERE party_id = $1 ORDER BY effective_from DESC`,
       [id],
@@ -189,11 +196,20 @@ export const setContract = async (
     readonly recoveryPct: number;
     readonly advanceCap?: string | null | undefined;
     readonly advanceCapMonths?: number | undefined;
+    /** Null keeps everything after an ending. Left out, the scale on file stays. */
+    readonly vesting?: readonly VestingStep[] | null | undefined;
+    readonly vestingLostForCause?: boolean | undefined;
     readonly effectiveFrom: IsoDate;
   },
 ): Promise<void> => {
-  const [current] = await ctx.tx.query<{ id: string; effective_from: IsoDate; level: string }>(
-    'SELECT id, effective_from, level FROM contract WHERE party_id = $1 AND effective_to IS NULL',
+  const [current] = await ctx.tx.query<{
+    id: string;
+    effective_from: IsoDate;
+    level: string;
+    vesting: VestingStep[] | null;
+    vesting_lost_for_cause: boolean;
+  }>(
+    'SELECT id, effective_from, level, vesting, vesting_lost_for_cause FROM contract WHERE party_id = $1 AND effective_to IS NULL',
     [partyId],
   );
   if (current) {
@@ -208,8 +224,9 @@ export const setContract = async (
     ]);
   }
   await ctx.tx.query(
-    `INSERT INTO contract (party_id, level, advance_months, recovery_pct, effective_from, advance_cap, advance_cap_months)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO contract (party_id, level, advance_months, recovery_pct, effective_from, advance_cap, advance_cap_months,
+                           vesting, vesting_lost_for_cause)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       partyId,
       terms.level,
@@ -218,6 +235,8 @@ export const setContract = async (
       terms.effectiveFrom,
       terms.advanceCap ?? null,
       terms.advanceCapMonths ?? 12,
+      JSON.stringify(terms.vesting === undefined ? (current?.vesting ?? null) : terms.vesting),
+      terms.vestingLostForCause ?? current?.vesting_lost_for_cause ?? true,
     ],
   );
   await audit(ctx, {

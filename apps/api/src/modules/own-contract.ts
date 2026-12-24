@@ -12,6 +12,8 @@ interface ContractRow {
   readonly recoveryPct: string;
   readonly advanceCap: string | null;
   readonly advanceCapMonths: number;
+  readonly vesting: readonly { readonly years: number; readonly pct: number }[] | null;
+  readonly vestingLostForCause: boolean;
   readonly effectiveFrom: IsoDate;
   readonly effectiveTo: IsoDate | null;
 }
@@ -29,6 +31,12 @@ const inWords = (row: ContractRow): string[] => [
         `If a policy ends before that is earned, you owe the rest. At most ${Number(row.recoveryPct)}% of a payment goes towards it.`,
       ]
     : []),
+  row.vesting && row.vesting.length > 0
+    ? `If your contract ends, you keep part of your renewals: ${[...row.vesting]
+        .sort((a, b) => a.years - b.years)
+        .map((step) => `${step.pct}% from year ${step.years}`)
+        .join(', ')}.${row.vestingLostForCause ? ' You keep none if it ends for cause.' : ''}`
+    : 'If your contract ends, renewals follow what is agreed then.',
 ];
 
 /** FIX-41: a producer's own terms and rates today, what changes next, and what they signed. */
@@ -37,7 +45,7 @@ export const ownContract = async (ctx: Ctx, partyId: string) => {
   const names = await levelNames(ctx);
   const contracts = await tx.query<ContractRow>(
     `SELECT level, advance_months AS "advanceMonths", recovery_pct::text AS "recoveryPct",
-            advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths",
+            advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths", vesting, vesting_lost_for_cause AS "vestingLostForCause",
             effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
      FROM contract WHERE party_id = $1 ORDER BY effective_from`,
     [partyId],

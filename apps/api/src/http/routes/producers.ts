@@ -5,6 +5,12 @@ import { terminateAppointment, requestAppointment } from '../../modules/appointm
 import { addAuthority, decideAuthority } from '../../modules/authority.js';
 import { startWorkflows } from '../../modules/workflows.js';
 import { setTaxTreatment } from '../../modules/people.js';
+import {
+  askAgreement,
+  decideAgreement,
+  endAgreement,
+  listAgreements,
+} from '../../modules/agreements.js';
 import { cancelEnding, endContract, previewEnding } from '../../modules/ending.js';
 import { contractEffect } from '../../modules/configuration.js';
 import { saleExample } from '../../modules/what-if.js';
@@ -64,6 +70,12 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     recoveryPct: z.number().min(0).max(100),
     advanceCap: positiveAmount.nullable().optional(),
     advanceCapMonths: z.number().int().min(1).max(60).optional(),
+    vesting: z
+      .array(z.object({ years: z.number().int().min(0).max(50), pct: z.number().min(0).max(100) }))
+      .max(10)
+      .nullable()
+      .optional(),
+    vestingLostForCause: z.boolean().optional(),
     effectiveFrom: date,
   });
   route('POST', '/api/producers/:id/contract', {
@@ -80,6 +92,38 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     params: byId,
     body: z.object({ treatment: z.enum(['REPORTED', 'NOT_REPORTED', 'WITHHELD']), reason }),
     handle: (ctx, { params, body }) => setTaxTreatment(ctx, params.id, body),
+  });
+  route('GET', '/api/producers/:id/agreements', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => listAgreements(ctx, params.id),
+  });
+  route('POST', '/api/producers/:id/agreements', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      kind: z.enum(['LOAN', 'DRAW']),
+      amount: positiveAmount.nullable().default(null),
+      perRun: positiveAmount,
+      recoverable: z.boolean().default(true),
+      mostOwed: positiveAmount.nullable().default(null),
+      startsOn: date,
+      endsOn: date.nullable().default(null),
+      reason,
+    }),
+    handle: async (ctx, { params, body }) => ({ id: await askAgreement(ctx, params.id, body) }),
+  });
+  route('POST', '/api/agreements/:id/decide', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ approve: z.boolean() }),
+    handle: (ctx, { params, body }) => decideAgreement(ctx, params.id, body.approve),
+  });
+  route('POST', '/api/agreements/:id/end', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ endsOn: date }),
+    handle: (ctx, { params, body }) => endAgreement(ctx, params.id, body.endsOn),
   });
   const place = z.object({ state, productLine });
   route('POST', '/api/producers/:id/authority', {

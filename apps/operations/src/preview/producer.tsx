@@ -45,6 +45,7 @@ import { DebtDrawer } from './balances.js';
 import { DocumentTable } from './credentials.js';
 import { type Filing, FilingTable } from './filings.js';
 import { LineTable, Notes, Sim, changedValues } from './parts.js';
+import { Agreements } from './agreements.js';
 import { type Opened, ProducerDrawer, TAX_NAMES } from './producer-drawers.js';
 import { StatusTag } from './producers.js';
 
@@ -290,6 +291,7 @@ const Profile = ({ producer, open }: TabProps) => {
           </div>
         </Section>
         <PaySplit path={`/producers/${producer.id}`} person={producer} />
+        <Agreements id={producer.id} />
       </div>
     </div>
   );

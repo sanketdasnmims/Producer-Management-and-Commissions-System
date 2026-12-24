@@ -2,6 +2,7 @@ import { type IsoDate, addDays, formatDate } from '@pmc/domain';
 import { conflict, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
 import { terminateAppointment } from './appointments.js';
+import { vestingOn } from './agreements.js';
 import { listAdvances } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { sendMessage } from './messages.js';
@@ -16,13 +17,16 @@ export interface EndingPreview {
   readonly held: string;
   readonly waiting: string;
   readonly owed: string;
+  /** The share of later commission kept, when the contract has a vesting scale. */
+  readonly vesting: { readonly pct: number; readonly years: number; readonly hasScale: boolean };
+  readonly agreements: string;
   /** Producers directly under them, who need a new upline. */
   readonly team: { readonly id: string; readonly name: string }[];
 }
 
 /** Everything that has to be settled when a producer leaves, before anyone confirms it. */
 export const previewEnding = async (ctx: Ctx, partyId: string): Promise<EndingPreview> => {
-  const [row] = await ctx.tx.query<Omit<EndingPreview, 'appointments' | 'team'>>(
+  const [row] = await ctx.tx.query<Omit<EndingPreview, 'appointments' | 'team' | 'vesting'>>(
     `SELECT p.name, p.ended_on AS "endedOn",
             (SELECT count(*)::int FROM policy_holder h JOIN policy y ON y.id = h.policy_id
              WHERE h.party_id = p.id AND y.status = 'IN_FORCE') AS policies,
@@ -30,13 +34,16 @@ export const previewEnding = async (ctx: Ctx, partyId: string): Promise<EndingPr
              JOIN policy y ON y.id = h.policy_id WHERE h.party_id = p.id AND y.status = 'IN_FORCE') AS premium,
             (SELECT coalesce(sum(amount), 0)::text FROM commission_line WHERE party_id = p.id AND status = 'HELD') AS held,
             (SELECT coalesce(sum(amount), 0)::text FROM commission_line WHERE party_id = p.id AND status = 'READY' AND run_id IS NULL) AS waiting,
-            (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0)::text FROM advance_account WHERE party_id = p.id) AS owed
+            (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0)::text FROM advance_account WHERE party_id = p.id) AS owed,
+            (SELECT coalesce(sum(amount), 0)::text FROM commission_line WHERE party_id = p.id
+             AND kind IN ('LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')) AS agreements
      FROM party p WHERE p.id = $1`,
     [partyId],
   );
   if (!row) throw notFound('That producer');
   return {
     ...row,
+    vesting: await vestingOn(ctx, partyId, ctx.today, false),
     appointments: await ctx.tx.query(
       `SELECT state, line_of_authority AS "lineOfAuthority" FROM appointment WHERE party_id = $1 AND status = 'ACTIVE' ORDER BY state`,
       [partyId],
@@ -82,20 +89,22 @@ export const endContract = async (
       input.endsOn,
     ]);
   }
+  const vesting = await vestingOn(ctx, partyId, input.endsOn, input.forCause);
   await ctx.tx.query(
-    `UPDATE party SET ended_on = $2, ended_reason = $3, ended_for_cause = $4, renewals_end_on = $5 WHERE id = $1`,
+    `UPDATE party SET vested_pct = $6, ended_on = $2, ended_reason = $3, ended_for_cause = $4, renewals_end_on = $5 WHERE id = $1`,
     [
       partyId,
       input.endsOn,
       input.reason,
       input.forCause,
       input.renewals === 'STOP' ? input.endsOn : null,
+      vesting.pct,
     ],
   );
   await audit(ctx, {
     action: 'CONTRACT_ENDED',
     subject: ['party', partyId],
-    summary: `Contract ends ${formatDate(input.endsOn)}${input.forCause ? ', for cause' : ''}: ${input.reason}. Renewals ${input.renewals === 'STOP' ? 'stop that day' : 'are still paid'}.`,
+    summary: `Contract ends ${formatDate(input.endsOn)}${input.forCause ? ', for cause' : ''}: ${input.reason}. Renewals ${input.renewals === 'STOP' ? 'stop that day' : vesting.pct < 100 ? `are paid at the vested ${vesting.pct}%` : 'are still paid'}.`,
     before: { status: party.status },
     after: input,
   });
@@ -171,7 +180,7 @@ export const cancelEnding = async (ctx: Ctx, partyId: string): Promise<void> => 
     [partyId, party.ended_on],
   );
   await ctx.tx.query(
-    `UPDATE party SET ended_on = NULL, ended_reason = NULL, ended_for_cause = NULL, renewals_end_on = NULL WHERE id = $1`,
+    `UPDATE party SET ended_on = NULL, ended_reason = NULL, ended_for_cause = NULL, vested_pct = NULL, renewals_end_on = NULL WHERE id = $1`,
     [partyId],
   );
   await audit(ctx, {

@@ -27,6 +27,8 @@ interface Ending {
   readonly held: string;
   readonly waiting: string;
   readonly owed: string;
+  readonly agreements: string;
+  readonly vesting: { readonly pct: number; readonly years: number; readonly hasScale: boolean };
   readonly team: { readonly id: string; readonly name: string }[];
 }
 
@@ -80,6 +82,13 @@ export const EndingDrawer = ({
                 ['Waiting to be paid', <Money key="w" value={ending.waiting} />],
                 ['Held commission', <Money key="h" value={ending.held} />],
                 ['Advances owed', <Money key="o" value={ending.owed} />],
+                ['Loans and guarantees owed', <Money key="l" value={ending.agreements} />],
+                [
+                  'Renewals kept',
+                  ending.vesting.hasScale
+                    ? `${ending.vesting.pct}% after ${plural(ending.vesting.years, 'year')}. Less if it ends for cause.`
+                    : 'All of them. Their contract has no vesting scale.',
+                ],
                 [
                   'People under them',
                   ending.team.map((person) => person.name).join(', ') || 'No one',

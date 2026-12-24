@@ -13,6 +13,7 @@ import { conflict, forbidden, notFound } from '../http/errors.js';
 import type { ExportFile, Ports } from '../ports/registry.js';
 import { insertLine, type PlannedRecovery, listAdvances, planRecovery } from './commissions.js';
 import { type Ctx, audit } from './context.js';
+import { planAgreements, settleAgreements } from './agreements.js';
 import { openWorkflows } from './workflows.js';
 import { loadParameters } from './parameters.js';
 import { recordParts, splitHolds } from './payees.js';
@@ -235,17 +236,23 @@ export const prepareRun = async (
        (SELECT closing_balance FROM payment h JOIN commission_run r ON r.id = h.run_id
         WHERE h.party_id = p.id ORDER BY r.period_end DESC LIMIT 1) last ON true
      WHERE p.pay_frequency = $2 AND (coalesce(last.closing_balance, 0) <> 0 OR EXISTS
-       (SELECT 1 FROM commission_line l WHERE l.party_id = p.id AND l.run_id = $1))
+       (SELECT 1 FROM commission_line l WHERE l.party_id = p.id AND l.run_id = $1) OR EXISTS
+       (SELECT 1 FROM pay_agreement g WHERE g.party_id = p.id AND g.kind = 'DRAW' AND g.status = 'ACTIVE'
+          AND g.starts_on <= $3 AND (g.ends_on IS NULL OR g.ends_on >= $3)))
      ORDER BY p.name`,
-    [run.id, input.frequency],
+    [run.id, input.frequency, input.periodEnd],
   );
   for (const party of parties) {
-    const amounts = await tx.query<{ amount: string }>(
-      'SELECT amount::text FROM commission_line WHERE party_id = $1 AND run_id = $2',
+    const amounts = await tx.query<{ amount: string; kind: string }>(
+      'SELECT amount::text, kind FROM commission_line WHERE party_id = $1 AND run_id = $2',
       [party.id, run.id],
     );
-    const earned = money(sum(amounts.map((line) => line.amount)));
-    const activity = await recoverAdvances(ctx, party, run.id, earned);
+    // Money lent is not pay, so nothing is taken from it.
+    const lent = sum(amounts.filter((line) => line.kind === 'LOAN').map((line) => line.amount));
+    const earned = money(sum(amounts.map((line) => line.amount)).minus(lent));
+    const afterAdvances = await recoverAdvances(ctx, party, run.id, earned);
+    const settled = await settleAgreements(ctx, party.id, run.id, afterAdvances, input.periodEnd);
+    const activity = money(lent.plus(settled));
     const holds: string[] = [];
     if (party.pay_hold_reason) holds.push(party.pay_hold_reason);
     if (!party.bank_last4) holds.push('No bank account is on file.');
@@ -324,7 +331,8 @@ export const discardRun = async (ctx: Ctx, id: string): Promise<void> => {
     [id],
   );
   await ctx.tx.query(
-    "DELETE FROM commission_line WHERE run_id = $1 AND kind = 'RECOVERY' AND event_id IS NULL",
+    `DELETE FROM commission_line WHERE run_id = $1 AND ((kind = 'RECOVERY' AND event_id IS NULL)
+       OR kind IN ('LOAN_REPAID', 'DRAW', 'DRAW_REPAID', 'TOP_UP'))`,
     [id],
   );
   await ctx.tx.query('UPDATE commission_line SET run_id = NULL WHERE run_id = $1', [id]);
@@ -363,13 +371,15 @@ export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
     expense: string;
     advanced: string;
     recovered: string;
+    agreements: string;
     paid: string;
     withheld: string;
     payable: string;
   }>(
-    `SELECT coalesce(sum(amount) FILTER (WHERE kind NOT IN ('ADVANCE', 'RECOVERY')), 0)::text AS expense,
+    `SELECT coalesce(sum(amount) FILTER (WHERE kind NOT IN ('ADVANCE', 'RECOVERY', 'LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')), 0)::text AS expense,
             coalesce(sum(amount) FILTER (WHERE kind = 'ADVANCE'), 0)::text AS advanced,
             coalesce(-sum(amount) FILTER (WHERE kind = 'RECOVERY'), 0)::text AS recovered,
+            coalesce(sum(amount) FILTER (WHERE kind IN ('LOAN', 'LOAN_REPAID', 'DRAW', 'DRAW_REPAID')), 0)::text AS agreements,
             (SELECT coalesce(sum(paid), 0)::text FROM payment WHERE run_id = $1) AS paid,
             (SELECT coalesce(sum(withheld), 0)::text FROM payment WHERE run_id = $1) AS withheld,
             (SELECT coalesce(sum(closing_balance - opening_balance), 0)::text FROM payment WHERE run_id = $1) AS payable
@@ -380,6 +390,7 @@ export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
   const entries: [account: string, amount: string][] = [
     ['Commission expense', totals.expense],
     ['Agent advances receivable', money(dec(totals.advanced).minus(totals.recovered))],
+    ['Loans and draws receivable', totals.agreements],
     ['Commissions payable', money(dec(totals.payable).negated())],
     ['Tax withheld payable', money(dec(totals.withheld).negated())],
     ['Cash clearing', money(dec(totals.paid).minus(totals.withheld).negated())],
@@ -460,7 +471,8 @@ export const nextPay = async (
   }
   const [prepared] = await ctx.tx.query(
     `SELECT 1 FROM commission_line l JOIN commission_run r ON r.id = l.run_id
-     WHERE l.party_id = $1 AND l.kind = 'RECOVERY' AND l.event_id IS NULL AND r.status <> 'PAID'`,
+     WHERE l.party_id = $1 AND r.status <> 'PAID'
+       AND ((l.kind = 'RECOVERY' AND l.event_id IS NULL) OR l.kind IN ('LOAN_REPAID', 'DRAW', 'DRAW_REPAID', 'TOP_UP'))`,
     [partyId],
   );
   // A run being prepared has already taken its share, so it is not counted twice.
@@ -468,6 +480,26 @@ export const nextPay = async (
   const taken = recovery.reduce((total, item) => total.plus(item.taken), ZERO);
   if (!taken.isZero())
     parts.push({ kind: 'RECOVERY', lines: recovery.length, amount: money(taken.negated()) });
+  // The same rules a run follows, so the figure here is what the run will show.
+  const [lent] = await ctx.tx.query<{ amount: string }>(
+    `SELECT coalesce(sum(amount), 0)::text AS amount FROM commission_line l LEFT JOIN commission_run r ON r.id = l.run_id
+     WHERE l.party_id = $1 AND l.kind = 'LOAN' AND l.status = 'READY' AND (l.run_id IS NULL OR r.status <> 'PAID')`,
+    [partyId],
+  );
+  const own = prepared
+    ? []
+    : await planAgreements(
+        ctx,
+        partyId,
+        money(
+          dec(row.ready)
+            .minus(lent?.amount ?? 0)
+            .minus(taken),
+        ),
+        ctx.today,
+      );
+  for (const line of own) parts.push({ kind: line.kind, lines: 1, amount: line.amount });
+  const agreed = own.reduce((total, line) => total.plus(line.amount), ZERO);
   const owed = (await listAdvances(ctx, partyId)).reduce(
     (total, account) => total.plus(account.balance),
     ZERO,
@@ -475,7 +507,7 @@ export const nextPay = async (
   const days: Record<Frequency, number> = { WEEKLY: 7, BIWEEKLY: 14, MONTHLY: 31, QUARTERLY: 92 };
   const due = row.last_end ? addDays(row.last_end, days[row.frequency]) : ctx.today;
   return {
-    amount: money(dec(row.ready).plus(row.opening).minus(taken)),
+    amount: money(dec(row.ready).plus(row.opening).minus(taken).plus(agreed)),
     held: row.held,
     date: due < ctx.today ? ctx.today : due,
     owed: money(owed),

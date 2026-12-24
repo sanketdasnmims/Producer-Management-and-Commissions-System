@@ -21,6 +21,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 ```
 
 - **013** removes the details of screening findings.
+- **014** removes the status of outside services. Emails still waiting to be sent look sent afterwards.
+- **015** removes workflows, their open steps, payment holds and tax treatment.
+- **016** removes vesting, profit programs, loans and guarantees. It stops if a loan or guarantee is in the ledger.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -73,14 +76,14 @@ erDiagram
 
 Carriers and the people who sign in.
 
-| Table            | What it holds                                                                |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `api_key`        | A key another system uses to send policies and premium. Only a hash is kept. |
-| `app_user`       | Someone who signs in: a producer or agency, or an operations person.         |
-| `password_reset` | Links to choose a new password. Each works once and only a hash is kept.     |
-| `session`        | Open sign-ins. Only a hash of each token is kept.                            |
-| `single_sign_on` |                                                                              |
-| `tenant`         | An insurance carrier. Every other business row belongs to one.               |
+| Table            | What it holds                                                                  |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `api_key`        | A key another system uses to send policies and premium. Only a hash is kept.   |
+| `app_user`       | Someone who signs in: a producer or agency, or an operations person.           |
+| `password_reset` | Links to choose a new password. Each works once and only a hash is kept.       |
+| `session`        | Open sign-ins. Only a hash of each token is kept.                              |
+| `single_sign_on` | How a carrier's own people sign in with their work account, by OpenID Connect. |
+| `tenant`         | An insurance carrier. Every other business row belongs to one.                 |
 
 ```mermaid
 erDiagram
@@ -213,6 +216,8 @@ erDiagram
     date effective_to
     numeric advance_cap
     integer advance_cap_months
+    jsonb vesting
+    boolean vesting_lost_for_cause
   }
   credential_check {
     uuid id PK
@@ -362,6 +367,7 @@ erDiagram
     bytea tax_id
     text tax_id_last4
     text tax_treatment
+    numeric vested_pct
   }
   payment_method {
     uuid id PK
@@ -428,13 +434,13 @@ erDiagram
 
 Products and the rules around them.
 
-| Table                | What it holds                                                                    |
-| -------------------- | -------------------------------------------------------------------------------- |
-| `compensation_limit` | The most that may be paid on a sale, where law or the product sets it.           |
-| `legal_entity`       |                                                                                  |
-| `product`            | What the carrier sells, and what happens to commission when a policy ends early. |
-| `state_rule`         | When each state needs an appointment, and the days allowed to file.              |
-| `training_rule`      | Courses needed before selling a line, in one state or all.                       |
+| Table                | What it holds                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| `compensation_limit` | The most that may be paid on a sale, where law or the product sets it.                     |
+| `legal_entity`       | An insurance company of the carrier. A state appoints a producer to one company at a time. |
+| `product`            | What the carrier sells, and what happens to commission when a policy ends early.           |
+| `state_rule`         | When each state needs an appointment, and the days allowed to file.                        |
+| `training_rule`      | Courses needed before selling a line, in one state or all.                                 |
 
 ```mermaid
 erDiagram
@@ -488,11 +494,14 @@ Plans, rates, bonuses, and the commission ledger.
 | `commission_line`     | The ledger. One row per amount earned, repaid or corrected, with the steps behind it. Amounts never change. |
 | `commission_plan`     | How a commission is worked out: the method, what it is paid on, and any tiers.                              |
 | `commission_rate`     | Rates by plan, level, state, product and policy year, with start and end dates.                             |
-| `incentive_exception` |                                                                                                             |
-| `incentive_payout`    |                                                                                                             |
+| `incentive_exception` | A result a person asked to change, and the second person who agreed.                                        |
+| `incentive_payout`    | What a bonus program has paid each producer so far.                                                         |
 | `incentive_program`   | Bonus programs with levels and the targets for each.                                                        |
 | `level`               | The name each commission level is shown under. The carrier can rename them.                                 |
+| `pay_agreement`       | A loan to a producer, or a guaranteed amount for each payment. What is owed is the sum of its lines.        |
 | `plan_assignment`     | The plan that pays a producer for a product line, by date. A sale can name another.                         |
+| `profit_program`      | Contingent commission or a share of profit for agencies, for one period.                                    |
+| `profit_result`       | Premium and losses of one agency in a profit program. Once paid it never changes.                           |
 | `recovery_request`    | A change to how an advance is recovered. A second person approves it before it counts.                      |
 | `scenario`            | A past period worked out again under other terms, with its result. Live plans are untouched.                |
 
@@ -529,6 +538,7 @@ erDiagram
     uuid corrects_id
     uuid run_id
     date earned_on
+    uuid agreement_id
   }
   commission_plan {
     uuid id PK
@@ -595,6 +605,22 @@ erDiagram
     text code PK
     text name
   }
+  pay_agreement {
+    uuid id PK
+    uuid party_id
+    text kind
+    numeric amount
+    numeric per_run
+    boolean recoverable
+    numeric most_owed
+    date starts_on
+    date ends_on
+    text reason
+    text status
+    uuid asked_by
+    timestamptz asked_at
+    uuid decided_by
+  }
   plan_assignment {
     uuid id PK
     uuid party_id
@@ -602,6 +628,26 @@ erDiagram
     text plan_code
     date effective_from
     date effective_to
+  }
+  profit_program {
+    uuid id PK
+    text name
+    date period_start
+    date period_end
+    jsonb rules
+  }
+  profit_result {
+    uuid id PK
+    uuid program_id
+    uuid party_id
+    numeric earned_premium
+    numeric prior_premium
+    numeric incurred_losses
+    numeric carried_loss
+    uuid entered_by
+    timestamptz entered_at
+    uuid line_id
+    uuid approved_by
   }
   recovery_request {
     uuid id PK
@@ -625,11 +671,14 @@ erDiagram
     text created_by
     timestamptz created_at
   }
+  pay_agreement ||--o{ commission_line : "agreement_id"
   commission_line ||--o{ commission_line : "corrects_id"
   commission_plan ||--o{ commission_rate : "plan_code"
   incentive_program ||--o{ incentive_exception : "program_id"
   incentive_program ||--o{ incentive_payout : "program_id"
   commission_plan ||--o{ plan_assignment : "plan_code"
+  commission_line ||--o{ profit_result : "line_id"
+  profit_program ||--o{ profit_result : "program_id"
   advance_account ||--o{ recovery_request : "account_id"
 ```
 
@@ -710,14 +759,14 @@ erDiagram
 
 Payment runs, statements and ledger entries.
 
-| Table            | What it holds                                                                  |
-| ---------------- | ------------------------------------------------------------------------------ |
-| `commission_run` | One payment run. The person who approves it cannot be the one who prepared it. |
-| `hold_rule`      |                                                                                |
-| `journal_entry`  | The balanced ledger entries for a paid run.                                    |
-| `pay_split`      |                                                                                |
-| `payment`        | What one producer is paid in a run, and any balance carried forward.           |
-| `payment_part`   |                                                                                |
+| Table            | What it holds                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `commission_run` | One payment run. The person who approves it cannot be the one who prepared it.         |
+| `hold_rule`      | When a payment waits, by the carrier's own rules. Checked each time a run is prepared. |
+| `journal_entry`  | The balanced ledger entries for a paid run.                                            |
+| `pay_split`      | How a producer's pay is divided between accounts, from a date.                         |
+| `payment`        | What one producer is paid in a run, and any balance carried forward.                   |
+| `payment_part`   | The part of one payment that goes to one account.                                      |
 
 ```mermaid
 erDiagram
@@ -785,17 +834,17 @@ erDiagram
 
 Questions and tasks.
 
-| Table             | What it holds                                                        |
-| ----------------- | -------------------------------------------------------------------- |
-| `dispute`         | A question about a commission line and what the recalculation found. |
-| `dispute_message` | The conversation: producer, assistant and operations.                |
-| `message`         | Every email to a producer, with whether it was only simulated.       |
-| `note`            | A note between colleagues on a producer, policy or application.      |
-| `outside_service` |                                                                      |
-| `work_item`       | The in-basket. One open item per problem.                            |
-| `workflow`        |                                                                      |
-| `workflow_run`    |                                                                      |
-| `workflow_task`   |                                                                      |
+| Table             | What it holds                                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `dispute`         | A question about a commission line and what the recalculation found.                          |
+| `dispute_message` | The conversation: producer, assistant and operations.                                         |
+| `message`         | Every email to a producer, with whether it was only simulated.                                |
+| `note`            | A note between colleagues on a producer, policy or application.                               |
+| `outside_service` | When each outside service last answered and what went wrong. Holds no carrier data.           |
+| `work_item`       | The in-basket. One open item per problem.                                                     |
+| `workflow`        | Steps a carrier wants done when something happens, such as an approval or a new bank account. |
+| `workflow_run`    | One time a workflow was started for one producer.                                             |
+| `workflow_task`   | One step of a running workflow: waiting, open, done, or not needed and why.                   |
 
 ```mermaid
 erDiagram

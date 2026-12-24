@@ -26,6 +26,12 @@ const { rows: links } = await client.query(
    JOIN pg_class o ON o.oid = k.confrelid JOIN pg_namespace u ON u.oid = o.relnamespace
    WHERE k.contype = 'f' ORDER BY c.relname, k.conname`,
 );
+const { rows: notes } = await client.query(
+  `SELECT c.relname AS name, obj_description(c.oid, 'pg_class') AS note FROM pg_class c
+   JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND obj_description(c.oid, 'pg_class') IS NOT NULL`,
+);
+// The comment on the table is what this page says when nobody has written more here.
+const comments = new Map(notes.map(({ name, note }) => [name, note]));
 await client.end();
 
 const TYPES = { 'timestamp with time zone': 'timestamptz', timestamp: 'timestamptz' };
@@ -38,10 +44,15 @@ const updated = text.replace(
     const names = [...new Set(own.map((column) => column.name))];
     if (names.length === 0) return whole; // Views have no columns here.
     const about = new Map(
-      [...table.matchAll(/^\| `(\w+)`\s*\| (.*?)\s*\|$/gm)].map((found) => [found[1], found[2]]),
+      [...table.matchAll(/^\| `(\w+)`\s*\| (.*?)\s*\|$/gm)].map((found) => [
+        found[1],
+        found[2] || comments.get(found[1]) || '',
+      ]),
     );
-    missing.push(...names.filter((name) => !about.has(name)));
-    const list = names.map((name) => `| \`${name}\` | ${about.get(name) ?? ''} |`);
+    missing.push(...names.filter((name) => !about.get(name) && !comments.has(name)));
+    const list = names.map(
+      (name) => `| \`${name}\` | ${about.get(name) ?? comments.get(name) ?? ''} |`,
+    );
     const boxes = names.map((name) => {
       const fields = own
         .filter((column) => column.name === name && column.column !== 'tenant_id')
