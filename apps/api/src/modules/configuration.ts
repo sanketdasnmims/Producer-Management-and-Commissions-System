@@ -1,5 +1,5 @@
 import { type IsoDate, ZERO, addMonths, dec, formatMoney, money } from '@pmc/domain';
-import { conflict, forbidden, notFound } from '../http/errors.js';
+import { AppError, conflict, forbidden, notFound } from '../http/errors.js';
 import {
   type Change,
   type Undo,
@@ -129,6 +129,46 @@ export const addChange = async (ctx: Ctx, id: string, change: Change): Promise<C
     summary: describeChange(change, await namesByCode(ctx)),
   });
   return getChangeSet(ctx, id);
+};
+
+/** A pasted sheet or a schedule. Each one is tried on top of the last, and a refusal keeps the rest. */
+export const addChanges = async (
+  ctx: Ctx,
+  id: string,
+  changes: readonly Change[],
+): Promise<{ readonly added: number; readonly refused: string[] }> => {
+  const row = await load(ctx, id);
+  requireOpen(row);
+  const names = await namesByCode(ctx);
+  const good: Change[] = [];
+  const refused: string[] = [];
+  await rehearse(ctx, async () => {
+    for (const earlier of row.changes) await applyChange(ctx, changeSchema.parse(earlier));
+    for (const change of changes) {
+      try {
+        await ctx.tx.query('SAVEPOINT one_change');
+        await applyChange(ctx, change);
+        await ctx.tx.query('RELEASE SAVEPOINT one_change');
+        good.push(change);
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        await ctx.tx.query('ROLLBACK TO SAVEPOINT one_change');
+        refused.push(`${describeChange(change, names)}. ${error.message}`);
+      }
+    }
+  });
+  if (good.length > 0) {
+    await ctx.tx.query(
+      "UPDATE change_set SET changes = changes || $2::jsonb, status = 'DRAFT', effect = NULL WHERE id = $1",
+      [id, JSON.stringify(good)],
+    );
+    await audit(ctx, {
+      action: 'CHANGE_ADDED',
+      subject: ['change_set', id],
+      summary: `${good.length} changes added together`,
+    });
+  }
+  return { added: good.length, refused };
 };
 
 export const removeChange = async (ctx: Ctx, id: string, index: number): Promise<ChangeSet> => {

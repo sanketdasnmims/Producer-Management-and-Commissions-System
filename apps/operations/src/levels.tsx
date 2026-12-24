@@ -40,15 +40,45 @@ export const LevelsEditor = ({
                   onChange={(event) => update(index, { name: event.target.value })}
                 />
               </Field>
-              <Field label="Bonus, percent of premium">
-                <input
-                  required
-                  inputMode="decimal"
-                  pattern="\d{1,3}(\.\d{1,4})?"
-                  value={level.bonusPct}
-                  onChange={(event) => update(index, { bonusPct: event.target.value })}
-                />
+              <Field label="Pays">
+                <select
+                  value={
+                    level.flatAmount === undefined || level.flatAmount === null ? 'PCT' : 'FLAT'
+                  }
+                  onChange={(event) =>
+                    update(
+                      index,
+                      event.target.value === 'FLAT'
+                        ? { flatAmount: '', bonusPct: '0' }
+                        : { flatAmount: null, bonusPct: '' },
+                    )
+                  }
+                >
+                  <option value="PCT">A percentage of premium</option>
+                  <option value="FLAT">A set amount</option>
+                </select>
               </Field>
+              {level.flatAmount === undefined || level.flatAmount === null ? (
+                <Field label="Percent of premium">
+                  <input
+                    required
+                    inputMode="decimal"
+                    pattern="\d{1,3}(\.\d{1,4})?"
+                    value={level.bonusPct}
+                    onChange={(event) => update(index, { bonusPct: event.target.value })}
+                  />
+                </Field>
+              ) : (
+                <Field label="Amount, dollars">
+                  <input
+                    required
+                    inputMode="decimal"
+                    pattern="\d{1,9}(\.\d{1,2})?"
+                    value={level.flatAmount}
+                    onChange={(event) => update(index, { flatAmount: event.target.value })}
+                  />
+                </Field>
+              )}
             </div>
             {level.gates.map((gate, at) => (
               <div key={at} className="form-grid">

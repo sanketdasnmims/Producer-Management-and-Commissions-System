@@ -6,3 +6,4 @@ export * from './incentives.js';
 export * from './money.js';
 export * from './payment.js';
 export * from './recovery.js';
+export * from './payees.js';

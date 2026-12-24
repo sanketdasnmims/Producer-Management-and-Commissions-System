@@ -6,6 +6,7 @@ import { readRateSchedule } from '../../ai/documents.js';
 import { changeSchema } from '../../modules/changes.js';
 import {
   addChange,
+  addChanges,
   createChangeSet,
   discardChangeSet,
   getChangeSet,
@@ -36,8 +37,11 @@ const readConfiguration = async (ctx: Ctx) => {
     })),
     rates: await loadRates(ctx),
     products: await ctx.tx.query(
-      `SELECT code, name, product_line AS "productLine", advance_months AS "advanceMonths" FROM product ORDER BY product_line, name`,
+      `SELECT code, name, product_line AS "productLine", advance_months AS "advanceMonths",
+              (SELECT code FROM legal_entity WHERE id = product.entity_id) AS "entityCode"
+       FROM product ORDER BY product_line, name`,
     ),
+    entities: await ctx.tx.query('SELECT id, code, name, naic FROM legal_entity ORDER BY name'),
     programs: await listPrograms(ctx),
     stateRules: await ctx.tx.query(
       `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays",
@@ -90,6 +94,12 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     body: changeSchema,
     handle: (ctx, { params, body }) => addChange(ctx, params.id, body),
   });
+  route('POST', '/api/change-sets/:id/changes/many', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ changes: z.array(changeSchema).min(1).max(1000) }),
+    handle: (ctx, { params, body }) => addChanges(ctx, params.id, body.changes),
+  });
   route('DELETE', '/api/change-sets/:id/changes/:index', {
     for: 'OPERATIONS',
     params: byId.extend({ index: z.coerce.number().int().min(0) }),
@@ -123,6 +133,8 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
       premium: positiveAmount,
       policyYear: z.number().int().min(1).max(30).default(1),
       employees: positiveAmount.default('0'),
+      insuredAge: z.number().int().min(0).max(120).nullable().optional(),
+      faceAmount: z.union([z.literal(''), positiveAmount]).optional(),
       changeSetId: z.uuid().nullable().default(null),
       sellers: z
         .array(z.object({ partyId: z.uuid(), planCode: z.string().min(1), pct: percent }))

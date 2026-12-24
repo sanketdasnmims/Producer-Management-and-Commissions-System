@@ -50,7 +50,8 @@ const loadFacts = async (ctx: Ctx, partyId: string): Promise<Facts> => {
     [partyId],
   );
   const appointments = await tx.query<AppointmentFact>(
-    `SELECT state, line_of_authority AS "lineOfAuthority", status, effective_from AS "effectiveFrom"
+    `SELECT state, line_of_authority AS "lineOfAuthority", status, effective_from AS "effectiveFrom",
+            entity_id AS "entityId"
      FROM appointment WHERE party_id = $1`,
     [partyId],
   );
@@ -101,7 +102,13 @@ const loadFacts = async (ctx: Ctx, partyId: string): Promise<Facts> => {
 
 const decide = (
   facts: Facts,
-  key: { productLine: ProductLine; lineOfAuthority: string; state: string; date: IsoDate },
+  key: {
+    productLine: ProductLine;
+    lineOfAuthority: string;
+    state: string;
+    date: IsoDate;
+    entityId?: string | null;
+  },
 ): EligibilityResult => {
   const insurance = facts.checks.get('INSURANCE');
   return checkEligibility({
@@ -135,7 +142,7 @@ const decide = (
 export const eligibilityFor = async (
   ctx: Ctx,
   partyId: string,
-  key: { productLine: ProductLine; lineOfAuthority: string; state: string; date: IsoDate },
+  key: Parameters<typeof decide>[1],
 ): Promise<EligibilityResult> => decide(await loadFacts(ctx, partyId), key);
 
 export interface ClearanceCell extends EligibilityResult {

@@ -1,6 +1,7 @@
 import { usePageLabel } from '../settings.js';
 import {
   BankDrawer,
+  PaySplit,
   ClearanceMap,
   ContactDrawer,
   DOCUMENT_NAMES,
@@ -493,6 +494,7 @@ export const DetailsPage = () => {
               </p>
             </Section>
           </div>
+          <PaySplit path="/me" person={me} />
           {open === 'contact' ? (
             <ContactDrawer path="/me" person={me} close={() => setOpen(null)} />
           ) : null}

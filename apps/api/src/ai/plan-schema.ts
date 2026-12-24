@@ -18,6 +18,7 @@ const [
   setParameter,
   createIncentive,
   ,
+  setEntity,
   createProduct,
 ] = changeSchema.options;
 
@@ -28,6 +29,7 @@ export const draftChangeSchema = z.discriminatedUnion('type', [
   setTraining,
   setParameter,
   createIncentive,
+  setEntity,
   createProduct,
   moveByName,
 ]);

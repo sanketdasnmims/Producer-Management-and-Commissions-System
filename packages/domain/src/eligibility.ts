@@ -16,6 +16,8 @@ export interface AppointmentFact {
   readonly state: string;
   readonly lineOfAuthority: string;
   readonly status: 'PENDING' | 'ACTIVE' | 'REJECTED' | 'TERMINATED';
+  /** The insurance company that appointed them. Null counts for every company. */
+  readonly entityId?: string | null;
   readonly effectiveFrom: IsoDate | null;
 }
 
@@ -31,6 +33,8 @@ export interface EligibilityInput {
   readonly state: string;
   readonly date: IsoDate;
   readonly lineOfAuthority: string;
+  /** The company that issues the product. Null asks about any of them. */
+  readonly entityId?: string | null;
   /** Whether the carrier approved this producer for this state and line. */
   readonly authority: 'APPROVED' | 'REQUESTED' | 'DECLINED' | 'ENDED' | null;
   readonly licenses: readonly LicenseFact[];
@@ -115,7 +119,9 @@ const appointmentSatisfied = (input: EligibilityInput): RequirementResult => {
   }
   const relevant = input.appointments.filter(
     (appointment) =>
-      appointment.state === input.state && appointment.lineOfAuthority === input.lineOfAuthority,
+      appointment.state === input.state &&
+      appointment.lineOfAuthority === input.lineOfAuthority &&
+      (!input.entityId || !appointment.entityId || appointment.entityId === input.entityId),
   );
   const active = relevant.find(
     (appointment) =>

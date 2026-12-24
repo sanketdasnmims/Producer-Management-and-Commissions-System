@@ -21,6 +21,8 @@ export interface WhatIf {
   readonly premium: string;
   readonly policyYear: number;
   readonly employees: string;
+  readonly insuredAge?: number | null | undefined;
+  readonly faceAmount?: string | undefined;
   readonly sellers: readonly {
     readonly partyId: string;
     readonly planCode: string;
@@ -103,6 +105,8 @@ export const tryPlan = async (
             effectiveOn: ctx.today,
             monthlyPremium: money(dec(input.premium).dividedBy(12)),
             targetPremium: null,
+            insuredAge: input.insuredAge ?? null,
+            faceAmount: input.faceAmount || null,
           },
           sellers: input.sellers.map((seller) => ({
             partyId: seller.partyId,

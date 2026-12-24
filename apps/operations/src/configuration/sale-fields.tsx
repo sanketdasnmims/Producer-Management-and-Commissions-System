@@ -68,6 +68,28 @@ export const SaleFields = ({
           />
         </Field>
       )}
+      {config.rates.some((rate) => rate.ageFrom !== null) ? (
+        <Field label="Insured’s age">
+          <input
+            type="number"
+            min={0}
+            max={120}
+            value={sale.insuredAge ?? ''}
+            onChange={(event) =>
+              change({ insuredAge: event.target.value ? Number(event.target.value) : null })
+            }
+          />
+        </Field>
+      ) : null}
+      {config.rates.some((rate) => rate.amountFrom !== null) ? (
+        <Field label="Face amount">
+          <input
+            inputMode="decimal"
+            value={sale.faceAmount ?? ''}
+            onChange={(event) => change({ faceAmount: event.target.value.replace(/[^\d.]/g, '') })}
+          />
+        </Field>
+      ) : null}
       <Field label="Policy year">
         <input
           type="number"

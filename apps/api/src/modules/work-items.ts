@@ -17,7 +17,9 @@ export type WorkItemType =
   | 'AUTHORITY'
   | 'INSURANCE_REVIEW'
   | 'SETUP'
-  | 'RECOVERY_APPROVAL';
+  | 'RECOVERY_APPROVAL'
+  | 'PAYEE_REVIEW'
+  | 'BONUS_EXCEPTION';
 
 export interface WorkItem {
   readonly id: string;

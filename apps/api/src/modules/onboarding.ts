@@ -318,7 +318,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     [row.party_id],
   );
   const [method] = await tx.query<{ ending: string }>(
-    'SELECT account_last4 AS ending FROM payment_method WHERE party_id = $1 AND ended_at IS NULL',
+    'SELECT account_last4 AS ending FROM payment_method WHERE party_id = $1 AND ended_at IS NULL AND is_main',
     [row.party_id],
   );
   const builtIn: (Omit<OnboardingStep, 'help' | 'input' | 'optional'> & {

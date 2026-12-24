@@ -6,6 +6,7 @@ export * from './dispute.js';
 export * from './format.js';
 export * from './forms.js';
 export * from './frame.js';
+export * from './pay-split.js';
 export * from './person-forms.js';
 export * from './icons.js';
 export * from './search.js';

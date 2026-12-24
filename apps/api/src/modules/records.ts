@@ -436,7 +436,7 @@ export const listPayees = (ctx: Ctx): Promise<Payee[]> =>
     `SELECT p.id, p.name, p.kind, p.pay_frequency AS "payFrequency", m.bank_name AS "bankName", p.bank_last4 AS "bankLast4",
             p.bank_changed_on AS "bankChangedOn", p.pay_hold_reason AS hold, l.paid::text AS "lastPaid",
             l.paid_on AS "lastPaidOn", coalesce(b.closing_balance, 0)::text AS balance
-     FROM party p LEFT JOIN payment_method m ON m.party_id = p.id AND m.ended_at IS NULL
+     FROM party p LEFT JOIN payment_method m ON m.party_id = p.id AND m.ended_at IS NULL AND m.is_main
      LEFT JOIN LATERAL (SELECT y.paid, r.paid_on FROM payment y JOIN commission_run r ON r.id = y.run_id
        WHERE y.party_id = p.id AND r.status = 'PAID' AND y.paid > 0 ORDER BY r.period_end DESC LIMIT 1) l ON true
      LEFT JOIN LATERAL (SELECT y.closing_balance FROM payment y JOIN commission_run r ON r.id = y.run_id

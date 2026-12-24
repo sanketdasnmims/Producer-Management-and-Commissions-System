@@ -233,6 +233,8 @@ textarea {
   gap: 0.25rem;
   font-weight: 600;
 }
+.share-row input,
+.share-row select,
 .field input,
 .field select,
 .field textarea,
@@ -1372,6 +1374,7 @@ dialog {
   width: min(33rem, 100vw);
   height: 100dvh;
   max-height: none;
+  overflow: auto;
   margin: 0 0 0 auto;
   padding: 1.5rem;
   border: 0;
@@ -1781,4 +1784,11 @@ dialog.centered {
   .with-button {
     grid-template-columns: 1fr;
   }
+}
+
+.share-row {
+  display: grid;
+  grid-template-columns: 5rem auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
 }

@@ -31,6 +31,8 @@ export interface Sale {
   readonly premium: string;
   readonly employees: string;
   readonly policyYear: number;
+  readonly insuredAge?: number | null;
+  readonly faceAmount?: string;
   readonly sellers: readonly {
     readonly partyId: string;
     readonly planCode: string;

@@ -13,15 +13,11 @@ import {
   type Rate,
 } from '@pmc/ui';
 import { useMutation } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useDraft } from './draft.js';
+import { RateSheet } from './rate-sheet.js';
+import { bandOf, keyOf, yearsOf } from './rate-text.js';
 import { useNextMonth } from './shared.js';
-
-const yearsOf = (rate: Rate): string =>
-  rate.yearTo >= 99
-    ? `Year ${rate.yearFrom} on`
-    : rate.yearFrom === rate.yearTo
-      ? `Year ${rate.yearFrom}`
-      : `Years ${rate.yearFrom} to ${rate.yearTo}`;
 
 /** RAT-6: rates laid out like the spreadsheet they came from, levels down and years across. */
 export const RateGrid = ({
@@ -35,6 +31,7 @@ export const RateGrid = ({
   const { today } = useSession();
   const levelName = useLevelName();
   const next = useNextMonth();
+  const [sheet, setSheet] = useState(false);
   const plan = config.plans.find((item) => item.code === planCode);
   if (!plan) return null;
   if (plan.bands.length > 0) {
@@ -73,11 +70,7 @@ export const RateGrid = ({
   const columns = [
     ...new Map(current.map((rate) => [`${rate.yearFrom}-${rate.yearTo}`, rate])).values(),
   ].sort((a, b) => a.yearFrom - b.yearFrom);
-  const rows = [
-    ...new Map(
-      current.map((rate) => [`${rate.level}|${rate.state ?? ''}|${rate.productCode ?? ''}`, rate]),
-    ).values(),
-  ];
+  const rows = [...new Map(current.map((rate) => [keyOf(rate), rate])).values()];
   if (current.length === 0 && coming.length === 0) {
     return (
       <p className="note">No rates yet. Add the first one, or a schedule from a spreadsheet.</p>
@@ -85,6 +78,17 @@ export const RateGrid = ({
   }
   // The column appears only once a rate is set for one product, so simple plans stay simple.
   const byProduct = current.some((rate) => rate.productCode !== null);
+  const byAge = current.some((rate) => rate.ageFrom !== null);
+  const byAmount = current.some((rate) => rate.amountFrom !== null);
+  if (sheet)
+    return (
+      <RateSheet
+        config={config}
+        planCode={planCode}
+        current={current}
+        close={() => setSheet(false)}
+      />
+    );
   const unit = plan.method === 'PEPM' || plan.method === 'FLAT_AMOUNT' ? '$' : '%';
   const pending = (rate: Rate): boolean =>
     set?.changes.some(
@@ -94,10 +98,17 @@ export const RateGrid = ({
         change.level === rate.level &&
         change.state === rate.state &&
         (change.productCode ?? null) === rate.productCode &&
+        Number(change.ageFrom ?? -1) === Number(rate.ageFrom ?? -1) &&
+        Number(change.amountFrom ?? -1) === Number(rate.amountFrom ?? -1) &&
         Number(change.yearFrom) === rate.yearFrom,
     ) ?? false;
   return (
     <>
+      <div>
+        <button type="button" className="button" onClick={() => setSheet(true)}>
+          Edit like a spreadsheet
+        </button>
+      </div>
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -105,6 +116,8 @@ export const RateGrid = ({
               <th scope="col">Level</th>
               <th scope="col">State</th>
               {byProduct ? <th scope="col">Product</th> : null}
+              {byAge ? <th scope="col">Ages</th> : null}
+              {byAmount ? <th scope="col">Face amount</th> : null}
               {columns.map((column) => (
                 <th key={column.id} scope="col" className="number">
                   {yearsOf(column)}
@@ -124,12 +137,14 @@ export const RateGrid = ({
                     )}
                   </td>
                 ) : null}
+                {byAge ? <td>{bandOf(row).ages || <span className="quiet">All</span>}</td> : null}
+                {byAmount ? (
+                  <td>{bandOf(row).amounts || <span className="quiet">All</span>}</td>
+                ) : null}
                 {columns.map((column) => {
                   const rate = current.find(
                     (item) =>
-                      item.level === row.level &&
-                      item.state === row.state &&
-                      item.productCode === row.productCode &&
+                      keyOf(item) === keyOf(row) &&
                       item.yearFrom === column.yearFrom &&
                       item.yearTo === column.yearTo,
                   );
@@ -142,7 +157,10 @@ export const RateGrid = ({
                         type="button"
                         className={`cell-button ${pending(rate) ? 'changed' : ''}`}
                         data-agent={
-                          rate.state === null && rate.productCode === null
+                          rate.state === null &&
+                          rate.productCode === null &&
+                          rate.ageFrom === null &&
+                          rate.amountFrom === null
                             ? `${planCode}:${rate.level}:${rate.yearFrom}`
                             : undefined
                         }
@@ -156,6 +174,10 @@ export const RateGrid = ({
                             level: rate.level,
                             yearFrom: rate.yearFrom,
                             yearTo: rate.yearTo,
+                            ageFrom: rate.ageFrom,
+                            ageTo: rate.ageTo,
+                            amountFrom: rate.amountFrom === null ? null : Number(rate.amountFrom),
+                            amountTo: rate.amountTo === null ? null : Number(rate.amountTo),
                             value: Number(rate.value),
                             effectiveFrom: next,
                           })
@@ -189,25 +211,16 @@ export const RateGrid = ({
 
 /** RAT-8: a schedule from a spreadsheet becomes ordinary changes that are checked one by one. */
 export const ScheduleUpload = () => {
-  const { add } = useDraft();
+  const { addMany } = useDraft();
   const read = useMutation({
     mutationFn: async (file: File) => {
       const reading = await post<{
         result: { changes: Change[]; rejected: string[] };
         warnings: string[];
       }>('/configuration/read-schedule', await readUpload(file));
-      const refused = [...reading.result.rejected];
-      let added = 0;
-      for (const change of reading.result.changes) {
-        try {
-          await add(change);
-          added += 1;
-        } catch (error) {
-          refused.push(
-            `${String(change.planCode)}, ${String(change.level)}: ${error instanceof Error ? error.message : ''}`,
-          );
-        }
-      }
+      const failed = await addMany(reading.result.changes);
+      const refused = [...reading.result.rejected, ...failed];
+      const added = reading.result.changes.length - failed.length;
       return { added, refused, warnings: reading.warnings };
     },
   });
@@ -249,6 +262,9 @@ const ScheduleField = ({ file }: { readonly file: (file: File) => void }) => (
         if (chosen) file(chosen);
       }}
     />
-    <small>CSV with the columns plan, level, year and rate. State and from are optional.</small>
+    <small>
+      CSV with the columns plan, level, year and rate. State, product, age, face amount and from are
+      optional. Write ages like 18-45 or 66+.
+    </small>
   </label>
 );

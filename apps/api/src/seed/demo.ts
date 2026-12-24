@@ -654,6 +654,35 @@ const seedNorthfield = (db: Database, ports: Ports, today: IsoDate): Promise<voi
         const extra = person.name === 'John Carter' ? { licenseEnds: addDays(today, 24) } : {};
         ids.set(person.name, await addParty(tx, { ...person, ...extra }, dates, ids));
       }
+      // Approved in Georgia, which appoints with the first application, so their fees wait.
+      for (const [index, name] of ['Priya Natarajan', 'Maya Chen'].entries()) {
+        const party_id = ids.get(name);
+        await insert(tx, 'license', {
+          party_id,
+          state: 'GA',
+          number: `GA-SAMPLE-${index}`,
+          line_of_authority: 'LIFE',
+          status: 'ACTIVE',
+          effective_from: dates.start,
+          expires_on: dates.end,
+        });
+        await insert(tx, 'selling_authority', {
+          party_id,
+          state: 'GA',
+          product_line: 'LIFE',
+          status: 'APPROVED',
+          asked_by: name,
+          decided_by: 'Grace Kim',
+          decided_at: addMonths(today, -7 + index * 3),
+        });
+        await tx.query(
+          `UPDATE simulated_registry SET record = jsonb_set(record, '{licenses}', record->'licenses' || jsonb_build_object(
+             'state', 'GA', 'number', $2::text, 'lineOfAuthority', 'LIFE', 'status', 'ACTIVE',
+             'effectiveFrom', $3::text, 'expiresOn', $4::text))
+           WHERE npn = (SELECT npn FROM party WHERE id = $1)`,
+          [party_id, `GA-SAMPLE-${index}`, dates.start, dates.end],
+        );
+      }
       return ids;
     },
     async (tx, parties, users) => {

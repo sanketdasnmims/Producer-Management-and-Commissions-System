@@ -11,6 +11,8 @@ export interface AppointmentRequest {
   readonly lineOfAuthority: string;
   /** True when a sale has arrived, which starts the clock in first-business states (APT-4). */
   readonly firstBusiness: boolean;
+  /** Which of the carrier's companies appoints them. Left out when there is only one. */
+  readonly entityId?: string | null | undefined;
 }
 
 export interface FilingOutcome {
@@ -33,6 +35,7 @@ export interface Filing {
   readonly createdAt: string;
   readonly submittedAt: string | null;
   readonly decidedAt: string | null;
+  readonly company: string | null;
 }
 
 export const listFilings = (
@@ -43,8 +46,8 @@ export const listFilings = (
     `SELECT f.id, f.party_id AS "partyId", p.name AS "partyName", f.action, f.state,
             f.line_of_authority AS "lineOfAuthority", f.status, f.reason, f.fee::text, f.due_on AS "dueOn",
             f.tries, f.created_at::text AS "createdAt", f.submitted_at::text AS "submittedAt",
-            f.decided_at::text AS "decidedAt"
-     FROM appointment_filing f JOIN party p ON p.id = f.party_id
+            f.decided_at::text AS "decidedAt", e.name AS company
+     FROM appointment_filing f JOIN party p ON p.id = f.party_id LEFT JOIN legal_entity e ON e.id = f.entity_id
      WHERE ($1::uuid IS NULL OR f.party_id = $1) AND ($2::text IS NULL OR f.status = $2)
      ORDER BY f.created_at DESC, p.name LIMIT 500`,
     [filter.partyId ?? null, filter.status ?? null],
@@ -72,11 +75,13 @@ interface FilingRow {
   reference: string | null;
   name: string;
   npn: string | null;
+  company_code: string | null;
 }
 
 const lockFiling = async (ctx: Ctx, id: string): Promise<FilingRow> => {
   const [row] = await ctx.tx.query<FilingRow>(
-    `SELECT f.*, p.name, p.npn FROM appointment_filing f JOIN party p ON p.id = f.party_id
+    `SELECT f.*, p.name, p.npn, (SELECT naic FROM legal_entity WHERE id = f.entity_id) AS company_code
+     FROM appointment_filing f JOIN party p ON p.id = f.party_id
      WHERE f.id = $1 FOR UPDATE OF f`,
     [id],
   );
@@ -154,6 +159,7 @@ export const submitFiling = async (ctx: Ctx, ports: Ports, id: string): Promise<
       npn: filing.npn,
       state: filing.state,
       lineOfAuthority: filing.line_of_authority,
+      company: filing.company_code,
     },
     ctx.tx,
   );
@@ -210,8 +216,9 @@ export const planAppointment = async (ctx: Ctx, request: AppointmentRequest): Pr
   const [existing] = await tx.query<{ status: string }>(
     `SELECT status FROM appointment
      WHERE party_id = $1 AND state = $2 AND line_of_authority = $3 AND status IN ('PENDING', 'ACTIVE', 'REJECTED')
+       AND ($4::uuid IS NULL OR entity_id IS NULL OR entity_id = $4)
      ORDER BY created_at DESC LIMIT 1`,
-    [request.partyId, request.state, request.lineOfAuthority],
+    [request.partyId, request.state, request.lineOfAuthority, request.entityId ?? null],
   );
   if (existing?.status === 'ACTIVE') return no(`Already appointed in ${request.state}.`);
   if (existing) return no(`A request for ${request.state} is already open. See Filings.`);
@@ -247,14 +254,20 @@ export const requestAppointment = async (
   const plan = await planAppointment(ctx, request);
   if (!plan.allowed) return { filed: false, reason: plan.reason };
   const [appointment] = await ctx.tx.query<{ id: string }>(
-    `INSERT INTO appointment (party_id, state, line_of_authority, status, file_by)
-     VALUES ($1, $2, $3, 'PENDING', $4) RETURNING id`,
-    [request.partyId, request.state, request.lineOfAuthority, plan.deadline],
+    `INSERT INTO appointment (party_id, state, line_of_authority, status, file_by, entity_id)
+     VALUES ($1, $2, $3, 'PENDING', $4, $5) RETURNING id`,
+    [
+      request.partyId,
+      request.state,
+      request.lineOfAuthority,
+      plan.deadline,
+      request.entityId ?? null,
+    ],
   );
   const [filing] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO appointment_filing (party_id, appointment_id, action, state, line_of_authority, status,
-                                     fee, due_on, created_by)
-     VALUES ($1, $2, 'APPOINT', $3, $4, 'DRAFT', $5, $6, $7) RETURNING id`,
+                                     fee, due_on, created_by, entity_id)
+     VALUES ($1, $2, 'APPOINT', $3, $4, 'DRAFT', $5, $6, $7, $8) RETURNING id`,
     [
       request.partyId,
       appointment?.id,
@@ -263,6 +276,7 @@ export const requestAppointment = async (
       plan.fee,
       plan.deadline,
       ctx.actor.name,
+      request.entityId ?? null,
     ],
   );
   if (!filing) throw new Error('The filing was not saved');
@@ -289,8 +303,9 @@ const onAppointment = async (
     state: string;
     line: string;
     due: IsoDate | null;
+    entity_id: string | null;
   }>(
-    `SELECT party_id, state, line_of_authority AS line, renews_on AS due FROM appointment
+    `SELECT party_id, state, line_of_authority AS line, renews_on AS due, entity_id FROM appointment
      WHERE id = $1 AND status = 'ACTIVE' FOR UPDATE`,
     [id],
   );
@@ -302,8 +317,8 @@ const onAppointment = async (
   if (open) return { filed: false, reason: 'A request is already open. See Filings.' };
   const [filing] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO appointment_filing (party_id, appointment_id, action, state, line_of_authority, status,
-                                     fee, due_on, for_cause, created_by)
-     VALUES ($1, $2, $3, $4, $5, 'DRAFT', $6, $7, $8, $9) RETURNING id`,
+                                     fee, due_on, for_cause, created_by, entity_id)
+     VALUES ($1, $2, $3, $4, $5, 'DRAFT', $6, $7, $8, $9, $10) RETURNING id`,
     [
       row.party_id,
       id,
@@ -314,6 +329,7 @@ const onAppointment = async (
       action === 'RENEW' ? row.due : addMonths(ctx.today, 1),
       forCause,
       ctx.actor.name,
+      row.entity_id,
     ],
   );
   return submitFiling(ctx, ports, filing?.id ?? '');

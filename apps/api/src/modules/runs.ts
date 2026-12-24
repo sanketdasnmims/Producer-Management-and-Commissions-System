@@ -14,6 +14,7 @@ import type { ExportFile, Ports } from '../ports/registry.js';
 import { insertLine, type PlannedRecovery, listAdvances, planRecovery } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { loadParameters } from './parameters.js';
+import { recordParts, splitHolds } from './payees.js';
 
 export type Frequency = 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | 'QUARTERLY';
 
@@ -63,6 +64,8 @@ export interface PaymentRow {
   readonly holdReason: string | null;
   readonly unusual: string | null;
   readonly breakdown: Record<string, number>;
+  /** Where the money went, when it was divided. */
+  readonly parts: { readonly holder: string; readonly ending: string; readonly amount: string }[];
 }
 
 /** Statements and run detail share this shape. The breakdown always adds up to the activity. */
@@ -77,7 +80,10 @@ export const listPayments = (
             p.hold_reason AS "holdReason", p.unusual,
             coalesce((SELECT jsonb_object_agg(kind, total) FROM
               (SELECT kind, sum(amount) AS total FROM commission_line l
-               WHERE l.run_id = p.run_id AND l.party_id = p.party_id GROUP BY kind) k), '{}') AS breakdown
+               WHERE l.run_id = p.run_id AND l.party_id = p.party_id GROUP BY kind) k), '{}') AS breakdown,
+            coalesce((SELECT jsonb_agg(jsonb_build_object('holder', m.holder, 'ending', m.account_last4, 'amount', t.amount::text)
+              ORDER BY t.amount DESC) FROM payment_part t JOIN payment_method m ON m.id = t.method_id
+              WHERE t.payment_id = p.id), '[]') AS parts
      FROM payment p JOIN party y ON y.id = p.party_id JOIN commission_run r ON r.id = p.run_id
      WHERE ($1::uuid IS NULL OR p.run_id = $1) AND ($2::uuid IS NULL OR p.party_id = $2)
        AND ($1::uuid IS NOT NULL OR r.status = 'PAID')
@@ -225,6 +231,7 @@ export const prepareRun = async (
     ) {
       holds.push(`Bank details changed on ${formatDate(party.bank_changed_on)}.`);
     }
+    holds.push(...(await splitHolds(ctx, party.id)));
     const outcome = settle({
       openingBalance: party.opening,
       activity: [activity],
@@ -240,9 +247,9 @@ export const prepareRun = async (
           : outcome.paid.greaterThan(typical.times(parameters.unusual_payment_factor))
             ? `${outcome.paid.dividedBy(typical).toDecimalPlaces(1).toString()} times the usual ${formatMoney(typical)}`
             : null;
-    await tx.query(
+    const [payment] = await tx.query<{ id: string }>(
       `INSERT INTO payment (run_id, party_id, opening_balance, activity, paid, closing_balance,
-                            hold_reason, unusual) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                            hold_reason, unusual) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [
         run.id,
         party.id,
@@ -254,6 +261,12 @@ export const prepareRun = async (
         unusual,
       ],
     );
+    if (payment)
+      await recordParts(
+        ctx,
+        { id: payment.id, partyId: party.id, paid: money(outcome.paid) },
+        run.id,
+      );
   }
   await audit(ctx, {
     action: 'RUN_PREPARED',
@@ -439,8 +452,11 @@ export const paymentFile = async (ctx: Ctx, ports: Ports, id: string): Promise<E
   const run = await getSummary(ctx, id);
   if (run.status !== 'PAID') throw conflict('Release the run first.');
   const rows = await ctx.tx.query<{ payee: string; last4: string; amount: string }>(
-    `SELECT p.name AS payee, coalesce(p.bank_last4, '') AS last4, y.paid::text AS amount FROM payment y
-     JOIN party p ON p.id = y.party_id WHERE y.run_id = $1 AND y.paid > 0 ORDER BY p.name`,
+    `SELECT coalesce(m.holder, p.name) AS payee, coalesce(m.account_last4, p.bank_last4, '') AS last4,
+            coalesce(t.amount, y.paid)::text AS amount FROM payment y
+     JOIN party p ON p.id = y.party_id LEFT JOIN payment_part t ON t.payment_id = y.id
+     LEFT JOIN payment_method m ON m.id = t.method_id
+     WHERE y.run_id = $1 AND y.paid > 0 ORDER BY p.name, amount DESC`,
     [id],
   );
   return ports.payouts.payments(run.periodEnd, rows);

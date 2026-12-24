@@ -3,8 +3,11 @@ import {
   Drawer,
   ExportLink,
   Field,
+  type Configuration,
   LINE_NAMES,
   Load,
+  MonthBars,
+  Section,
   Money,
   Page,
   Pills,
@@ -38,6 +41,7 @@ export interface Filing {
   readonly dueOn: string | null;
   readonly tries: number;
   readonly submittedAt: string | null;
+  readonly company: string | null;
 }
 
 const FILING = {
@@ -98,6 +102,9 @@ export const FilingTable = ({
               ]
             : []),
           { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
+          ...(filings.some((row) => row.company)
+            ? [{ name: 'Company', show: (row: Filing) => row.company }]
+            : []),
           {
             name: 'Status',
             show: (row) => (
@@ -169,7 +176,7 @@ export const FilingsPage = () => {
         </button>
       }
     >
-      <Load<{ rows: WaitingRow[]; feesHeld: string }> path="/appointments/waiting">
+      <Load<WaitingData> path="/appointments/waiting">
         {(waiting) => (
           <Load<Filing[]> path="/filings">
             {(filings) => (
@@ -342,6 +349,8 @@ interface BatchRow {
   readonly group: 'NOW' | 'WAIT' | 'NO';
   readonly reason: string;
   readonly fee: string | null;
+  readonly entityId: string | null;
+  readonly company: string | null;
 }
 const feesOf = (rows: readonly BatchRow[]): string =>
   formatMoney(sum(rows.map((row) => row.fee ?? '0')).toFixed(2));
@@ -360,6 +369,7 @@ export const BulkAppointDrawer = ({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState('');
   const [lines, setLines] = useState<ReadonlySet<string>>(new Set(['LIFE']));
+  const [entities, setEntities] = useState<ReadonlySet<string>>(new Set());
   const toggle = (
     set: ReadonlySet<string>,
     keep: (next: ReadonlySet<string>) => void,
@@ -380,6 +390,7 @@ export const BulkAppointDrawer = ({
       ),
     ],
     lines: [...lines],
+    ...(entities.size > 0 ? { entityIds: [...entities] } : {}),
   };
   const plan = useMutation({ mutationFn: () => post<BatchRow[]>('/appointments/plan', body) });
   const send = useMutation({
@@ -404,10 +415,13 @@ export const BulkAppointDrawer = ({
           label={title}
           empty=""
           rows={of(group)}
-          rowKey={(row) => `${row.partyId}${row.state}${row.productLine}`}
+          rowKey={(row) => `${row.partyId}${row.state}${row.productLine}${row.entityId}`}
           columns={[
             { name: 'Producer', show: (row) => row.partyName },
             { name: 'Where', show: (row) => `${LINE_NAMES[row.productLine]} in ${row.state}` },
+            ...((rows ?? []).some((row) => row.company)
+              ? [{ name: 'Company', show: (row: BatchRow) => row.company }]
+              : []),
             { name: 'Why', show: (row) => row.reason },
             {
               name: 'Fee',
@@ -470,6 +484,30 @@ export const BulkAppointDrawer = ({
           ))}
         </div>
       </fieldset>
+      <Load<Configuration> path="/configuration">
+        {(config) =>
+          config.entities.length > 1 ? (
+            <fieldset className="stack tight">
+              <legend>
+                <h3>Companies</h3>
+              </legend>
+              <p className="quiet small">Choose none to appoint for every company that sells it.</p>
+              <div className="row">
+                {config.entities.map((item) => (
+                  <label key={item.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={entities.has(item.id)}
+                      onChange={() => toggle(entities, setEntities, item.id)}
+                    />
+                    {item.name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null
+        }
+      </Load>
       <div className="row between">
         <h3>Producers</h3>
         <button
@@ -524,13 +562,32 @@ interface WaitingRow {
   readonly fee: string | null;
 }
 
+const saved = (row: WaitingData['avoided'][number] | undefined): string =>
+  dec(row?.atOnce ?? 0)
+    .minus(row?.spent ?? 0)
+    .toFixed(2);
+
+interface WaitingData {
+  readonly rows: WaitingRow[];
+  readonly feesHeld: string;
+  readonly avoided: { readonly month: string; readonly atOnce: string; readonly spent: string }[];
+}
+
 /** Approved producers in states that appoint with the first application. */
-const WaitingList = ({
-  data,
-}: {
-  readonly data: { readonly rows: WaitingRow[]; readonly feesHeld: string };
-}) => (
+const WaitingList = ({ data }: { readonly data: WaitingData }) => (
   <>
+    {dec(saved(data.avoided.at(-1))).isZero() ? null : (
+      <Section
+        title="State fees avoided by waiting"
+        icon="money"
+        about={`${formatMoney(saved(data.avoided.at(-1)))} by now, since the first approval`}
+      >
+        <MonthBars
+          label="Fees avoided by the end of each month"
+          rows={data.avoided.map((row) => ({ month: row.month, amount: saved(row) }))}
+        />
+      </Section>
+    )}
     <p className="note">
       These wait for a first application, which the policy system reports. Until then the state fees
       are not spent: <strong>{formatMoney(data.feesHeld)}</strong> so far.

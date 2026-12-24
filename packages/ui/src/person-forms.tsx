@@ -97,28 +97,10 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
   </FormDrawer>
 );
 
-/** BNK-1: the numbers go straight to the payment provider. The app keeps the last four digits. */
-export const BankDrawer = ({ path, person, close }: Props) => (
-  <FormDrawer
-    title="Change bank account"
-    button="Save account"
-    close={close}
-    save={async (form) => {
-      await api('PUT', `${path}/bank`, {
-        bankName: form.text('bankName'),
-        holder: form.text('holder'),
-        accountType: form.text('accountType'),
-        routing: form.text('routing'),
-        account: form.text('account'),
-      });
-      return 'Bank account changed. The next payment waits for a safety check.';
-    }}
-  >
-    <p className="note hold">
-      Only the last four digits are kept here. In the demo, do not enter a real account.
-    </p>
+export const BankFields = ({ holder }: { readonly holder: string }) => (
+  <>
     <Field label="Name on the account">
-      <input name="holder" required minLength={2} defaultValue={person.name} />
+      <input name="holder" required minLength={2} defaultValue={holder} />
     </Field>
     <div className="form-grid">
       <Field label="Bank">
@@ -153,5 +135,29 @@ export const BankDrawer = ({ path, person, close }: Props) => (
         />
       </Field>
     </div>
+  </>
+);
+
+/** BNK-1: the numbers go straight to the payment provider. The app keeps the last four digits. */
+export const BankDrawer = ({ path, person, close }: Props) => (
+  <FormDrawer
+    title="Change bank account"
+    button="Save account"
+    close={close}
+    save={async (form) => {
+      await api('PUT', `${path}/bank`, {
+        bankName: form.text('bankName'),
+        holder: form.text('holder'),
+        accountType: form.text('accountType'),
+        routing: form.text('routing'),
+        account: form.text('account'),
+      });
+      return 'Bank account changed. The next payment waits for a safety check.';
+    }}
+  >
+    <p className="note hold">
+      Only the last four digits are kept here. In the demo, do not enter a real account.
+    </p>
+    <BankFields holder={person.name} />
   </FormDrawer>
 );

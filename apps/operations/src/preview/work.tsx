@@ -215,6 +215,30 @@ const Decision = ({
             })}
           </div>
         );
+      case 'PAYEE_REVIEW':
+        return (
+          <>
+            <p className="quiet small">
+              Until someone confirms them, payments to this producer wait. To refuse, remove the
+              account on the producer’s page.
+            </p>
+            <div className="row">
+              {send('This payee is right', `/payees/${item.subjectId}/confirm`, 'Payee confirmed')}
+            </div>
+          </>
+        );
+      case 'BONUS_EXCEPTION':
+        return (
+          <div className="row">
+            {send('Approve', `/program-exceptions/${item.subjectId}/decide`, 'Approved', {
+              body: { approve: true },
+            })}
+            {send('Say no', `/program-exceptions/${item.subjectId}/decide`, 'Declined', {
+              body: { approve: false },
+              main: false,
+            })}
+          </div>
+        );
       case 'ONBOARDING_REVIEW':
         return link(`/production/onboarding/${item.subjectId}`, 'Review the application');
       case 'SETUP':
@@ -394,7 +418,10 @@ const GROUPS = {
       'LICENSE_LOST',
     ],
   },
-  PAY: { label: 'Pay', types: ['HELD_COMMISSION', 'DISPUTE', 'RECOVERY_APPROVAL'] },
+  PAY: {
+    label: 'Pay',
+    types: ['HELD_COMMISSION', 'DISPUTE', 'RECOVERY_APPROVAL', 'PAYEE_REVIEW', 'BONUS_EXCEPTION'],
+  },
   DATA: { label: 'Data', types: ['SUSPENSE', 'EVENT_CONFLICT'] },
 } as const satisfies Record<string, { label: string; types: readonly string[] }>;
 type Group = keyof typeof GROUPS;

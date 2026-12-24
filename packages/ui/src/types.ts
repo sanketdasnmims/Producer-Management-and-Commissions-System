@@ -69,6 +69,8 @@ export interface Payment {
   readonly holdReason: string | null;
   readonly unusual?: string | null;
   readonly breakdown: Record<string, number>;
+  /** Where the money went. */
+  readonly parts: { readonly holder: string; readonly ending: string; readonly amount: string }[];
 }
 
 export interface Run {
@@ -147,6 +149,15 @@ export interface Program {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly finalizedOn: string | null;
+  readonly paySchedule: 'ONCE' | 'MONTHLY' | 'QUARTERLY';
+  readonly finalAfterDays: number;
+  readonly paidThrough: string | null;
+  readonly filters: {
+    readonly levels: string[];
+    readonly states: string[];
+    readonly productCodes: string[];
+    readonly npns: string[];
+  };
 }
 
 export interface Standing extends Omit<ProgramOutcome, 'payout'> {
@@ -155,6 +166,14 @@ export interface Standing extends Omit<ProgramOutcome, 'payout'> {
   readonly partyName: string;
   readonly premium: string;
   readonly payout: string;
+  readonly paidSoFar: string;
+  readonly exception: {
+    readonly kind: 'LEAVE_OUT' | 'LEVEL' | 'AMOUNT';
+    readonly value: string;
+    readonly reason: string;
+    readonly status: 'WAITING' | 'APPROVED';
+    readonly askedBy: string;
+  } | null;
 }
 
 export interface NextPay {
@@ -286,6 +305,10 @@ export interface Rate {
   readonly level: string;
   readonly yearFrom: number;
   readonly yearTo: number;
+  readonly ageFrom: number | null;
+  readonly ageTo: number | null;
+  readonly amountFrom: string | null;
+  readonly amountTo: string | null;
   readonly value: string;
   readonly effectiveFrom: string;
   readonly effectiveTo: string | null;
@@ -309,6 +332,14 @@ export interface Configuration {
     readonly name: string;
     readonly productLine: ProductLine;
     readonly advanceMonths: number | null;
+    readonly entityCode: string | null;
+  }[];
+  /** The carrier's insurance companies. Empty while it is one. */
+  readonly entities: {
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly naic: string;
   }[];
   readonly stateRules: {
     readonly state: string;

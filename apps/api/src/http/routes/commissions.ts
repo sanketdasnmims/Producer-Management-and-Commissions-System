@@ -10,7 +10,13 @@ import {
   retryHeld,
 } from '../../modules/commissions.js';
 import { getDispute, listDisputes, resolveDispute } from '../../modules/disputes.js';
-import { finalizeProgram, listPrograms, programStandings } from '../../modules/incentives.js';
+import {
+  askException,
+  decideException,
+  finalizeProgram,
+  listPrograms,
+  programStandings,
+} from '../../modules/incentives.js';
 import {
   approveRun,
   discardRun,
@@ -73,6 +79,8 @@ export const policySchema = z.object({
   annualPremium: positiveAmount,
   monthlyPremium: positiveAmount,
   targetPremium: positiveAmount.optional(),
+  insuredAge: z.coerce.number().int().min(0).max(120).optional(),
+  faceAmount: positiveAmount.optional(),
   sellers: z
     .array(
       z.object({
@@ -222,6 +230,23 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => programStandings(ctx, params.id),
+  });
+  route('POST', '/api/programs/:id/exceptions', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      partyId: z.uuid(),
+      kind: z.enum(['LEAVE_OUT', 'LEVEL', 'AMOUNT']),
+      value: z.string().trim().max(40).default(''),
+      reason,
+    }),
+    handle: (ctx, { params, body }) => askException(ctx, params.id, body),
+  });
+  route('POST', '/api/program-exceptions/:id/decide', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ approve: z.boolean() }),
+    handle: (ctx, { params, body }) => decideException(ctx, params.id, body.approve),
   });
   route('POST', '/api/programs/:id/finalize', {
     for: 'OPERATIONS',

@@ -57,6 +57,8 @@ export interface AppointmentGateway {
       readonly npn: string;
       readonly state: string;
       readonly lineOfAuthority: string;
+      /** The NAIC code of the appointing company, when the carrier has several. */
+      readonly company: string | null;
     },
     scope: Tx,
   ): Promise<FilingAnswer>;

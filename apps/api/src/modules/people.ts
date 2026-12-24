@@ -79,7 +79,7 @@ export const changeBank = async (
   const { token } = await ports.vault.keep({ routing: bank.routing, account: bank.account });
   const last4 = bank.account.slice(-4);
   await ctx.tx.query(
-    'UPDATE payment_method SET ended_at = now() WHERE party_id = $1 AND ended_at IS NULL',
+    'UPDATE payment_method SET ended_at = now() WHERE party_id = $1 AND ended_at IS NULL AND is_main',
     [partyId],
   );
   await ctx.tx.query(

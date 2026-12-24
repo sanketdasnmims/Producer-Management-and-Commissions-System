@@ -60,7 +60,15 @@ import {
   scorecardFor,
   search,
 } from '../../modules/records.js';
-import { listRuns } from '../../modules/runs.js';
+import {
+  addAccount,
+  confirmPayee,
+  previewSplit,
+  readSplit,
+  removeAccount,
+  saveSplit,
+} from '../../modules/payees.js';
+import { listRuns, nextPay } from '../../modules/runs.js';
 import { listPolicies } from '../../modules/sales.js';
 import { getStatement, statementCsv, statementPdf } from '../../modules/statements.js';
 import {
@@ -83,6 +91,7 @@ import {
   contact,
   date,
   document,
+  positiveAmount,
   reason,
   state,
   upload,
@@ -187,6 +196,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     partyIds: z.array(z.uuid()).min(1, 'Choose at least one producer.').max(200),
     states: z.array(state).min(1, 'Choose at least one state.').max(50),
     lines: z.array(productLine).min(1, 'Choose at least one line.'),
+    entityIds: z.array(z.uuid()).max(20).optional(),
   });
   route('POST', '/api/appointments/plan', {
     for: ops,
@@ -379,6 +389,67 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     params: byId,
     body: contact,
     handle: (ctx, { params, body }) => updateContact(ctx, params.id, body),
+  });
+  const payRules = z
+    .array(
+      z.object({
+        line: productLine.nullable(),
+        upTo: positiveAmount.nullable(),
+        shares: z
+          .array(
+            z.object({
+              accountId: z.union([z.literal('MAIN'), z.uuid()]),
+              pct: z.string().regex(/^\d{1,3}(\.\d{1,2})?$/, 'Use a number like 60 or 33.5.'),
+            }),
+          )
+          .min(1)
+          .max(10),
+      }),
+    )
+    .max(10);
+  const splitInput = z.object({ effectiveFrom: date, rules: payRules });
+  /** The same four actions for operations and for producers themselves. */
+  for (const [base, who, idOf] of [
+    ['/api/producers/:id', ops, (_ctx: Ctx, id: string) => id],
+    ['/api/me', 'PRODUCER' as const, (ctx: Ctx) => ctx.actor.partyId ?? ''],
+  ] as const) {
+    const params = z.object({ id: z.uuid().optional(), account: z.uuid().optional() });
+    route('GET', `${base}/pay-split`, {
+      for: who,
+      params,
+      handle: (ctx, { params: at }) => readSplit(ctx, idOf(ctx, at.id ?? '')),
+    });
+    route('PUT', `${base}/pay-split`, {
+      for: who,
+      params,
+      body: splitInput,
+      handle: (ctx, { params: at, body }) => saveSplit(ctx, ports, idOf(ctx, at.id ?? ''), body),
+    });
+    route('POST', `${base}/pay-split/preview`, {
+      for: who,
+      params,
+      body: z.object({ rules: payRules }),
+      handle: async (ctx, { params: at, body }) => {
+        const id = idOf(ctx, at.id ?? '');
+        return previewSplit(ctx, id, body.rules, (await nextPay(ctx, id)).amount);
+      },
+    });
+    route('POST', `${base}/accounts`, {
+      for: who,
+      params,
+      body: bank,
+      handle: (ctx, { params: at, body }) => addAccount(ctx, ports, idOf(ctx, at.id ?? ''), body),
+    });
+    route('DELETE', `${base}/accounts/:account`, {
+      for: who,
+      params,
+      handle: (ctx, { params: at }) => removeAccount(ctx, idOf(ctx, at.id ?? ''), at.account ?? ''),
+    });
+  }
+  route('POST', '/api/payees/:id/confirm', {
+    for: ops,
+    params: byId,
+    handle: (ctx, { params }) => confirmPayee(ctx, params.id),
   });
   route('PUT', '/api/producers/:id/bank', {
     for: ops,

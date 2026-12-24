@@ -82,6 +82,7 @@ const place = (change: Change): Pick<AgentStep, 'screen' | 'anchor'> => {
   switch (change.type) {
     case 'SET_RATE':
       return { screen: 'rates', anchor: `${change.planCode}:${change.level}:${change.yearFrom}` };
+    case 'SET_ENTITY':
     case 'CREATE_PRODUCT':
       return { screen: 'rules', anchor: 'new-product' };
     case 'CREATE_PLAN':

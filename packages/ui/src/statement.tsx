@@ -55,6 +55,17 @@ export const StatementDrawer = ({
                 ['Carried forward', <Money key="c" value={payment.closingBalance} />],
               ]}
             />
+            {payment.parts.length > 1 ? (
+              <Details
+                rows={payment.parts.map(
+                  (part) =>
+                    [
+                      `Sent to ${part.holder}, ending ${part.ending}`,
+                      <Money key={part.ending} value={part.amount} />,
+                    ] as const,
+                )}
+              />
+            ) : null}
             {payment.holdReason ? <p className="note hold">On hold: {payment.holdReason}</p> : null}
             <Table
               label="Statement lines"

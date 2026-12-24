@@ -19,7 +19,9 @@ import {
   persistency,
   policyYear,
   recoverFromOther,
+  payRuleProblems,
   settle,
+  splitPayment,
   toCents,
   uplineChain,
 } from '../src/index.js';
@@ -264,5 +266,51 @@ describe('money and dates', () => {
     expect(monthsBetween('2026-01-15', '2026-02-14')).toBe(0);
     expect(policyYear('2026-01-15', '2027-01-14')).toBe(1);
     expect(policyYear('2026-01-15', '2027-01-15')).toBe(2);
+  });
+});
+
+describe('dividing pay (FIX-10)', () => {
+  const rest = { line: null, upTo: null, shares: [{ accountId: 'MAIN', pct: '100' }] };
+  const parts = (...args: Parameters<typeof splitPayment>) =>
+    splitPayment(...args).map((part) => [part.accountId, part.amount.toFixed(2)]);
+
+  it('shares by percentage to the cent', () => {
+    const thirds = ['a', 'b', 'c'].map((accountId, index) => ({
+      accountId,
+      pct: index === 2 ? '33.34' : '33.33',
+    }));
+    const split = parts('100.01', [], [{ line: null, upTo: null, shares: thirds }]);
+    expect(split.reduce((total, [, amount]) => total + Number(amount), 0)).toBeCloseTo(100.01, 6);
+  });
+
+  it('follows the order: the first $500, then the rest', () => {
+    const first = { line: null, upTo: '500', shares: [{ accountId: 'a', pct: '100' }] };
+    expect(parts('1200', [], [first, rest])).toEqual([
+      ['a', '500.00'],
+      ['MAIN', '700.00'],
+    ]);
+    expect(parts('300', [], [first, rest])).toEqual([['a', '300.00']]);
+  });
+
+  it('follows the condition, by what each product line earned', () => {
+    const life = { line: 'LIFE' as const, upTo: null, shares: [{ accountId: 'a', pct: '100' }] };
+    const earned = [
+      { line: 'LIFE' as const, amount: '600' },
+      { line: 'PC' as const, amount: '400' },
+      { line: null, amount: '-100' },
+    ];
+    expect(parts('900', earned, [life, rest])).toEqual([
+      ['a', '540.00'],
+      ['MAIN', '360.00'],
+    ]);
+  });
+
+  it('refuses rules that could leave money without an account', () => {
+    const half = { line: null, upTo: null, shares: [{ accountId: 'a', pct: '50' }] };
+    expect(payRuleProblems([half])[0]).toContain('50%');
+    expect(payRuleProblems([{ ...rest, line: 'LIFE' }])[0]).toContain('last rule');
+    expect(payRuleProblems([rest, rest])[0]).toContain('never used');
+    expect(payRuleProblems([])).toHaveLength(1);
+    expect(payRuleProblems([rest])).toEqual([]);
   });
 });

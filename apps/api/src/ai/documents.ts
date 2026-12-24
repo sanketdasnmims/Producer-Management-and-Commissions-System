@@ -107,7 +107,22 @@ const HEADERS = {
   rate: ['rate', 'percent', 'value', 'commission'],
   state: ['state'],
   from: ['from', 'effective', 'effective from', 'start'],
+  product: ['product', 'product code'],
+  age: ['age', 'ages', 'issue age'],
+  amount: ['face amount', 'face', 'amount'],
 } as const;
+
+/** "18-45", "0 to 250000" or "46+". Undefined when empty, null when it cannot be read. */
+const bandIn = (text: string): readonly [number, number] | null | undefined => {
+  if (text === '') return undefined;
+  const found = /^\$?([\d,]+(?:\.\d+)?)\s*(?:(?:-|to)\s*\$?([\d,]+(?:\.\d+)?)|(\+))$/i.exec(text);
+  if (!found?.[1]) return null;
+  const low = Number(found[1].replaceAll(',', ''));
+  return [
+    low,
+    found[3] ? (low < 121 ? 120 : 99_999_999_999) : Number(found[2]?.replaceAll(',', '')),
+  ];
+};
 
 /** RAT-8: turns a rate schedule into proposed changes. Bad rows are listed, never guessed. */
 export const readRateSchedule = (
@@ -133,18 +148,30 @@ export const readRateSchedule = (
     const years = cell('year').match(/^(\d{1,2})(?:\s*(?:-|to)\s*(\d{1,2})|(\+))?$/);
     const rate = cell('rate').match(/^(\d+(?:\.\d+)?)\s*%?$/)?.[1];
     const from = cell('from') || today;
-    if (!years?.[1] || !rate || !cell('plan') || !cell('level') || !isIsoDate(from)) {
+    const ages = bandIn(cell('age'));
+    const amounts = bandIn(cell('amount'));
+    if (
+      !years?.[1] ||
+      !rate ||
+      !cell('plan') ||
+      !cell('level') ||
+      !isIsoDate(from) ||
+      ages === null ||
+      amounts === null
+    ) {
       rejected.push(`Row ${index + 2}: ${row.slice(0, 80)}`);
       return;
     }
     changes.push({
       type: 'SET_RATE',
       planCode: cell('plan'),
-      productCode: null,
+      productCode: cell('product') || null,
       state: /^[A-Z]{2}$/.test(cell('state')) ? cell('state') : null,
       level: cell('level').toUpperCase(),
       yearFrom: Number(years[1]),
       yearTo: years[3] ? 99 : Number(years[2] ?? years[1]),
+      ...(ages ? { ageFrom: ages[0], ageTo: ages[1] } : {}),
+      ...(amounts ? { amountFrom: amounts[0], amountTo: amounts[1] } : {}),
       value: Number(rate),
       effectiveFrom: from,
     });

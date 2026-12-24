@@ -6,6 +6,7 @@ import { retryHeldFor } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { finishEndings } from './ending.js';
 import { sendMessage } from './messages.js';
+import { payProgramsDue } from './incentives.js';
 import { catchMissed } from './just-in-time.js';
 import { loadParameters } from './parameters.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
@@ -287,6 +288,7 @@ export const runDaily = async (
   const decided = await checkOpenFilings(ctx, ports);
   await finishEndings(ctx, ports);
   await catchMissed(ctx);
+  const bonuses = await payProgramsDue(ctx);
   const { license_warning_days: warningDays } = await loadParameters(ctx);
   let warned = 0;
   for (const item of await listExpiries(ctx)) {
@@ -303,7 +305,7 @@ export const runDaily = async (
   }
   const changed = synced.filter((item) => item.changes.length > 0).length;
   const failed = synced.filter((item) => !item.ok).length;
-  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.`;
+  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.${bonuses > 0 ? ` ${bonuses} bonus payments posted.` : ''}`;
   await ctx.tx.query(
     "UPDATE job_run SET result = $2, finished_at = now() WHERE job = 'DAILY' AND ran_on = $1",
     [ctx.today, JSON.stringify({ summary })],

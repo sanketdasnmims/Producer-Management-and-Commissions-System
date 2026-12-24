@@ -18,6 +18,9 @@ import {
   FormDrawer,
   api,
   Field,
+  Problem,
+  post,
+  useAct,
 } from '@pmc/ui';
 import { useState } from 'react';
 import { useDraft } from './draft.js';
@@ -37,42 +40,99 @@ export const ProductsPage = () => (
     }
   >
     {(config) => (
-      <Table
-        label="Products"
-        empty="No products yet. Add the first one to start recording sales."
-        rows={config.products}
-        rowKey={(product) => product.code}
-        columns={[
-          { name: 'Product', show: (product) => product.name },
-          { name: 'Code', show: (product) => product.code },
-          { name: 'Line', show: (product) => LINE_NAMES[product.productLine] },
-          {
-            name: 'Paid early',
-            show: (product) =>
-              product.advanceMonths === null
-                ? 'As in each contract'
-                : product.advanceMonths === 0
-                  ? 'Never'
-                  : plural(product.advanceMonths, 'month'),
-          },
-          {
-            name: 'Action',
-            show: (product) => (
-              <EditButton
-                anchor={`product:${product.code}`}
-                change={{
-                  type: 'SET_PRODUCT',
-                  productCode: product.code,
-                  name: product.name,
-                  advanceMonths: product.advanceMonths,
-                }}
-              >
-                Change
-              </EditButton>
-            ),
-          },
-        ]}
-      />
+      <>
+        <Table
+          label="Products"
+          empty="No products yet. Add the first one to start recording sales."
+          rows={config.products}
+          rowKey={(product) => product.code}
+          columns={[
+            { name: 'Product', show: (product) => product.name },
+            { name: 'Code', show: (product) => product.code },
+            { name: 'Line', show: (product) => LINE_NAMES[product.productLine] },
+            ...(config.entities.length > 0
+              ? [
+                  {
+                    name: 'Company',
+                    show: (product: Configuration['products'][number]) =>
+                      config.entities.find((item) => item.code === product.entityCode)?.name,
+                  },
+                ]
+              : []),
+            {
+              name: 'Paid early',
+              show: (product) =>
+                product.advanceMonths === null
+                  ? 'As in each contract'
+                  : product.advanceMonths === 0
+                    ? 'Never'
+                    : plural(product.advanceMonths, 'month'),
+            },
+            {
+              name: 'Action',
+              show: (product) => (
+                <EditButton
+                  anchor={`product:${product.code}`}
+                  change={{
+                    type: 'SET_PRODUCT',
+                    productCode: product.code,
+                    name: product.name,
+                    advanceMonths: product.advanceMonths,
+                  }}
+                >
+                  Change
+                </EditButton>
+              ),
+            },
+          ]}
+        />
+        <Section
+          title="Insurance companies"
+          about="Only when you sell for more than one legal entity. States appoint producers to each."
+          actions={
+            <EditButton anchor="new-company" change={{ type: 'SET_ENTITY', productCodes: [] }}>
+              Add a company
+            </EditButton>
+          }
+        >
+          <Table
+            label="Insurance companies"
+            empty="You sell for one company, so appointments need no company."
+            rows={config.entities}
+            rowKey={(row) => row.code}
+            columns={[
+              { name: 'Company', show: (row) => row.name },
+              { name: 'NAIC code', show: (row) => row.naic },
+              {
+                name: 'Products',
+                show: (row) =>
+                  config.products
+                    .filter((product) => product.entityCode === row.code)
+                    .map((product) => product.name)
+                    .join(', '),
+              },
+              {
+                name: 'Action',
+                show: (row) => (
+                  <EditButton
+                    anchor={`company:${row.code}`}
+                    change={{
+                      type: 'SET_ENTITY',
+                      ...row,
+                      existing: true,
+                      productCodes: config.products
+                        .filter((product) => product.entityCode === row.code)
+                        .map((product) => product.code),
+                    }}
+                  >
+                    Change
+                  </EditButton>
+                ),
+              },
+            ]}
+          />
+        </Section>
+      </>
     )}
   </Setup>
 );
@@ -235,6 +295,76 @@ export const LimitsPage = () => {
   );
 };
 
+const PAYS = {
+  ONCE: 'Pays once, at the end',
+  MONTHLY: 'Pays every month what was earned so far',
+  QUARTERLY: 'Pays every quarter what was earned so far',
+} as const;
+const sayFilters = ({ filters }: Program): string => {
+  const parts = [
+    filters.levels.length > 0 ? plural(filters.levels.length, 'level') : '',
+    filters.productCodes.length > 0 ? plural(filters.productCodes.length, 'product') : '',
+    filters.states.length > 0 ? filters.states.join(', ') : '',
+    filters.npns.length > 0 ? plural(filters.npns.length, 'named producer') : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? `Only for ${parts.join(', ')}.` : 'For everyone.';
+};
+
+const ExceptionDrawer = ({
+  programId,
+  program,
+  row,
+  close,
+}: {
+  readonly programId: string;
+  readonly program: Configuration['programs'][number] | undefined;
+  readonly row: Standing;
+  readonly close: () => void;
+}) => {
+  const [kind, setKind] = useState<'LEAVE_OUT' | 'LEVEL' | 'AMOUNT'>('LEVEL');
+  return (
+    <FormDrawer
+      title={`Exception for ${row.partyName}`}
+      button="Ask for it"
+      close={close}
+      save={async (form) => {
+        await post(`/programs/${programId}/exceptions`, {
+          partyId: row.partyId,
+          kind,
+          value: form.text('value'),
+          reason: form.text('reason'),
+        });
+        return 'Asked. A second person decides.';
+      }}
+    >
+      <Field label="What should happen">
+        <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <option value="LEVEL">Put them on a level</option>
+          <option value="AMOUNT">Pay a set amount</option>
+          <option value="LEAVE_OUT">Leave them out</option>
+        </select>
+      </Field>
+      {kind === 'LEVEL' ? (
+        <Field label="Level">
+          <select name="value">
+            {program?.levels.map((level) => (
+              <option key={level.name}>{level.name}</option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+      {kind === 'AMOUNT' ? (
+        <Field label="Amount, dollars">
+          <input name="value" required inputMode="decimal" pattern="\d{1,9}(\.\d{1,2})?" />
+        </Field>
+      ) : null}
+      <Field label="Reason" hint="The second person and History see it.">
+        <textarea name="reason" rows={3} required minLength={3} />
+      </Field>
+    </FormDrawer>
+  );
+};
+
 const LevelTable = ({
   program,
 }: {
@@ -258,15 +388,33 @@ const LevelTable = ({
                 </div>
               )),
           },
-          { name: 'Bonus', number: true, show: (level) => `${Number(level.bonusPct)}% of premium` },
+          {
+            name: 'Bonus',
+            number: true,
+            show: (level) =>
+              level.flatAmount ? (
+                <Money value={level.flatAmount} />
+              ) : (
+                `${Number(level.bonusPct)}% of premium`
+              ),
+          },
         ]}
       />
+      <p className="quiet">
+        {PAYS[program.paySchedule]}. Results are final{' '}
+        {program.finalAfterDays === 0
+          ? 'when the period ends'
+          : `${plural(program.finalAfterDays, 'day')} after the period ends`}
+        . {sayFilters(program)}
+      </p>
     </Section>
   ) : null;
 
 export const ProgramsPage = () => {
   const next = useNextMonth();
   const [chosen, setChosen] = useState<string | null>(null);
+  const [exception, setException] = useState<Standing | null>(null);
+  const act = useAct();
   return (
     <Setup
       title="Bonus programs"
@@ -334,8 +482,63 @@ export const ProgramsPage = () => {
                               number: true,
                               show: (row) => <Money value={row.payout} />,
                             },
+                            {
+                              name: 'Already paid',
+                              number: true,
+                              show: (row) => <Money value={row.paidSoFar} />,
+                            },
+                            {
+                              name: 'Exception',
+                              show: (row) =>
+                                row.exception ? (
+                                  <span title={row.exception.reason}>
+                                    <Tag
+                                      tone={row.exception.status === 'APPROVED' ? 'good' : 'wait'}
+                                    >
+                                      {row.exception.status === 'APPROVED'
+                                        ? 'Agreed'
+                                        : 'Waits for a second person'}
+                                    </Tag>
+                                  </span>
+                                ) : programs.find((program) => program.id === id)
+                                    ?.finalizedOn ? null : (
+                                  <button
+                                    type="button"
+                                    className="link-button"
+                                    onClick={() => setException(row)}
+                                  >
+                                    Ask for one
+                                  </button>
+                                ),
+                            },
                           ]}
                         />
+                        <Problem error={act.error} />
+                        {programs.find((program) => program.id === id)?.finalizedOn ? null : (
+                          <div>
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={act.isPending}
+                              onClick={() =>
+                                act.mutate({
+                                  path: `/programs/${id}/finalize`,
+                                  said: 'Results are final and wait for a payment run',
+                                })
+                              }
+                            >
+                              Make results final
+                            </button>
+                          </div>
+                        )}
+                        {exception ? (
+                          <ExceptionDrawer
+                            programId={id}
+                            program={config.programs.find((program) => program.id === id)}
+                            row={exception}
+                            close={() => setException(null)}
+                          />
+                        ) : null}
                       </Section>
                     )}
                   </Load>

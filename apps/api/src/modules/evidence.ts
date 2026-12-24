@@ -103,6 +103,37 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
         blockers,
       };
     }
+    case 'PAYEE_REVIEW': {
+      const [row] = await tx.query<{
+        party: string;
+        name: string;
+        holder: string;
+        bank: string;
+        ending: string;
+        on: string;
+        by: string;
+        match: string | null;
+      }>(
+        `SELECT m.party_id AS party, p.name, m.holder, m.bank_name AS bank, m.account_last4 AS ending,
+                m.added_at::date::text AS "on", m.added_by AS by,
+                (SELECT o.name || ', NPN ' || coalesce(o.npn, 'none') || ', ' || lower(o.status) FROM party o
+                 WHERE lower(o.name) = lower(m.holder) LIMIT 1) AS match
+         FROM payment_method m JOIN party p ON p.id = m.party_id WHERE m.id = $1`,
+        [id],
+      );
+      if (!row) return EMPTY;
+      return {
+        ...EMPTY,
+        partyId: row.party,
+        facts: [
+          { label: 'Producer', value: row.name },
+          { label: 'Payee', value: row.holder },
+          { label: 'Account', value: `${row.bank}, ending ${row.ending}` },
+          { label: 'Added', value: `${formatDate(row.on)} by ${row.by}` },
+          { label: 'In our records', value: row.match ?? 'No producer has that name' },
+        ],
+      };
+    }
     case 'COMPLIANCE_REVIEW': {
       if (!seesSensitive(ctx)) return { ...EMPTY, partyId: id };
       const checks = await tx.query<{

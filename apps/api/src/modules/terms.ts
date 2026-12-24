@@ -17,6 +17,8 @@ export interface ProductTerms {
   readonly lineOfAuthority: string;
   readonly chargebackRule: ChargebackRule;
   readonly advanceMonths: number | null;
+  /** The company that issues it. Null while the carrier is one company. */
+  readonly entityId: string | null;
 }
 
 /** Everything the calculator needs besides the event itself. A preview swaps in changed rates. */
@@ -46,16 +48,18 @@ export const loadPlans = (ctx: Ctx): Promise<CommissionPlan[]> =>
 export const loadRates = (ctx: Ctx): Promise<RateRow[]> =>
   ctx.tx.query<RateRow>(
     `SELECT id, plan_code AS "planCode", product_code AS "productCode", state, level,
-            year_from AS "yearFrom", year_to AS "yearTo", value::text AS value,
+            year_from AS "yearFrom", year_to AS "yearTo", age_from AS "ageFrom", age_to AS "ageTo",
+            amount_from::text AS "amountFrom", amount_to::text AS "amountTo", value::text AS value,
             effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
-     FROM commission_rate ORDER BY plan_code, level, year_from, state NULLS FIRST, effective_from`,
+     FROM commission_rate ORDER BY plan_code, level, year_from, state NULLS FIRST, product_code NULLS FIRST,
+       age_from NULLS FIRST, amount_from NULLS FIRST, effective_from`,
   );
 
 export const loadTerms = async (ctx: Ctx): Promise<Terms> => {
   const { tx } = ctx;
   const products = await tx.query<ProductTerms>(
     `SELECT id, code, name, product_line AS "productLine", line_of_authority AS "lineOfAuthority",
-            chargeback_rule AS "chargebackRule", advance_months AS "advanceMonths" FROM product`,
+            chargeback_rule AS "chargebackRule", advance_months AS "advanceMonths", entity_id AS "entityId" FROM product`,
   );
   const limits = await tx.query<{ key: string; limit: string }>(
     `SELECT product_line || ':' || state AS key, limit_pct::text AS "limit" FROM compensation_limit`,

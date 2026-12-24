@@ -27,6 +27,7 @@ export const arrival = z.object({
   npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
   state,
   productLine,
+  productCode: z.string().max(20).optional(),
 });
 export const caseTerms = z.object({
   level: z.string().min(1).max(30).optional(),

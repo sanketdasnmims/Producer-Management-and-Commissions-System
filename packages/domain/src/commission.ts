@@ -46,6 +46,11 @@ export interface RateRow extends Period {
   readonly level: string;
   readonly yearFrom: number;
   readonly yearTo: number;
+  /** Set when the rate is for some ages or face amounts only. */
+  readonly ageFrom?: number | null;
+  readonly ageTo?: number | null;
+  readonly amountFrom?: string | null;
+  readonly amountTo?: string | null;
   /** A percentage, or a dollar amount for flat and per-employee plans. */
   readonly value: string;
 }
@@ -88,6 +93,9 @@ export interface CommissionInput {
     readonly effectiveOn: IsoDate;
     readonly monthlyPremium: string;
     readonly targetPremium: string | null;
+    /** Null when the policy system did not say. */
+    readonly insuredAge?: number | null;
+    readonly faceAmount?: string | null;
     /** Months paid early for this product. Null follows the producer's contract. */
     readonly advanceMonths?: number | null;
   };
@@ -136,27 +144,58 @@ export const findRate = (
     readonly level: string;
     readonly year: number;
     readonly date: IsoDate;
+    readonly age?: number | null;
+    readonly faceAmount?: string | null;
   },
 ): RateLookup => {
   const describe = `${key.planCode}, ${key.level}, ${key.productCode}, ${key.state}, year ${key.year}`;
-  const matches = rates
+  const age = key.age ?? null;
+  const face = key.faceAmount ?? null;
+  const possible = rates.filter(
+    (row) =>
+      row.planCode === key.planCode &&
+      row.level === key.level &&
+      (row.productCode === null || row.productCode === key.productCode) &&
+      (row.state === null || row.state === key.state) &&
+      row.yearFrom <= key.year &&
+      key.year <= row.yearTo &&
+      isActiveOn(row, key.date),
+  );
+  const matches = possible
     .filter(
       (row) =>
-        row.planCode === key.planCode &&
-        row.level === key.level &&
-        (row.productCode === null || row.productCode === key.productCode) &&
-        (row.state === null || row.state === key.state) &&
-        row.yearFrom <= key.year &&
-        key.year <= row.yearTo &&
-        isActiveOn(row, key.date),
+        ((row.ageFrom ?? null) === null ||
+          (age !== null && Number(row.ageFrom) <= age && age <= Number(row.ageTo))) &&
+        ((row.amountFrom ?? null) === null ||
+          (face !== null &&
+            dec(row.amountFrom ?? 0).lessThanOrEqualTo(face) &&
+            dec(face).lessThanOrEqualTo(row.amountTo ?? 0))),
     )
     .map((row) => ({
       row,
-      specificity: (row.productCode === null ? 0 : 2) + (row.state === null ? 0 : 1),
+      specificity:
+        (row.productCode === null ? 0 : 8) +
+        (row.state === null ? 0 : 4) +
+        ((row.ageFrom ?? null) === null ? 0 : 2) +
+        ((row.amountFrom ?? null) === null ? 0 : 1),
     }))
     .sort((a, b) => b.specificity - a.specificity);
   const [best, second] = matches;
-  if (!best) return { found: false, reason: `No rate for ${describe}.` };
+  if (!best) {
+    const missing = [
+      age === null && possible.some((row) => (row.ageFrom ?? null) !== null) ? 'age' : '',
+      face === null && possible.some((row) => (row.amountFrom ?? null) !== null)
+        ? 'face amount'
+        : '',
+    ].filter(Boolean);
+    return {
+      found: false,
+      reason:
+        missing.length > 0
+          ? `The rate depends on the ${missing.join(' and ')}, which this policy does not have. Add it and calculate again.`
+          : `No rate for ${describe}.`,
+    };
+  }
   if (second && second.specificity === best.specificity) {
     return { found: false, reason: `Two rates match ${describe}. Remove one.` };
   }
@@ -236,6 +275,19 @@ const amountAtRate = (
     case 'WHOLE_TIER':
       return ZERO;
   }
+};
+
+/** Which rule set the rate, so nobody has to guess (FIX-12). */
+const ruleText = (row: RateRow): string => {
+  const parts = [
+    row.productCode === null ? '' : `product ${row.productCode}`,
+    row.state === null ? '' : row.state,
+    (row.ageFrom ?? null) === null ? '' : `ages ${row.ageFrom} to ${row.ageTo}`,
+    (row.amountFrom ?? null) === null
+      ? ''
+      : `face amount ${formatMoney(row.amountFrom ?? 0)} to ${formatMoney(row.amountTo ?? 0)}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? `, for ${parts.join(', ')}` : '';
 };
 
 const rateText = (plan: CommissionPlan, rate: string): string =>
@@ -362,6 +414,8 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
         level,
         year: atYear,
         date: policy.saleDate,
+        age: policy.insuredAge ?? null,
+        faceAmount: policy.faceAmount ?? null,
       });
     const own = rateFor(contract.level, year);
     if (!own.found) {
@@ -398,7 +452,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
           step('Advance', `${months} months paid early`, formatMoney(advancedPremium)),
           step(
             'Rate',
-            `${plan.name}, ${contract.levelName ?? contract.level}, year 1`,
+            `${plan.name}, ${contract.levelName ?? contract.level}, year 1${ruleText(own.row)}`,
             rateText(plan, own.row.value),
           ),
           ...(room && amount.lessThan(full)
@@ -424,7 +478,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
         ...shared,
         step(
           'Rate',
-          `${plan.name}, ${contract.levelName ?? contract.level}, year ${year}`,
+          `${plan.name}, ${contract.levelName ?? contract.level}, year ${year}${ruleText(own.row)}`,
           rateText(plan, own.row.value),
         ),
         step('Commission', 'Share times rate', formatMoney(ownAmount)),
@@ -462,7 +516,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
           ...shared,
           step(
             'Override rate',
-            `${uplineContract.levelName ?? uplineContract.level} ${rateText(plan, upline.row.value)} less ${rateText(plan, below.toString())} below`,
+            `${uplineContract.levelName ?? uplineContract.level} ${rateText(plan, upline.row.value)} less ${rateText(plan, below.toString())} below${ruleText(upline.row)}`,
             rateText(plan, spread.toString()),
           ),
           step('Override', 'Share times override rate', formatMoney(amount)),

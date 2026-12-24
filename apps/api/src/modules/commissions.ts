@@ -44,6 +44,8 @@ interface PolicyRow {
   term_ends_on: IsoDate;
   monthly_premium: string;
   target_premium: string | null;
+  insured_age: number | null;
+  face_amount: string | null;
 }
 
 /** The producer a policy belongs to on the day of an event, after any move of the book. */
@@ -96,6 +98,8 @@ export const calculate = async (
       effectiveOn: policy.effective_on,
       monthlyPremium: policy.monthly_premium,
       targetPremium: policy.target_premium,
+      insuredAge: policy.insured_age,
+      faceAmount: policy.face_amount,
       advanceMonths: product.advanceMonths,
     },
     sellers: await withAdvanceRoom(ctx, event, sellers, terms),

@@ -9,6 +9,7 @@ import {
   Money,
   Page,
   type Payment,
+  PaySplit,
   type Policy,
   PolicyTable,
   Problem,
@@ -284,6 +285,7 @@ const Profile = ({ producer, open }: TabProps) => {
             )}
           </div>
         </Section>
+        <PaySplit path={`/producers/${producer.id}`} person={producer} />
       </div>
     </div>
   );

@@ -80,36 +80,36 @@ Every item is built. The license service, states, background checks, bank, email
 
 **Built** means every check in the list is met, except where the note says so.
 
-| Item                | Status  | Note                                                                                                             |
-| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| FIX-01, 02, 03      | Built   | Cover needs a certificate or a person. Automatic approval is off. Only approved states and lines clear           |
-| FIX-04, 07, 09, 39  | Built   | Any section can be sent back. Question wording is a sample until compliance approves it                          |
-| FIX-05              | Built   | The tax ID lookup and the training provider are simulators                                                       |
-| FIX-06              | Built   | A new agency applied, was approved and signed in. Its principal invites and follows its producers                |
-| FIX-08, 24, 34      | Built   | Undo is possible until an ending or a move has started                                                           |
-| FIX-10              | Not yet | One account per producer                                                                                         |
-| FIX-11              | Built   | Per product, plan and producer                                                                                   |
-| FIX-12              | Partly  | Rates by product, level, state and year. No age or face amount, and no paste from Excel into the grid            |
-| FIX-13, 33          | Partly  | Training is confirmed by NPN behind an interface, by a simulator. Real services need contracts and test accounts |
-| FIX-14              | Not yet | Application steps can be ordered, renamed, hidden and added to. Other workflows are fixed                        |
-| FIX-17              | Not yet | Bonuses pay a percentage once, at the end of the period, through payment runs                                    |
-| FIX-32, 36          | Not yet | Reading covers certificates and rate schedules. Other papers go to a person                                      |
-| FIX-35              | Built   |                                                                                                                  |
-| FIX-38              | Partly  | Second person, undo and a smaller panel are built. It has not been measured on a live model                      |
-| FIX-40              | Partly  | No separate legal entities                                                                                       |
-| FIX-41              | Partly  | Terms are explained from the values pay uses. AI does not quote the signed contract                              |
-| FIX-16, 23          | Partly  | Team premium shows in the hierarchy, not yet in Insights. The approval message is fixed                          |
-| UX-01 to UX-05, 07  | Built   | FIX-20, 45, 46, 47, UI-12 and DATA-02 are fixed too                                                              |
-| UX-06               | Partly  | Names and dates are readable. Short explanations exist only for pay words in the portal                          |
-| UX-08               | Partly  | Moves, rates, endings and transfers show their effect first. A contract or bank change only explains it          |
-| UX-09               | Partly  | Loading and empty states everywhere; not every empty page offers an action                                       |
-| UX-10               | Partly  | Checked at phone width. No screen reader or outside accessibility check                                          |
-| UX-11               | Not yet | Needs real people                                                                                                |
-| UX-12               | Built   | Single sign-on by OpenID Connect, tried with a demo provider and not yet with a real one. No SAML                |
-| UI-01 to 04, 10, 11 | Built   | The hierarchy has not been tried with thousands of producers                                                     |
-| UI-05 to 09         | Partly  | No column chooser, and the sidebar does not collapse                                                             |
-| DATA-01 to 04       | Built   | Demo data starts again in a new folder                                                                           |
-| Other P2 and P3     | Not yet | FIX-15, 18 to 22, 27 to 31, 37, 42, 43, 44                                                                       |
+| Item                | Status  | Note                                                                                                                                                                     |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| FIX-01, 02, 03      | Built   | Cover needs a certificate or a person. Automatic approval is off. Only approved states and lines clear                                                                   |
+| FIX-04, 07, 09, 39  | Built   | Any section can be sent back. Question wording is a sample until compliance approves it                                                                                  |
+| FIX-05              | Built   | The tax ID lookup and the training provider are simulators                                                                                                               |
+| FIX-06              | Built   | A new agency applied, was approved and signed in. Its principal invites and follows its producers                                                                        |
+| FIX-08, 24, 34      | Built   | Undo is possible until an ending or a move has started                                                                                                                   |
+| FIX-10              | Built   | By percentage, order, limit and product line, from a date, with a preview. A new account, a new split or an unchecked payee holds the payment                            |
+| FIX-11              | Built   | Per product, plan and producer                                                                                                                                           |
+| FIX-12              | Built   | Product, state, age and face amount. The sheet takes a paste from Excel, fill down, keys and undo. No custom formulas                                                    |
+| FIX-13, 33          | Partly  | Training is confirmed by NPN behind an interface, by a simulator. Real services need contracts and test accounts                                                         |
+| FIX-14              | Not yet | Application steps can be ordered, renamed, hidden and added to. Other workflows are fixed                                                                                |
+| FIX-17              | Built   | Paid once, monthly or quarterly, final after a set number of days, for some producers or products, by percentage or set amount, with exceptions a second person approves |
+| FIX-32, 36          | Not yet | Reading covers certificates and rate schedules. Other papers go to a person                                                                                              |
+| FIX-35              | Built   |                                                                                                                                                                          |
+| FIX-38              | Partly  | Second person, undo and a smaller panel are built. It has not been measured on a live model                                                                              |
+| FIX-40              | Built   | Fees are what the carrier entered. Several insurance companies can each appoint. The policy system is a simulator                                                        |
+| FIX-41              | Partly  | Terms are explained from the values pay uses. AI does not quote the signed contract                                                                                      |
+| FIX-16, 23          | Partly  | Team premium shows in the hierarchy, not yet in Insights. The approval message is fixed                                                                                  |
+| UX-01 to UX-05, 07  | Built   | FIX-20, 45, 46, 47, UI-12 and DATA-02 are fixed too                                                                                                                      |
+| UX-06               | Partly  | Names and dates are readable. Short explanations exist only for pay words in the portal                                                                                  |
+| UX-08               | Partly  | Moves, rates, endings and transfers show their effect first. A contract or bank change only explains it                                                                  |
+| UX-09               | Partly  | Loading and empty states everywhere; not every empty page offers an action                                                                                               |
+| UX-10               | Partly  | Checked at phone width. No screen reader or outside accessibility check                                                                                                  |
+| UX-11               | Not yet | Needs real people                                                                                                                                                        |
+| UX-12               | Built   | Single sign-on by OpenID Connect, tried with a demo provider and not yet with a real one. No SAML                                                                        |
+| UI-01 to 04, 10, 11 | Built   | The hierarchy has not been tried with thousands of producers                                                                                                             |
+| UI-05 to 09         | Partly  | No column chooser, and the sidebar does not collapse                                                                                                                     |
+| DATA-01 to 04       | Built   | Demo data starts again in a new folder                                                                                                                                   |
+| Other P2 and P3     | Not yet | FIX-15, 18 to 22, 27 to 31, 37, 42, 43, 44                                                                                                                               |
 
 ## Limits worth knowing
 

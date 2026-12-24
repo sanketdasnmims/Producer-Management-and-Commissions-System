@@ -27,6 +27,7 @@ const TITLES: Record<string, string> = {
   SET_PARAMETER: 'Change a limit',
   MOVE_PRODUCER: 'Move a producer',
   CREATE_INCENTIVE: 'New bonus program',
+  SET_ENTITY: 'Insurance company',
 };
 
 const text = (change: Change, key: string): string => {
@@ -53,6 +54,8 @@ const bandsText = (bands: unknown): string =>
 
 const LINES = { '': 'Every line', ...LINE_NAMES };
 
+const codes = (value: string): string[] => value.split(/[\s,;]+/).filter(Boolean);
+
 /** Turns the form back into a change. Fields it does not show, such as record IDs, are kept. */
 const collect = (change: Change, form: FormData): Change => {
   const read = (key: string): string => String(form.get(key) ?? '');
@@ -70,6 +73,10 @@ const collect = (change: Change, form: FormData): Change => {
         state: optional('state')?.toUpperCase() ?? null,
         yearFrom: Number(read('yearFrom')),
         yearTo: Number(read('yearTo')),
+        ageFrom: number('ageFrom'),
+        ageTo: number('ageTo'),
+        amountFrom: number('amountFrom'),
+        amountTo: number('amountTo'),
         value: Number(read('value')),
         effectiveFrom: read('effectiveFrom'),
       };
@@ -157,6 +164,22 @@ const collect = (change: Change, form: FormData): Change => {
         periodStart: read('periodStart'),
         periodEnd: read('periodEnd'),
         levels: JSON.parse(read('levelsJson')) as ProgramLevel[],
+        paySchedule: read('paySchedule'),
+        finalAfterDays: Number(read('finalAfterDays')),
+        filters: {
+          levels: form.getAll('filterLevels').map(String),
+          productCodes: form.getAll('filterProducts').map(String),
+          states: codes(read('filterStates').toUpperCase()),
+          npns: codes(read('filterNpns')),
+        },
+      };
+    case 'SET_ENTITY':
+      return {
+        type: change.type,
+        code: read('code').toUpperCase(),
+        name: read('name'),
+        naic: read('naic'),
+        productCodes: form.getAll('productCodes').map(String),
       };
     default:
       return {
@@ -193,6 +216,74 @@ const ProductSelect = ({ now }: { readonly now: string }) => (
     )}
   </Load>
 );
+
+const ProductChecks = ({
+  name,
+  title,
+  chosen,
+}: {
+  readonly name: string;
+  readonly title: string;
+  readonly chosen: readonly string[];
+}) => (
+  <Load<Configuration> path="/configuration">
+    {({ products }) => (
+      <fieldset className="stack tight">
+        <legend>{title}</legend>
+        {products.map((product) => (
+          <label key={product.code} className="check">
+            <input
+              type="checkbox"
+              name={name}
+              value={product.code}
+              defaultChecked={chosen.includes(product.code)}
+            />
+            {product.name}
+          </label>
+        ))}
+      </fieldset>
+    )}
+  </Load>
+);
+
+type Filters = Configuration['programs'][number]['filters'];
+/** Hidden until wanted, because most programs are for everyone. */
+const ProgramFilters = ({ filters }: { readonly filters: Filters | undefined }) => {
+  const { levels } = useSession();
+  return (
+    <details open={Object.values(filters ?? {}).some((list) => list.length > 0)}>
+      <summary>Only some producers or products</summary>
+      <div className="stack">
+        <p className="quiet small">Leave a list empty to include everyone or everything.</p>
+        <fieldset className="stack tight">
+          <legend>Levels</legend>
+          {Object.entries(levels).map(([code, label]) => (
+            <label key={code} className="check">
+              <input
+                type="checkbox"
+                name="filterLevels"
+                value={code}
+                defaultChecked={filters?.levels.includes(code) ?? false}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        <ProductChecks
+          name="filterProducts"
+          title="Products"
+          chosen={filters?.productCodes ?? []}
+        />
+        <Field label="States" hint="Two letters each, such as OH, TX.">
+          <input name="filterStates" defaultValue={filters?.states.join(', ')} />
+        </Field>
+        <Field label="Named producers" hint="One NPN on each line.">
+          <textarea name="filterNpns" rows={3} defaultValue={filters?.npns.join('\n')} />
+        </Field>
+      </div>
+    </details>
+  );
+};
 
 const Fields = ({ change }: { readonly change: Change }) => {
   const { levels } = useSession();
@@ -234,6 +325,15 @@ const Fields = ({ change }: { readonly change: Change }) => {
               '99 means every later year.',
             )}
           </div>
+          <details open={text(change, 'ageFrom') !== '' || text(change, 'amountFrom') !== ''}>
+            <summary>Only for some ages or face amounts</summary>
+            <div className="form-grid">
+              {input('ageFrom', 'Ages from', { type: 'number', min: 0, max: 120, required: false })}
+              {input('ageTo', 'to', { type: 'number', min: 0, max: 120, required: false })}
+              {input('amountFrom', 'Face amount from', { inputMode: 'decimal', required: false })}
+              {input('amountTo', 'to', { inputMode: 'decimal', required: false })}
+            </div>
+          </details>
         </>
       );
     case 'CREATE_PLAN':
@@ -384,6 +484,45 @@ const Fields = ({ change }: { readonly change: Change }) => {
             {input('periodEnd', 'Ends', day)}
           </div>
           <LevelFields start={change.levels as ProgramLevel[] | undefined} />
+          <div className="form-grid">
+            {select('paySchedule', 'When it pays', {
+              ONCE: 'Once, when results are final',
+              QUARTERLY: 'Every quarter so far, then the rest',
+              MONTHLY: 'Every month so far, then the rest',
+            })}
+            <Field
+              label="Days until results are final"
+              hint="After the last day, so late endings still count."
+            >
+              <input
+                name="finalAfterDays"
+                type="number"
+                min={0}
+                max={365}
+                required
+                defaultValue={text(change, 'finalAfterDays') || '30'}
+              />
+            </Field>
+          </div>
+          <ProgramFilters filters={change.filters as Filters | undefined} />
+        </>
+      );
+    case 'SET_ENTITY':
+      return (
+        <>
+          {input('name', 'Legal name')}
+          <div className="form-grid">
+            {input('code', 'Code in files', {
+              pattern: '[A-Za-z0-9_]{2,20}',
+              readOnly: Boolean(change.existing),
+            })}
+            {input('naic', 'NAIC company code', { pattern: '\\d{5}', required: false })}
+          </div>
+          <ProductChecks
+            name="productCodes"
+            title="Products it issues"
+            chosen={(change.productCodes as string[] | undefined) ?? []}
+          />
         </>
       );
     default:

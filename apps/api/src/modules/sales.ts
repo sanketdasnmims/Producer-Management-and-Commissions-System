@@ -25,6 +25,9 @@ export interface NewPolicy {
   readonly annualPremium: string;
   readonly monthlyPremium: string;
   readonly targetPremium?: string | undefined;
+  /** Needed only where rates depend on them. */
+  readonly insuredAge?: number | undefined;
+  readonly faceAmount?: string | undefined;
   readonly sellers: readonly {
     readonly partyId: string;
     /** Left out, the plan assigned to the producer for this product line is used. */
@@ -80,8 +83,9 @@ export const recordPolicy = async (
 
   const [policy] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO policy (number, product_id, state, customer, status, sale_date, effective_on,
-                         term_ends_on, annual_premium, monthly_premium, target_premium)
-     VALUES ($1, $2, $3, $4, 'IN_FORCE', $5, $6, $7, $8, $9, $10)
+                         term_ends_on, annual_premium, monthly_premium, target_premium,
+                         insured_age, face_amount)
+     VALUES ($1, $2, $3, $4, 'IN_FORCE', $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (tenant_id, number) DO NOTHING RETURNING id`,
     [
       input.number,
@@ -94,6 +98,8 @@ export const recordPolicy = async (
       input.annualPremium,
       input.monthlyPremium,
       input.targetPremium ?? null,
+      input.insuredAge ?? null,
+      input.faceAmount ?? null,
     ],
   );
   if (!policy) throw conflict(`Policy ${input.number} is already recorded.`);
@@ -104,6 +110,7 @@ export const recordPolicy = async (
       lineOfAuthority: product.lineOfAuthority,
       state: input.state,
       date: input.saleDate,
+      entityId: product.entityId,
     });
     await ctx.tx.query(
       `INSERT INTO policy_seller (policy_id, party_id, plan_code, premium_pct, credit_pct, ineligible_because)
@@ -122,6 +129,7 @@ export const recordPolicy = async (
       state: input.state,
       lineOfAuthority: product.lineOfAuthority,
       firstBusiness: true,
+      entityId: product.entityId,
     });
   }
   await audit(ctx, {

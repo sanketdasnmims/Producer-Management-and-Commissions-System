@@ -20,6 +20,8 @@ interface Draft {
   readonly set: ChangeSet | null;
   readonly edit: (change: Change) => void;
   readonly add: (change: Change) => Promise<void>;
+  /** Adds many at once and returns the ones that were refused, each with its reason. */
+  readonly addMany: (changes: readonly Change[]) => Promise<string[]>;
   /** The agent starts a set of its own, so its work is never mixed with yours. */
   readonly start: (title: string, prompt?: string) => Promise<string>;
 }
@@ -56,21 +58,41 @@ export const DraftProvider = ({ children }: { readonly children: ReactNode }) =>
     },
     [client],
   );
+  const openSet = useCallback(async (): Promise<string> => {
+    const sets = await get<ChangeSet[]>('/change-sets');
+    const open = sets.find(
+      (item) => (item.status === 'DRAFT' || item.status === 'TESTED') && item.createdBy === name,
+    );
+    return open?.id ?? (await start('My changes'));
+  }, [name, start]);
+  const addMany = useCallback(
+    async (changes: readonly Change[]) => {
+      if (changes.length === 0) return [];
+      const id = await openSet();
+      const { added, refused } = await post<{ added: number; refused: string[] }>(
+        `/change-sets/${id}/changes/many`,
+        { changes },
+      );
+      toast(`${plural(added, 'change')} added`);
+      await client.invalidateQueries({ queryKey: ['/change-sets'] });
+      return refused;
+    },
+    [client, openSet, toast],
+  );
   const add = useCallback(
     async (change: Change) => {
-      const sets = await get<ChangeSet[]>('/change-sets');
-      const open = sets.find(
-        (item) => (item.status === 'DRAFT' || item.status === 'TESTED') && item.createdBy === name,
-      );
-      const id = open?.id ?? (await start('My changes'));
+      const id = await openSet();
       const saved = await post<ChangeSet>(`/change-sets/${id}/changes`, change);
       toast(`Added: ${saved.descriptions.at(-1) ?? ''}`);
       setEditing(null);
       await client.invalidateQueries({ queryKey: ['/change-sets'] });
     },
-    [client, name, start, toast],
+    [client, openSet, toast],
   );
-  const value = useMemo(() => ({ set, edit: setEditing, add, start }), [set, add, start]);
+  const value = useMemo(
+    () => ({ set, edit: setEditing, add, addMany, start }),
+    [set, add, addMany, start],
+  );
   return (
     <DraftContext value={value}>
       {children}

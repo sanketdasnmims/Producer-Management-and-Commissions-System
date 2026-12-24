@@ -5,6 +5,7 @@ import {
   dec,
   formatDate,
   isIsoDate,
+  formatMoney,
 } from '@pmc/domain';
 import { z } from 'zod';
 import { conflict, invalid, notFound } from '../http/errors.js';
@@ -27,6 +28,12 @@ export const incentiveLevels = z
     z.object({
       name: z.string().min(1).max(40),
       bonusPct: z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a number like 2.5.'),
+      /** Paid instead of the percentage. */
+      flatAmount: z
+        .string()
+        .regex(/^\d{1,9}(\.\d{1,2})?$/, 'Use an amount like 500.')
+        .nullable()
+        .optional(),
       gates: z
         .array(
           z.object({
@@ -38,6 +45,18 @@ export const incentiveLevels = z
     }),
   )
   .min(1);
+
+/** Who and what a bonus counts. An empty list means no limit. */
+export const programFilters = z.object({
+  levels: z.array(z.string().max(30)).max(20).default([]),
+  states: z.array(state).max(60).default([]),
+  productCodes: z.array(z.string().max(20)).max(100).default([]),
+  /** Named producers, by NPN. */
+  npns: z
+    .array(z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'))
+    .max(500)
+    .default([]),
+});
 
 /**
  * Every setting that can change, as data. A person's edit and the agent's step are the same thing,
@@ -52,6 +71,11 @@ export const changeSchema = z.discriminatedUnion('type', [
     level: z.string().min(1),
     yearFrom: z.number().int().min(1).max(99),
     yearTo: z.number().int().min(1).max(99),
+    // Null, or left out, means any age and any face amount.
+    ageFrom: z.number().int().min(0).max(120).nullable().optional(),
+    ageTo: z.number().int().min(0).max(120).nullable().optional(),
+    amountFrom: z.number().min(0).max(1e11).nullable().optional(),
+    amountTo: z.number().min(0).max(1e11).nullable().optional(),
     value: percent,
     effectiveFrom: date,
   }),
@@ -101,6 +125,10 @@ export const changeSchema = z.discriminatedUnion('type', [
     periodStart: date,
     periodEnd: date,
     levels: incentiveLevels,
+    paySchedule: z.enum(['ONCE', 'MONTHLY', 'QUARTERLY']).default('ONCE'),
+    /** Days after the period before results are final, so late endings still count. */
+    finalAfterDays: z.number().int().min(0).max(365).default(0),
+    filters: programFilters.default({ levels: [], states: [], productCodes: [], npns: [] }),
   }),
   z.object({
     type: z.literal('MOVE_PRODUCER'),
@@ -110,6 +138,17 @@ export const changeSchema = z.discriminatedUnion('type', [
     uplineName: z.string(),
     productLine: line.nullable().default(null),
     effectiveFrom: date,
+  }),
+  z.object({
+    type: z.literal('SET_ENTITY'),
+    code: z.string().regex(/^[A-Z0-9_]{2,20}$/, 'Use capital letters, numbers and underscores.'),
+    name: z.string().trim().min(2).max(120),
+    naic: z
+      .string()
+      .regex(/^(\d{5})?$/, 'An NAIC company code has 5 digits.')
+      .default(''),
+    /** The products this company issues. */
+    productCodes: z.array(z.string().max(20)).max(200).default([]),
   }),
   z.object({
     type: z.literal('CREATE_PRODUCT'),
@@ -182,6 +221,29 @@ const years = (from: number, to: number): string =>
       ? `year ${from}`
       : `years ${from} to ${to}`;
 
+type RateChange = Extract<Change, { type: 'SET_RATE' }>;
+const bandText = (change: RateChange): string =>
+  [
+    change.ageFrom === undefined || change.ageFrom === null
+      ? ''
+      : `, ages ${change.ageFrom} to ${change.ageTo ?? change.ageFrom}`,
+    change.amountFrom === undefined || change.amountFrom === null
+      ? ''
+      : `, face amount ${formatMoney(change.amountFrom)} to ${formatMoney(change.amountTo ?? 0)}`,
+  ].join('');
+/** Both ends, or neither. The database keeps the same rule. */
+const bandsOf = (change: RateChange) => {
+  const pair = (from: number | null | undefined, to: number | null | undefined, name: string) => {
+    if ((from ?? null) === null && (to ?? null) === null) return [null, null] as const;
+    if ((from ?? null) === null || (to ?? null) === null || Number(from) > Number(to))
+      throw invalid(`Give the ${name} from the lowest to the highest.`);
+    return [Number(from), Number(to)] as const;
+  };
+  const [ageFrom, ageTo] = pair(change.ageFrom, change.ageTo, 'ages');
+  const [amountFrom, amountTo] = pair(change.amountFrom, change.amountTo, 'face amounts');
+  return { ageFrom, ageTo, amountFrom, amountTo };
+};
+
 /** One line a person can check at a glance. */
 export const describeChange = (
   change: Change,
@@ -189,7 +251,7 @@ export const describeChange = (
 ): string => {
   switch (change.type) {
     case 'SET_RATE':
-      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
+      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}${bandText(change)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':
@@ -199,7 +261,9 @@ export const describeChange = (
     case 'SET_PARAMETER':
       return `${PARAMETERS[change.key].label}: ${Array.isArray(change.value) ? change.value.join(', ') : String(change.value)}`;
     case 'CREATE_INCENTIVE':
-      return `New bonus program ${change.name}, ${formatDate(change.periodStart)} to ${formatDate(change.periodEnd)}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}`;
+      return `New bonus program ${change.name}, ${formatDate(change.periodStart)} to ${formatDate(change.periodEnd)}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}, paid ${{ ONCE: 'once at the end', MONTHLY: 'every month', QUARTERLY: 'every quarter' }[change.paySchedule]}${change.finalAfterDays > 0 ? `, final ${change.finalAfterDays} days after` : ''}${Object.values(change.filters).some((list) => list.length > 0) ? ', for some producers or products' : ''}`;
+    case 'SET_ENTITY':
+      return `Company ${change.name}${change.naic ? `, NAIC ${change.naic}` : ''}, ${change.productCodes.length} product${change.productCodes.length === 1 ? '' : 's'}`;
     case 'CREATE_PRODUCT':
       return `New product ${change.code}, ${change.name}, ${LINE_LABELS[change.productLine]}`;
     case 'SET_PLAN':
@@ -277,6 +341,7 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
     change.planCode,
   ]);
   if (!plan) throw notFound(`Plan ${change.planCode}`);
+  const bands = bandsOf(change);
   // End rows this one replaces the day before it starts, so history stays readable (RAT-5).
   const replaced = await ctx.tx.query<{
     id: string;
@@ -284,11 +349,18 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
     effective_to: IsoDate | null;
     year_from: number;
     year_to: number;
+    same: boolean;
   }>(
-    `SELECT id, effective_from, effective_to, year_from, year_to FROM commission_rate
+    `SELECT id, effective_from, effective_to, year_from, year_to,
+            age_from IS NOT DISTINCT FROM $8::int AND age_to IS NOT DISTINCT FROM $9::int
+              AND amount_from IS NOT DISTINCT FROM $10::numeric AND amount_to IS NOT DISTINCT FROM $11::numeric AS same
+     FROM commission_rate
      WHERE plan_code = $1 AND level = $2 AND product_code IS NOT DISTINCT FROM $3
        AND state IS NOT DISTINCT FROM $4 AND year_from <= $6 AND year_to >= $5
-       AND (effective_to IS NULL OR effective_to >= $7)`,
+       AND (effective_to IS NULL OR effective_to >= $7)
+       AND (age_from IS NULL) = ($8::int IS NULL) AND (amount_from IS NULL) = ($10::numeric IS NULL)
+       AND ($8::int IS NULL OR (age_from <= $9 AND age_to >= $8))
+       AND ($10::numeric IS NULL OR (amount_from <= $11 AND amount_to >= $10))`,
     [
       change.planCode,
       change.level,
@@ -297,8 +369,16 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
       change.yearFrom,
       change.yearTo,
       change.effectiveFrom,
+      bands.ageFrom,
+      bands.ageTo,
+      bands.amountFrom,
+      bands.amountTo,
     ],
   );
+  if (replaced.some((row) => !row.same))
+    throw conflict(
+      'Another rate covers part of these ages or amounts. Use the same bands, or end that rate first.',
+    );
   const partial = replaced.find(
     (row) => row.year_from < change.yearFrom || row.year_to > change.yearTo,
   );
@@ -320,8 +400,9 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
     ]);
   }
   const [created] = await ctx.tx.query<{ id: string }>(
-    `INSERT INTO commission_rate (plan_code, product_code, state, level, year_from, year_to, value, effective_from)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    `INSERT INTO commission_rate (plan_code, product_code, state, level, year_from, year_to, value, effective_from,
+                                  age_from, age_to, amount_from, amount_to)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
     [
       change.planCode,
       change.productCode,
@@ -331,6 +412,10 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
       change.yearTo,
       dec(change.value).toFixed(4),
       change.effectiveFrom,
+      bands.ageFrom,
+      bands.ageTo,
+      bands.amountFrom,
+      bands.amountTo,
     ],
   );
   return {
@@ -354,6 +439,8 @@ export const projectTerms = (terms: Terms, change: Change): Terms => {
       row.level === change.level &&
       row.productCode === change.productCode &&
       row.state === change.state &&
+      Number(row.ageFrom ?? -1) === (change.ageFrom ?? -1) &&
+      Number(row.amountFrom ?? -1) === (change.amountFrom ?? -1) &&
       row.yearFrom <= change.yearTo &&
       row.yearTo >= change.yearFrom;
     return {
@@ -362,6 +449,10 @@ export const projectTerms = (terms: Terms, change: Change): Terms => {
         ...terms.rates.filter((row) => !replaced(row)),
         {
           ...change,
+          ageFrom: change.ageFrom ?? null,
+          ageTo: change.ageTo ?? null,
+          amountFrom: change.amountFrom?.toString() ?? null,
+          amountTo: change.amountTo?.toString() ?? null,
           id: 'proposed',
           value: String(change.value),
           effectiveFrom: '1900-01-01',
@@ -463,19 +554,64 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
       if (change.periodStart >= change.periodEnd)
         throw invalid('The period must end after it starts.');
       const [created] = await tx.query<{ id: string }>(
-        `INSERT INTO incentive_program (name, product_line, period_start, period_end, levels)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        `INSERT INTO incentive_program (name, product_line, period_start, period_end, levels, pay_schedule,
+                                        final_after_days, filters)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
         [
           change.name,
           change.productLine,
           change.periodStart,
           change.periodEnd,
           JSON.stringify(change.levels),
+          change.paySchedule,
+          change.finalAfterDays,
+          JSON.stringify(change.filters),
         ],
       );
       return created
         ? { created: [{ table: 'incentive_program', id: created.id }], restored: [] }
         : NOTHING;
+    }
+    case 'SET_ENTITY': {
+      const [before] = await tx.query<{ id: string; name: string; naic: string }>(
+        'SELECT id, name, naic FROM legal_entity WHERE code = $1',
+        [change.code],
+      );
+      const [saved] = await tx.query<{ id: string }>(
+        `INSERT INTO legal_entity (code, name, naic) VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id, code) DO UPDATE SET name = EXCLUDED.name, naic = EXCLUDED.naic RETURNING id`,
+        [change.code, change.name, change.naic],
+      );
+      const products = await tx.query<{ id: string; code: string; entity_id: string | null }>(
+        'SELECT id, code, entity_id FROM product WHERE code = ANY($1) OR entity_id = $2 FOR UPDATE',
+        [change.productCodes, saved?.id],
+      );
+      const missing = change.productCodes.find((code) => !products.some((p) => p.code === code));
+      if (missing) throw notFound(`Product ${missing}`);
+      for (const product of products)
+        await tx.query('UPDATE product SET entity_id = $2 WHERE id = $1', [
+          product.id,
+          change.productCodes.includes(product.code) ? saved?.id : null,
+        ]);
+      return {
+        created: before || !saved ? [] : [{ table: 'legal_entity', id: saved.id }],
+        restored: [
+          ...products.map((product) => ({
+            table: 'product',
+            key: { id: product.id },
+            row: { entity_id: product.entity_id },
+          })),
+          ...(before
+            ? [
+                {
+                  table: 'legal_entity',
+                  key: { id: before.id },
+                  row: { name: before.name, naic: before.naic },
+                },
+              ]
+            : []),
+        ],
+      };
     }
     case 'CREATE_PRODUCT': {
       const [created] = await tx.query<{ id: string }>(
@@ -606,6 +742,7 @@ const UNDOABLE = new Set([
   'training_rule',
   'hierarchy_link',
   'incentive_program',
+  'legal_entity',
   'plan_assignment',
   'product',
   'state_rule',
@@ -621,7 +758,10 @@ export const revertChange = async (ctx: Ctx, undo: Undo): Promise<void> => {
     if (!/^[a-z_]+$/.test(name)) throw invalid('That change cannot be undone.');
     return name;
   };
-  for (const { table, id } of undo.created) {
+  // A company is let go by its products first, so it can be removed after them.
+  const first = undo.created.filter((item) => item.table !== 'legal_entity');
+  const last = undo.created.filter((item) => item.table === 'legal_entity');
+  for (const { table, id } of first) {
     if (table === 'product') {
       const [sold] = await ctx.tx.query('SELECT 1 FROM policy WHERE product_id = $1 LIMIT 1', [id]);
       if (sold) throw conflict('Policies have been sold on this product, so it cannot be undone.');
@@ -648,4 +788,6 @@ export const revertChange = async (ctx: Ctx, undo: Undo): Promise<void> => {
       );
     }
   }
+  for (const { table, id } of last)
+    await ctx.tx.query(`DELETE FROM ${safe(table)} WHERE id = $1`, [id]);
 };

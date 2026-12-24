@@ -14,12 +14,13 @@ That server listens on your computer only. The user owns the tables, so it sees 
 
 ## Changing it, and going back
 
-Each migration runs once, when the app starts. The last four can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
+Each migration runs once, when the app starts. The last five can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/011_single_sign_on_and_application.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/012_pay_splits_bonuses_and_rates.sql
 ```
 
+- **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
 - **009** removes selling approvals, background answers, level names, saved lists and second-step sign-in. It refuses once a policy was moved or a contract ended, because going back would change who is paid.
@@ -178,6 +179,7 @@ erDiagram
     boolean for_cause
     timestamptz created_at
     date renews_on
+    uuid entity_id
   }
   appointment_filing {
     uuid id PK
@@ -197,6 +199,7 @@ erDiagram
     timestamptz created_at
     timestamptz submitted_at
     timestamptz decided_at
+    uuid entity_id
   }
   contract {
     uuid id PK
@@ -366,6 +369,8 @@ erDiagram
     text added_by
     timestamptz added_at
     timestamptz ended_at
+    boolean is_main
+    text confirmed_by
   }
   selling_authority {
     uuid id PK
@@ -421,6 +426,7 @@ Products and the rules around them.
 | Table                | What it holds                                                                    |
 | -------------------- | -------------------------------------------------------------------------------- |
 | `compensation_limit` | The most that may be paid on a sale, where law or the product sets it.           |
+| `legal_entity`       |                                                                                  |
 | `product`            | What the carrier sells, and what happens to commission when a policy ends early. |
 | `state_rule`         | When each state needs an appointment, and the days allowed to file.              |
 | `training_rule`      | Courses needed before selling a line, in one state or all.                       |
@@ -432,6 +438,12 @@ erDiagram
     text state PK
     numeric limit_pct
   }
+  legal_entity {
+    uuid id PK
+    text code
+    text name
+    text naic
+  }
   product {
     uuid id PK
     text code
@@ -441,6 +453,7 @@ erDiagram
     integer term_months
     jsonb chargeback_rule
     integer advance_months
+    uuid entity_id
   }
   state_rule {
     text state PK
@@ -457,23 +470,26 @@ erDiagram
     text state
     text course
   }
+  legal_entity ||--o{ product : "entity_id"
 ```
 
 ## Compensation: `compensation`
 
 Plans, rates, bonuses, and the commission ledger.
 
-| Table               | What it holds                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `advance_account`   | Commission paid early on a policy, and how much of it is still owed.                                        |
-| `commission_line`   | The ledger. One row per amount earned, repaid or corrected, with the steps behind it. Amounts never change. |
-| `commission_plan`   | How a commission is worked out: the method, what it is paid on, and any tiers.                              |
-| `commission_rate`   | Rates by plan, level, state, product and policy year, with start and end dates.                             |
-| `incentive_program` | Bonus programs with levels and the targets for each.                                                        |
-| `level`             | The name each commission level is shown under. The carrier can rename them.                                 |
-| `plan_assignment`   | The plan that pays a producer for a product line, by date. A sale can name another.                         |
-| `recovery_request`  | A change to how an advance is recovered. A second person approves it before it counts.                      |
-| `scenario`          | A past period worked out again under other terms, with its result. Live plans are untouched.                |
+| Table                 | What it holds                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `advance_account`     | Commission paid early on a policy, and how much of it is still owed.                                        |
+| `commission_line`     | The ledger. One row per amount earned, repaid or corrected, with the steps behind it. Amounts never change. |
+| `commission_plan`     | How a commission is worked out: the method, what it is paid on, and any tiers.                              |
+| `commission_rate`     | Rates by plan, level, state, product and policy year, with start and end dates.                             |
+| `incentive_exception` |                                                                                                             |
+| `incentive_payout`    |                                                                                                             |
+| `incentive_program`   | Bonus programs with levels and the targets for each.                                                        |
+| `level`               | The name each commission level is shown under. The carrier can rename them.                                 |
+| `plan_assignment`     | The plan that pays a producer for a product line, by date. A sale can name another.                         |
+| `recovery_request`    | A change to how an advance is recovered. A second person approves it before it counts.                      |
+| `scenario`            | A past period worked out again under other terms, with its result. Live plans are untouched.                |
 
 ```mermaid
 erDiagram
@@ -531,6 +547,31 @@ erDiagram
     numeric value
     date effective_from
     date effective_to
+    integer age_from
+    integer age_to
+    numeric amount_from
+    numeric amount_to
+  }
+  incentive_exception {
+    uuid id PK
+    uuid program_id
+    uuid party_id
+    text kind
+    text value
+    text reason
+    text status
+    uuid asked_by
+    uuid decided_by
+    timestamptz created_at
+  }
+  incentive_payout {
+    uuid id PK
+    uuid program_id
+    uuid party_id
+    date through
+    text level
+    numeric amount
+    boolean is_final
   }
   incentive_program {
     uuid id PK
@@ -540,6 +581,10 @@ erDiagram
     date period_end
     jsonb levels
     date finalized_on
+    text pay_schedule
+    integer final_after_days
+    jsonb filters
+    date paid_through
   }
   level {
     text code PK
@@ -577,6 +622,8 @@ erDiagram
   }
   commission_line ||--o{ commission_line : "corrects_id"
   commission_plan ||--o{ commission_rate : "plan_code"
+  incentive_program ||--o{ incentive_exception : "program_id"
+  incentive_program ||--o{ incentive_payout : "program_id"
   commission_plan ||--o{ plan_assignment : "plan_code"
   advance_account ||--o{ recovery_request : "account_id"
 ```
@@ -609,6 +656,8 @@ erDiagram
     numeric annual_premium
     numeric monthly_premium
     numeric target_premium
+    integer insured_age
+    numeric face_amount
   }
   policy_seller {
     uuid policy_id PK
@@ -660,7 +709,9 @@ Payment runs, statements and ledger entries.
 | ---------------- | ------------------------------------------------------------------------------ |
 | `commission_run` | One payment run. The person who approves it cannot be the one who prepared it. |
 | `journal_entry`  | The balanced ledger entries for a paid run.                                    |
+| `pay_split`      |                                                                                |
 | `payment`        | What one producer is paid in a run, and any balance carried forward.           |
+| `payment_part`   |                                                                                |
 
 ```mermaid
 erDiagram
@@ -683,6 +734,14 @@ erDiagram
     date posted_on
     text memo
   }
+  pay_split {
+    uuid id PK
+    uuid party_id
+    date effective_from
+    jsonb rules
+    text made_by
+    date made_on
+  }
   payment {
     uuid id PK
     uuid run_id
@@ -694,8 +753,15 @@ erDiagram
     text hold_reason
     text unusual
   }
+  payment_part {
+    uuid id PK
+    uuid payment_id
+    uuid method_id
+    numeric amount
+  }
   commission_run ||--o{ journal_entry : "run_id"
   commission_run ||--o{ payment : "run_id"
+  payment ||--o{ payment_part : "payment_id"
 ```
 
 ## Service: `service`

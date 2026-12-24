@@ -59,6 +59,8 @@ export const API_DESCRIPTION = {
             annualPremium: amount,
             monthlyPremium: amount,
             targetPremium: amount,
+            insuredAge: { type: 'integer', description: 'Needed when rates depend on age.' },
+            faceAmount: amount,
             sellers: {
               type: 'array',
               minItems: 1,
