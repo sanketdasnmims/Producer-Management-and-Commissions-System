@@ -16,7 +16,7 @@ let analyst: Client;
 beforeAll(async () => {
   world = await createWorld();
   sam = await world.as(people.sam);
-  analyst = await world.as(people.analyst);
+  analyst = await world.as(people.second);
 });
 afterAll(() => world.close());
 

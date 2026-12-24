@@ -6,6 +6,7 @@ import { clearanceMap } from './clearance.js';
 import { type Ctx, audit } from './context.js';
 import { requestAppointment } from './appointments.js';
 import { loadParameters } from './parameters.js';
+import { checkAnswer, livePortal } from './portal.js';
 import { setContract } from './producers.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -17,6 +18,9 @@ export interface OnboardingStep {
   readonly state: 'DONE' | 'WAITING' | 'TODO';
   readonly who: 'PRODUCER' | 'CARRIER';
   readonly detail: string;
+  readonly help: string;
+  /** Set for a question the carrier added. */
+  readonly input: 'TEXT' | 'YES_NO' | 'DATE' | null;
 }
 
 export interface OnboardingView {
@@ -107,7 +111,7 @@ export const startOnboarding = async (
     summary: `${input.lines.join(', ')} in ${input.states.join(', ')}. ${record?.licenses.length ?? 0} licenses found.`,
   });
   if (record && record.regulatoryActions.length > 0) {
-    // Held as a finding, so nothing moves on until a compliance officer decides (LIC-9).
+    // Held as a finding, so nothing moves on until operations decides (LIC-9).
     await tx.query(
       `INSERT INTO credential_check (party_id, kind, result, detail) VALUES ($1, 'BACKGROUND', 'REVIEW', $2)
        ON CONFLICT (tenant_id, party_id, kind)
@@ -119,7 +123,6 @@ export const startOnboarding = async (
       title: `Regulatory action: ${input.name}`,
       detail: record.regulatoryActions.join('; '),
       subject: ['party', party.id],
-      permission: 'compliance.decide',
       blocksProducer: true,
     });
   }
@@ -155,7 +158,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     (kind) => checks.get(kind)?.result === 'CLEAR',
   );
   const insurance = checks.get('INSURANCE');
-  return [
+  const builtIn: Omit<OnboardingStep, 'help' | 'input'>[] = [
     {
       key: 'licenses',
       label: 'Licenses',
@@ -207,6 +210,35 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
       detail: row.signed_at ? 'Signed.' : 'Review and sign the producer contract.',
     },
   ];
+  const answers = new Map(
+    (
+      await tx.query<{ question_key: string; answer: string }>(
+        'SELECT question_key, answer FROM onboarding_answer WHERE case_id = $1',
+        [row.id],
+      )
+    ).map((item) => [item.question_key, item.answer]),
+  );
+  // The carrier chooses the order, the words and any extra questions (ONB-4).
+  const { onboarding } = await livePortal(ctx);
+  return onboarding.steps
+    .filter((item) => item.visible)
+    .flatMap((item): OnboardingStep[] => {
+      const shared = { label: item.label, help: item.help, input: item.input };
+      if (item.kind === 'QUESTION') {
+        const answer = answers.get(item.key);
+        return [
+          {
+            ...shared,
+            key: item.key,
+            who: 'PRODUCER',
+            state: answer === undefined ? 'TODO' : 'DONE',
+            detail: answer ?? 'Please answer this.',
+          },
+        ];
+      }
+      const found = builtIn.find((candidate) => candidate.key === item.key);
+      return found ? [{ ...found, ...shared }] : [];
+    });
 };
 
 const toView = async (ctx: Ctx, row: CaseRow): Promise<OnboardingView> => ({
@@ -251,7 +283,8 @@ export type OnboardingAnswer =
       readonly completedOn: string;
       readonly provider: string;
     }
-  | { readonly step: 'signature'; readonly signedName: string };
+  | { readonly step: 'signature'; readonly signedName: string }
+  | { readonly step: 'question'; readonly key: string; readonly answer: string };
 
 /** Saves one step, then moves the case on if nothing is left (ONB-7, ONB-10). */
 export const answerStep = async (
@@ -288,7 +321,6 @@ export const answerStep = async (
             title: `${kind === 'BACKGROUND' ? 'Background finding' : 'Sanctions match'}: ${row.name}`,
             detail: check.detail,
             subject: ['party', row.party_id],
-            permission: 'compliance.decide',
             blocksProducer: true,
           });
         }
@@ -323,10 +355,18 @@ export const answerStep = async (
         title: `Verify training: ${row.name}`,
         detail: `${answer.course}, ${answer.provider}, completed ${answer.completedOn}`,
         subject: ['party', row.party_id],
-        permission: 'producers.write',
         blocksProducer: true,
       });
       break;
+    case 'question': {
+      const { label } = checkAnswer(await livePortal(ctx), answer.key, answer.answer);
+      await tx.query(
+        `INSERT INTO onboarding_answer (case_id, question_key, question, answer) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (case_id, question_key) DO UPDATE SET answer = EXCLUDED.answer`,
+        [row.id, answer.key, label, answer.answer],
+      );
+      break;
+    }
     case 'signature':
       await tx.query(
         'UPDATE onboarding_case SET signed_name = $2, signed_at = now() WHERE id = $1',
@@ -369,7 +409,6 @@ export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Prom
       ? 'Every step is complete. Compliance had a finding, so a person approves.'
       : 'Every step is complete.',
     subject: ['onboarding_case', row.id],
-    permission: 'producers.write',
     blocksProducer: true,
   });
 };
@@ -438,7 +477,7 @@ export const verifyTraining = async (ctx: Ctx, ports: Ports, partyId: string): P
   await advanceCase(ctx, ports, partyId);
 };
 
-/** BGC-4, BGC-5: only a named compliance officer clears or fails a finding, with a reason. */
+/** BGC-4, BGC-5: only a named person clears or fails a finding, with a reason. */
 export const decideCheck = async (
   ctx: Ctx,
   ports: Ports,
@@ -478,4 +517,51 @@ export const decideCheck = async (
   }
   // A decision can be the last thing an application was waiting for.
   await advanceCase(ctx, ports, partyId);
+};
+
+export interface Funnel {
+  readonly stages: { readonly key: string; readonly label: string; readonly count: number }[];
+  readonly averageDays: string | null;
+  readonly stuck: number;
+}
+
+/** Where applicants are now, how long approval takes, and who is stuck. */
+export const onboardingFunnel = async (ctx: Ctx): Promise<Funnel> => {
+  const [row] = await ctx.tx.query<{
+    applied: number;
+    licensed: number;
+    verified: number;
+    approved: number;
+    appointed: number;
+    days: string | null;
+    stuck: number;
+  }>(
+    `WITH c AS (
+       SELECT o.*, 
+         EXISTS (SELECT 1 FROM license l WHERE l.party_id = o.party_id AND l.status = 'ACTIVE') AS licensed,
+         (SELECT count(*) FROM credential_check k WHERE k.party_id = o.party_id
+            AND k.kind IN ('BACKGROUND', 'SANCTIONS') AND k.result = 'CLEAR') = 2 AS verified,
+         EXISTS (SELECT 1 FROM appointment a WHERE a.party_id = o.party_id AND a.status = 'ACTIVE') AS appointed
+       FROM onboarding_case o)
+     SELECT count(*)::int AS applied, (count(*) FILTER (WHERE licensed))::int AS licensed,
+            (count(*) FILTER (WHERE licensed AND verified))::int AS verified,
+            (count(*) FILTER (WHERE status = 'APPROVED'))::int AS approved,
+            (count(*) FILTER (WHERE status = 'APPROVED' AND appointed))::int AS appointed,
+            round((avg(extract(epoch FROM updated_at - created_at) / 86400)
+              FILTER (WHERE status = 'APPROVED'))::numeric, 1)::text AS days,
+            (count(*) FILTER (WHERE status NOT IN ('APPROVED', 'DECLINED')
+              AND created_at < now() - interval '7 days'))::int AS stuck
+     FROM c`,
+  );
+  return {
+    stages: [
+      { key: 'applied', label: 'Applied', count: row?.applied ?? 0 },
+      { key: 'licensed', label: 'Licenses found', count: row?.licensed ?? 0 },
+      { key: 'verified', label: 'Checks clear', count: row?.verified ?? 0 },
+      { key: 'approved', label: 'Approved', count: row?.approved ?? 0 },
+      { key: 'appointed', label: 'Ready to sell', count: row?.appointed ?? 0 },
+    ],
+    averageDays: row?.days ?? null,
+    stuck: row?.stuck ?? 0,
+  };
 };

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Config } from '../../config.js';
 import { createSession, signIn, signOut } from '../../modules/identity.js';
@@ -7,7 +7,9 @@ import { DEMO_USERS } from '../../seed/demo.js';
 import { notFound } from '../errors.js';
 import { type Services, requireSignIn } from '../route.js';
 
-export const SESSION_COOKIE = 'pmc_session';
+/** Each app has its own sign-in, so one browser can hold both without mixing them up. */
+export const cookieFor = (request: FastifyRequest): string =>
+  request.headers['x-app'] === 'portal' ? 'pmc_portal' : 'pmc_operations';
 
 export const sessionRoutes = (app: FastifyInstance, services: Services, config: Config): void => {
   const cookie = {
@@ -21,11 +23,12 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
 
   app.get('/api/session/options', async () => ({
     demo: config.DEMO_MODE
-      ? DEMO_USERS.map(({ email, name, tenant, roles }) => ({
+      ? DEMO_USERS.map(({ email, name, tenant, role }) => ({
           email,
           name,
           tenant,
-          role: roles.map((role) => ROLES[role].label).join(', '),
+          role,
+          roleLabel: ROLES[role],
         }))
       : [],
   }));
@@ -35,7 +38,7 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
       .object({ email: z.string().max(200), password: z.string().max(200) })
       .parse(request.body);
     const { token, maxAge } = await signIn(services.db, email, password);
-    reply.setCookie(SESSION_COOKIE, token, { ...cookie, maxAge });
+    reply.setCookie(cookieFor(request), token, { ...cookie, maxAge });
     return { ok: true };
   });
 
@@ -44,19 +47,19 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
       const { email } = z.object({ email: z.string() }).parse(request.body);
       if (!DEMO_USERS.some((user) => user.email === email)) throw notFound('That demo person');
       const { token, maxAge } = await createSession(services.db, email);
-      reply.setCookie(SESSION_COOKIE, token, { ...cookie, maxAge });
+      reply.setCookie(cookieFor(request), token, { ...cookie, maxAge });
       return { ok: true };
     });
   }
 
   app.get('/api/session', async (request) => {
-    const { actor, tenant, roles, email } = requireSignIn(request);
+    const { actor, tenant, email } = requireSignIn(request);
     return {
       name: actor.name,
       email,
       partyId: actor.partyId,
-      roles: roles.map((role) => (role in ROLES ? ROLES[role as keyof typeof ROLES].label : role)),
-      permissions: [...actor.permissions],
+      role: actor.role,
+      roleLabel: ROLES[actor.role],
       tenant: {
         name: tenant.name,
         slug: tenant.slug,
@@ -69,10 +72,10 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
   });
 
   app.delete('/api/session', async (request, reply) => {
-    const token = request.cookies[SESSION_COOKIE];
+    const token = request.cookies[cookieFor(request)];
     const unsigned = token ? request.unsignCookie(token) : null;
     if (unsigned?.valid) await signOut(services.db, unsigned.value);
-    reply.clearCookie(SESSION_COOKIE, cookie);
+    reply.clearCookie(cookieFor(request), cookie);
     return { ok: true };
   });
 };

@@ -4,41 +4,57 @@ Onboard insurance producers, know at any moment who may sell what and where, and
 
 ## Try it
 
-You need Node 22.18 or later. There is no database to install.
+You need Node 22.18 or later. PostgreSQL comes with the project, so there is nothing else to install.
 
 ```sh
 npm ci
 npm run demo
 ```
 
-Open http://localhost:4000 and choose a person. Two fictional carriers come with two years of sales, payment runs, disputes and applications.
+Open http://localhost:4000 and choose an app. Then choose a person; the demo needs no password.
+
+| App                 | Address                           | Who uses it            |
+| ------------------- | --------------------------------- | ---------------------- |
+| **Producer portal** | http://localhost:4000/portal/     | Producers and agencies |
+| **Operations**      | http://localhost:4000/operations/ | The carrier            |
+
+Operations people see two views in each app, at the top of the page: **Configuration** to set it up, and **Production preview** to use it or see it as producers do.
 
 Good first steps:
 
-1. **Grace Kim**, plan administrator. Press **Ask AI** and type: _Raise Life level by 1 point for all levels from 2026-11-01; set the minimum payment to $50_. Watch the agent work the screens, see who it affects, go live, then undo it.
-2. **Sam Rivera**, producer. See the next payment, open any line to see how it was worked out, and question it.
-3. **Alex, Nina, then Felix.** Alex prepares a payment run, Nina approves it, Felix pays it. No one can approve a run they prepared.
-4. **Apply as a new producer** at `/apply/northfield`. The last digit of the NPN picks the case: 7 has a background finding, 8 a regulatory action, 9 is unknown.
+1. **Operations, as Grace Kim.** Open **Life heaped** to see the plan as a picture with a real calculation running through it. Change a rate, then use **Try it** to compare pay today and with your change.
+2. **Ask AI**, in Operations. Type: _Raise Life level by 1 point for all levels from 2026-11-01; set the minimum payment to $50_. Watch it work the screens, see who is affected, go live, then undo.
+3. **Portal, as Grace Kim.** Change the color, reorder the home page or add an onboarding question. The preview follows as you type. Publish when it is right.
+4. **Portal, as Sam Rivera.** See the next payment, open a line to see how it was worked out, and question it.
+5. **Payment run.** Prepare one as Grace, then approve and pay it as Alex. Grace cannot approve her own.
+
+New producers apply at `/portal/apply/northfield`. The last digit of the NPN picks the case: 7 has a background finding, 8 a regulatory action, 9 is unknown.
+
+### Look at the database
+
+While the demo runs, connect pgAdmin, DBeaver or `psql` to `postgres://pmc:pmc@127.0.0.1:5433/pmc`. [The data model](docs/DATA_MODEL.md) explains every table.
 
 ## How it is built
 
 | Part                                 | What it does                                                  |
 | ------------------------------------ | ------------------------------------------------------------- |
 | [`packages/domain`](packages/domain) | Every rule that decides pay or eligibility, as pure functions |
+| [`packages/ui`](packages/ui)         | Styles and screen parts both apps share                       |
 | [`apps/api`](apps/api)               | Fastify API, PostgreSQL, AI                                   |
-| [`apps/web`](apps/web)               | React portals for producers and carriers, settings, agent     |
+| [`apps/portal`](apps/portal)         | The producer portal                                           |
+| [`apps/operations`](apps/operations) | The operations system                                         |
 
-- [Architecture](docs/ARCHITECTURE.md) and [decision records](docs/adr)
+- [Architecture](docs/ARCHITECTURE.md), [decision records](docs/adr) and [data model](docs/DATA_MODEL.md)
 - [What is built and what is not](docs/REQUIREMENTS_COVERAGE.md). Read this before planning a launch.
 
 ## Develop
 
 ```sh
-DEMO_MODE=1 npm run dev   # API on 4000, web on 5173, both reload
+DEMO_MODE=1 npm run dev   # API on 4000, portal on 5173/portal/, operations on 5174/operations/
 npm run check             # format, lint, types, tests, build
 ```
 
-`npm test` uses an in-process PostgreSQL. Set `TEST_DATABASE_URL` to use a server, as CI does.
+`npm test` starts its own PostgreSQL. Set `TEST_DATABASE_URL` to use another server.
 
 ## Run it for real
 
@@ -47,21 +63,21 @@ cp .env.example .env      # then fill in the secrets
 docker compose up --build
 ```
 
-Add a carrier and its first administrator. The password is read from the environment, so it stays out of your command history.
+Add a carrier and its first operations person. The password is read from the environment, so it stays out of your command history.
 
 ```sh
 docker compose exec -e ADMIN_PASSWORD app node apps/api/dist/cli/create-carrier.js \
   --slug acme --name "Acme Life" --admin "Pat Lee" --email pat@acme.com
 ```
 
-Add more people the same way. A payment run needs three: an analyst, a manager and Finance. Give a producer their NPN to link their sign-in to their record.
+Add more people the same way. A payment run needs two operations people. For a producer or agency, add `--npn` to link the sign-in to their record.
 
 ```sh
 docker compose exec -e USER_PASSWORD app node apps/api/dist/cli/add-user.js \
-  --slug acme --name "Nina Patel" --email nina@acme.com --roles COMMISSION_MANAGER
+  --slug acme --name "Nina Patel" --email nina@acme.com
 ```
 
-A new carrier starts empty. In **Settings**, add products, plans and rates. Producers then apply at `/apply/acme`.
+A new carrier starts empty. In Operations, under Configuration, add products, plans and rates. Producers then apply at `/portal/apply/acme`.
 
 Serve it over HTTPS. The sign-in cookie is not sent over plain HTTP in production.
 

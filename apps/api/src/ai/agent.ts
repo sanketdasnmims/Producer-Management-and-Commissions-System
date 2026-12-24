@@ -1,5 +1,5 @@
 import { type Change, changeSchema, describeChange } from '../modules/changes.js';
-import { type Ctx, can, demand } from '../modules/context.js';
+import type { Ctx } from '../modules/context.js';
 import { PARAMETERS } from '../modules/parameters.js';
 import { loadPlans, loadRates } from '../modules/terms.js';
 import type { LanguageModel } from './language-model.js';
@@ -21,7 +21,6 @@ export interface AgentPlan {
   readonly steps: readonly AgentStep[];
   readonly questions: readonly string[];
   readonly refused: readonly string[];
-  readonly canRelease: boolean;
   readonly plannedBy: 'MODEL' | 'RULES';
 }
 
@@ -32,7 +31,6 @@ interface AgentSetup extends Setup {
 
 /** Read in its own short transaction, so no lock is held while the model thinks. */
 export const loadAgentSetup = async (ctx: Ctx): Promise<AgentSetup> => {
-  demand(ctx, 'config.edit', 'Your role cannot change settings, so the agent cannot either.');
   return {
     today: ctx.today,
     plans: await loadPlans(ctx),
@@ -85,6 +83,9 @@ const place = (change: Change): Pick<AgentStep, 'screen' | 'anchor'> => {
       return { screen: 'rules', anchor: 'new-product' };
     case 'CREATE_PLAN':
       return { screen: 'plans', anchor: 'new-plan' };
+    case 'SET_PLAN':
+    case 'ASSIGN_PLAN':
+      return { screen: 'plans', anchor: change.type };
     case 'SET_STATE_RULE':
       return { screen: 'rules', anchor: `state:${change.state}` };
     case 'SET_TRAINING_RULE':
@@ -118,7 +119,6 @@ const resolveName = (
 
 /** Checks every drafted step against real records and the shared schema. Nothing is saved. */
 export const finishPlan = (
-  ctx: Ctx,
   setup: AgentSetup,
   { draft, plannedBy }: { readonly draft: DraftPlan; readonly plannedBy: AgentPlan['plannedBy'] },
 ): AgentPlan => {
@@ -162,7 +162,6 @@ export const finishPlan = (
     steps,
     questions,
     refused: draft.refused,
-    canRelease: can(ctx, 'config.release'),
     plannedBy,
   };
 };

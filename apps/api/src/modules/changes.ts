@@ -111,6 +111,21 @@ export const changeSchema = z.discriminatedUnion('type', [
     termMonths: z.number().int().min(1).max(1200),
     chargeback: z.enum(['NONE', 'UNEARNED_PREMIUM', 'FIRST_YEAR']),
   }),
+  z.object({
+    type: z.literal('SET_PLAN'),
+    planCode: z.string().min(1),
+    name: z.string().min(2).max(60),
+    /** HIE-10: who earns overrides on renewals after a producer moves. */
+    renewalHierarchy: z.enum(['AT_ISSUE', 'CURRENT']),
+  }),
+  z.object({
+    type: z.literal('ASSIGN_PLAN'),
+    partyId: z.uuid(),
+    partyName: z.string(),
+    productLine: line,
+    planCode: z.string().min(1),
+    effectiveFrom: date,
+  }),
 ]);
 
 export type Change = z.infer<typeof changeSchema>;
@@ -167,6 +182,10 @@ export const describeChange = (change: Change): string => {
       return `New bonus program ${change.name}, ${change.periodStart} to ${change.periodEnd}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}`;
     case 'CREATE_PRODUCT':
       return `New product ${change.code}, ${change.name}, ${LINE_LABELS[change.productLine]}`;
+    case 'SET_PLAN':
+      return `Plan ${change.planCode}: called ${change.name}, renewal overrides go to ${change.renewalHierarchy === 'AT_ISSUE' ? 'the uplines at the time of sale' : "today's uplines"}`;
+    case 'ASSIGN_PLAN':
+      return `Pay ${change.partyName} on ${change.planCode} for ${LINE_LABELS[change.productLine]} from ${formatDate(change.effectiveFrom)}`;
     case 'MOVE_PRODUCER':
       return `Move ${change.partyName} under ${change.uplineName} from ${formatDate(change.effectiveFrom)}`;
   }
@@ -419,6 +438,53 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
       if (!created) throw conflict(`Product ${change.code} already exists.`);
       return { created: [{ table: 'product', id: created.id }], restored: [] };
     }
+    case 'SET_PLAN': {
+      const [before] = await tx.query<{ id: string; name: string; renewal_hierarchy: string }>(
+        'SELECT id, name, renewal_hierarchy FROM commission_plan WHERE code = $1',
+        [change.planCode],
+      );
+      if (!before) throw notFound(`Plan ${change.planCode}`);
+      await tx.query('UPDATE commission_plan SET name = $2, renewal_hierarchy = $3 WHERE id = $1', [
+        before.id,
+        change.name,
+        change.renewalHierarchy,
+      ]);
+      const { id, ...row } = before;
+      return { created: [], restored: [{ table: 'commission_plan', key: { id }, row }] };
+    }
+    case 'ASSIGN_PLAN': {
+      const [plan] = await tx.query('SELECT 1 FROM commission_plan WHERE code = $1', [
+        change.planCode,
+      ]);
+      if (!plan) throw notFound(`Plan ${change.planCode}`);
+      const [current] = await tx.query<{ id: string; effective_from: IsoDate }>(
+        `SELECT id, effective_from FROM plan_assignment
+         WHERE party_id = $1 AND product_line = $2 AND effective_to IS NULL`,
+        [change.partyId, change.productLine],
+      );
+      if (current && current.effective_from >= change.effectiveFrom) {
+        throw conflict(
+          `They already have a plan from ${formatDate(current.effective_from)}. Choose a later date.`,
+        );
+      }
+      if (current) {
+        await tx.query('UPDATE plan_assignment SET effective_to = $2 WHERE id = $1', [
+          current.id,
+          addDays(change.effectiveFrom, -1),
+        ]);
+      }
+      const [created] = await tx.query<{ id: string }>(
+        `INSERT INTO plan_assignment (party_id, product_line, plan_code, effective_from)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [change.partyId, change.productLine, change.planCode, change.effectiveFrom],
+      );
+      return {
+        created: created ? [{ table: 'plan_assignment', id: created.id }] : [],
+        restored: current
+          ? [{ table: 'plan_assignment', key: { id: current.id }, row: { effective_to: null } }]
+          : [],
+      };
+    }
     case 'MOVE_PRODUCER': {
       const [before] = await tx.query<{
         id: string;
@@ -462,6 +528,7 @@ const UNDOABLE = new Set([
   'training_rule',
   'hierarchy_link',
   'incentive_program',
+  'plan_assignment',
   'product',
   'state_rule',
   'parameter',

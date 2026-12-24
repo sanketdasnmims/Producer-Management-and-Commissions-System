@@ -1,8 +1,8 @@
 import { appointmentDecision } from '@pmc/domain';
-import { conflict, forbidden, notFound } from '../http/errors.js';
+import { conflict, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
 import { stateRule } from './clearance.js';
-import { type Ctx, audit, can } from './context.js';
+import { type Ctx, audit } from './context.js';
 import { openWorkItem } from './work-items.js';
 
 export interface AppointmentRequest {
@@ -79,23 +79,18 @@ export const requestAppointment = async (
       title: `${request.state} rejected ${party.name}'s appointment`,
       detail: answer.note,
       subject: ['party', request.partyId],
-      permission: 'producers.write',
       blocksProducer: true,
     });
   }
   return { filed: answer.accepted, reason: answer.note };
 };
 
-/** APT-8 to APT-10: ends future clearance only. A for-cause ending needs a compliance decision. */
+/** APT-8 to APT-10: ends future clearance only. Pay already earned is not touched. */
 export const terminateAppointment = async (
   ctx: Ctx,
   id: string,
   input: { readonly forCause: boolean; readonly reason: string },
 ): Promise<void> => {
-  if (input.forCause && !ctx.actor.permissions.has('compliance.decide')) {
-    throw conflict('Ending an appointment for cause needs a compliance officer.');
-  }
-  if (!can(ctx, 'producers.write') && !can(ctx, 'compliance.decide')) throw forbidden();
   const [row] = await ctx.tx.query<{ party_id: string; state: string }>(
     `UPDATE appointment SET status = 'TERMINATED', ended_on = $2, for_cause = $3, note = $4
      WHERE id = $1 AND status = 'ACTIVE' RETURNING party_id, state`,

@@ -81,7 +81,6 @@ const handToPerson = async (
     title: `Pay question from ${dispute.partyName}`,
     detail,
     subject: ['dispute', dispute.id],
-    permission: 'disputes.work',
     amount,
     dueInDays: days,
   });

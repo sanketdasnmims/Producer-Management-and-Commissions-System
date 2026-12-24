@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import type { Database, Tx } from '../db/database.js';
 import { AppError, notFound } from '../http/errors.js';
 import type { Actor } from './context.js';
-import { permissionsOf } from './permissions.js';
+import type { Role } from './permissions.js';
 
 const scrypt = promisify<string, Buffer, number, Buffer>(scryptCallback);
 const SESSION_HOURS = 8;
@@ -31,7 +31,6 @@ export interface SignedIn {
     readonly brandColor: string;
     readonly usesSampleData: boolean;
   };
-  readonly roles: readonly string[];
   readonly email: string;
 }
 
@@ -89,7 +88,7 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
       id: string;
       name: string;
       email: string;
-      roles: string[];
+      role: Role;
       party_id: string | null;
       tenant_id: string;
       slug: string;
@@ -97,7 +96,7 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
       brand_color: string;
       uses_sample_data: boolean;
     }>(
-      `SELECT u.id, u.name, u.email, u.roles, u.party_id, t.id AS tenant_id, t.slug,
+      `SELECT u.id, u.name, u.email, u.role, u.party_id, t.id AS tenant_id, t.slug,
               t.name AS tenant_name, t.brand_color, t.uses_sample_data
        FROM session s JOIN app_user u ON u.id = s.user_id JOIN tenant t ON t.id = u.tenant_id
        WHERE s.token_hash = $1 AND s.expires_at > now()`,
@@ -109,7 +108,7 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
     actor: {
       id: row.id,
       name: row.name,
-      permissions: permissionsOf(row.roles),
+      role: row.role,
       partyId: row.party_id,
     },
     tenant: {
@@ -119,7 +118,6 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
       brandColor: row.brand_color,
       usesSampleData: row.uses_sample_data,
     },
-    roles: row.roles,
     email: row.email,
   };
 };

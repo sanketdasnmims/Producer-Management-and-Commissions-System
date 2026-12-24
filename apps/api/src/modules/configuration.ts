@@ -96,7 +96,7 @@ const requireOpen = (row: SetRow): void => {
 };
 
 /** Runs work and always rolls it back, so a trial touches nothing. */
-const rehearse = async <T>(ctx: Ctx, work: () => Promise<T>): Promise<T> => {
+export const rehearse = async <T>(ctx: Ctx, work: () => Promise<T>): Promise<T> => {
   await ctx.tx.query('SAVEPOINT rehearsal');
   try {
     return await work();

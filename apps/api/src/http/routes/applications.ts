@@ -4,6 +4,7 @@ import { readInsurance } from '../../ai/documents.js';
 import type { Ctx } from '../../modules/context.js';
 import { answerStep, startOnboarding, viewByToken } from '../../modules/onboarding.js';
 import { loadParameters } from '../../modules/parameters.js';
+import { livePortal } from '../../modules/portal.js';
 import { notFound } from '../errors.js';
 import type { Services } from '../route.js';
 import { date, document, productLine, state } from '../schemas.js';
@@ -30,6 +31,11 @@ const answer = z.discriminatedUnion('step', [
     provider: z.string().trim().min(2).max(120),
     completedOn: date,
   }),
+  z.object({
+    step: z.literal('question'),
+    key: z.string().max(60),
+    answer: z.string().trim().min(1, 'Please answer this.').max(500),
+  }),
   z.object({ step: z.literal('signature'), signedName: z.string().trim().min(3).max(120) }),
 ]);
 
@@ -51,7 +57,7 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
         tx,
         today: services.today(),
         via: 'SYSTEM',
-        actor: { id: '', name: 'Applicant', partyId: null, permissions: new Set() },
+        actor: { id: '', name: 'Applicant', partyId: null, role: 'PRODUCER' },
       }),
     );
   };
@@ -61,10 +67,14 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
   app.get('/api/public/:slug', limited, (request) =>
     forCarrier(request, async (ctx) => {
       const [tenant] = await ctx.tx.query(
-        'SELECT name, brand_color AS "brandColor", uses_sample_data AS "usesSampleData" FROM tenant',
+        'SELECT name, uses_sample_data AS "usesSampleData" FROM tenant',
       );
+      const { brand, onboarding, support } = await livePortal(ctx);
       return {
         tenant,
+        brand,
+        intro: onboarding.intro,
+        support,
         lines: (
           await ctx.tx.query<{ line: string }>(
             'SELECT DISTINCT product_line AS line FROM product ORDER BY 1',

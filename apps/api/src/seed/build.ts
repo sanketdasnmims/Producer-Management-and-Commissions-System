@@ -1,7 +1,6 @@
 import type { IsoDate } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
 import type { Ctx } from '../modules/context.js';
-import { PERMISSIONS } from '../modules/permissions.js';
 
 /** Repeatable pseudo-random numbers, so every demo and test starts from the same data. */
 export const createRandom = (seed: number): (() => number) => {
@@ -31,7 +30,7 @@ export const seedCtx = (tx: Tx, userId: string, name: string, today: IsoDate): C
   tx,
   today,
   via: 'SYSTEM',
-  actor: { id: userId, name, partyId: null, permissions: new Set(PERMISSIONS) },
+  actor: { id: userId, name, partyId: null, role: 'OPERATIONS' },
 });
 
 export interface SeedParty {

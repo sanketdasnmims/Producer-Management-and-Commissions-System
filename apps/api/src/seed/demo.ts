@@ -15,7 +15,7 @@ import { type SeedParty, addParty, addRates, createRandom, insert, seedCtx } fro
 export interface DemoUser {
   readonly email: string;
   readonly name: string;
-  readonly roles: readonly Role[];
+  readonly role: Role;
   readonly party?: string;
 }
 
@@ -29,33 +29,21 @@ interface DemoTenant {
 const NORTHFIELD: DemoTenant = {
   slug: 'northfield',
   name: 'Northfield Life & Casualty',
-  brandColor: '#0b6b3a',
+  brandColor: '#1d5fd0',
   users: [
-    {
-      email: 'grace@northfield.example',
-      name: 'Grace Kim',
-      roles: ['PLAN_ADMIN', 'COMMISSION_ANALYST', 'LICENSING'],
-    },
-    { email: 'alex@northfield.example', name: 'Alex Morgan', roles: ['COMMISSION_ANALYST'] },
-    { email: 'nina@northfield.example', name: 'Nina Patel', roles: ['COMMISSION_MANAGER'] },
-    { email: 'owen@northfield.example', name: 'Owen Hughes', roles: ['COMPLIANCE'] },
-    { email: 'felix@northfield.example', name: 'Felix Brandt', roles: ['FINANCE'] },
-    {
-      email: 'sam@northfield.example',
-      name: 'Sam Rivera',
-      roles: ['PRODUCER'],
-      party: 'Sam Rivera',
-    },
+    { email: 'grace@northfield.example', name: 'Grace Kim', role: 'OPERATIONS' },
+    { email: 'alex@northfield.example', name: 'Alex Morgan', role: 'OPERATIONS' },
+    { email: 'sam@northfield.example', name: 'Sam Rivera', role: 'PRODUCER', party: 'Sam Rivera' },
     {
       email: 'john@northfield.example',
       name: 'John Carter',
-      roles: ['PRODUCER'],
+      role: 'PRODUCER',
       party: 'John Carter',
     },
     {
       email: 'blueridge@northfield.example',
-      name: 'Dana Whitfield',
-      roles: ['PRODUCER'],
+      name: 'Dana Whitfield, Blue Ridge Partners',
+      role: 'PRODUCER',
       party: 'Blue Ridge Partners',
     },
   ],
@@ -66,16 +54,12 @@ const HARBOR: DemoTenant = {
   name: 'Harbor Group Benefits',
   brandColor: '#1f4e79',
   users: [
-    {
-      email: 'ana@harbor.example',
-      name: 'Ana Lopes',
-      roles: ['PLAN_ADMIN', 'COMMISSION_ANALYST', 'LICENSING'],
-    },
-    { email: 'marcus@harbor.example', name: 'Marcus Reed', roles: ['COMMISSION_MANAGER'] },
+    { email: 'ana@harbor.example', name: 'Ana Lopes', role: 'OPERATIONS' },
+    { email: 'marcus@harbor.example', name: 'Marcus Reed', role: 'OPERATIONS' },
     {
       email: 'felicity@harbor.example',
       name: 'Felicity Ward',
-      roles: ['PRODUCER'],
+      role: 'PRODUCER',
       party: 'Felicity Ward',
     },
   ],
@@ -192,7 +176,7 @@ const addUsers = async (
       tenant_id: tenantId,
       email: user.email,
       name: user.name,
-      roles: user.roles,
+      role: user.role,
       party_id: (user.party && parties.get(user.party)) ?? null,
       // Nobody knows these. Demo sign-in works by choosing a person, and only in demo mode.
       password_hash: await hashPassword(randomBytes(24).toString('hex')),
@@ -653,10 +637,11 @@ const seedNorthfield = (db: Database, ports: Ports, today: IsoDate): Promise<voi
       await play(
         tx,
         users,
-        { preparer: 'Alex Morgan', approver: 'Nina Patel' },
+        { preparer: 'Alex Morgan', approver: 'Grace Kim' },
         northfieldBusiness(start, today, parties, ports),
         { start, today, quarterly: true },
       );
+      await addHistory(tx, parties, today);
       const alex = seedCtx(tx, users.get('Alex Morgan') ?? '', 'Alex Morgan', today);
       await recordEvent(alex, {
         sourceEventId: 'NL-999999-collected',
@@ -675,6 +660,51 @@ const seedNorthfield = (db: Database, ports: Ports, today: IsoDate): Promise<voi
     },
     today,
   );
+};
+
+/** Assignments and past applications, so the plan and onboarding screens have something to show. */
+const addHistory = async (
+  tx: Tx,
+  parties: ReadonlyMap<string, string>,
+  today: IsoDate,
+): Promise<void> => {
+  const start = addMonths(today, -30);
+  const plans: readonly (readonly [name: string, line: string, plan: string])[] = [
+    ['John Carter', 'LIFE', 'LIFE_LEVEL'],
+    ['John Carter', 'ANNUITY', 'ANNUITY_SINGLE'],
+    ['Sam Rivera', 'LIFE', 'LIFE_HEAPED'],
+    ['Maya Chen', 'LIFE', 'LIFE_HEAPED'],
+    ['Maya Chen', 'ANNUITY', 'ANNUITY_SINGLE'],
+    ['Priya Natarajan', 'LIFE', 'LIFE_HEAPED'],
+    ['Tom Becker', 'LIFE', 'LIFE_LEVEL'],
+    ['Tom Becker', 'ANNUITY', 'ANNUITY_SINGLE'],
+    ['Harmon Insurance Agency', 'PC', 'PC_STANDARD'],
+    ['Alder Benefits', 'GROUP', 'GROUP_PEPM'],
+  ];
+  for (const [name, line, plan] of plans) {
+    await insert(tx, 'plan_assignment', {
+      party_id: parties.get(name),
+      product_line: line,
+      plan_code: plan,
+      effective_from: start,
+    });
+  }
+  let days = 2;
+  for (const id of parties.values()) {
+    const applied = addDays(start, days * 3);
+    await insert(tx, 'onboarding_case', {
+      access_hash: `history-${id}`,
+      party_id: id,
+      status: 'APPROVED',
+      requested_states: ['OH'],
+      requested_lines: ['LIFE'],
+      consent_at: applied,
+      signed_at: applied,
+      created_at: applied,
+      updated_at: addDays(applied, (days % 7) + 1),
+    });
+    days += 1;
+  }
 };
 
 /** One question the numbers answer, and one real mistake that a person must confirm. */
@@ -715,6 +745,11 @@ const addApplicants = async (ctx: Ctx, ports: Ports): Promise<void> => {
     });
     if (person.consents) await answerStep(ctx, ports, token, { step: 'consent', agreed: true });
   }
+  // One applicant has been waiting for more than a week.
+  await ctx.tx.query(
+    `UPDATE onboarding_case c SET created_at = now() - interval '11 days'
+     FROM party p WHERE p.id = c.party_id AND p.name = 'Casey Dunn'`,
+  );
 };
 
 const seedHarbor = (db: Database, ports: Ports, today: IsoDate): Promise<void> => {

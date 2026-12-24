@@ -2,9 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { LanguageModel } from '../ai/language-model.js';
 import type { Database } from '../db/database.js';
-import type { Ctx } from '../modules/context.js';
+import type { Actor, Ctx } from '../modules/context.js';
 import type { SignedIn } from '../modules/identity.js';
-import type { Permission } from '../modules/permissions.js';
+import type { Role } from '../modules/permissions.js';
 import type { Ports } from '../ports/registry.js';
 import { AppError, forbidden, invalid } from './errors.js';
 
@@ -13,6 +13,7 @@ export interface Services {
   readonly ports: Ports;
   readonly model: LanguageModel | null;
   readonly today: () => string;
+  readonly demo: boolean;
 }
 
 declare module 'fastify' {
@@ -26,13 +27,29 @@ export const requireSignIn = (request: FastifyRequest): SignedIn => {
   return request.signedIn;
 };
 
+const VIEW_AS = 'x-view-as';
+
+/**
+ * Who a request acts for. Operations can look at the portal as one producer. That is a view only:
+ * every change is refused, so nobody can act in a producer's name.
+ */
+const actorFor = (request: FastifyRequest): Actor => {
+  const { actor } = requireSignIn(request);
+  const producer = request.headers[VIEW_AS];
+  if (typeof producer !== 'string' || actor.role !== 'OPERATIONS') return actor;
+  return { ...actor, role: 'PRODUCER', partyId: z.uuid().parse(producer) };
+};
+const isPreview = (request: FastifyRequest): boolean =>
+  request.signedIn?.actor.role === 'OPERATIONS' && request.headers[VIEW_AS] !== undefined;
+
 /** Opens one transaction for one carrier. Everything in it commits together or not at all. */
 export const withCtx = <T>(
   services: Services,
   request: FastifyRequest,
   work: (ctx: Ctx) => Promise<T>,
 ): Promise<T> => {
-  const { actor, tenant } = requireSignIn(request);
+  const { tenant } = requireSignIn(request);
+  const actor = actorFor(request);
   return services.db.tenant(tenant.id, (tx) =>
     work({
       tx,
@@ -58,8 +75,8 @@ const parse = <S extends z.ZodType>(schema: S, value: unknown): z.output<S> => {
 const anything = z.unknown();
 
 interface RouteOptions<P extends z.ZodType, Q extends z.ZodType, B extends z.ZodType, R> {
-  /** Every route names the right it needs, so a missing check is visible in review. */
-  readonly permission: Permission;
+  /** Every route names who may use it, so a missing check is visible in review. */
+  readonly for: Role;
   readonly params?: P;
   readonly query?: Q;
   readonly body?: B;
@@ -80,7 +97,7 @@ export type DefineRoute = <
   Q extends z.ZodType = typeof anything,
   B extends z.ZodType = typeof anything,
 >(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   options: RouteOptions<P, Q, B, R>,
 ) => void;
@@ -93,7 +110,10 @@ export const routesFor =
       method,
       url,
       handler: async (request, reply) => {
-        if (!requireSignIn(request).actor.permissions.has(options.permission)) throw forbidden();
+        if (actorFor(request).role !== options.for) throw forbidden();
+        if (isPreview(request) && method !== 'GET') {
+          throw forbidden('This is a preview. Sign in as the producer to do this.');
+        }
         const input = {
           params: parse(options.params ?? (anything as never), request.params),
           query: parse(options.query ?? (anything as never), request.query),

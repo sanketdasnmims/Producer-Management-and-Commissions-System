@@ -21,7 +21,7 @@ export interface World {
 export interface Client {
   readonly get: <T = Record<string, unknown>>(url: string) => Promise<T>;
   readonly send: (
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     url: string,
     body?: object,
     headers?: Record<string, string>,
@@ -30,13 +30,10 @@ export interface Client {
   readonly post: <T = Record<string, unknown>>(url: string, body?: object) => Promise<T>;
 }
 
-/**
- * A full server with the same migrations and policies as production. It uses an in-memory
- * PostgreSQL, or a new database on the server at TEST_DATABASE_URL when that is set, as in CI.
- */
+/** Each test file gets its own database on the server that test/server.ts started. */
 const openTestDatabase = async (): Promise<Database> => {
   const server = process.env.TEST_DATABASE_URL;
-  if (!server) return openDatabase({});
+  if (!server) throw new Error('The test database server is not running.');
   const name = `pmc_test_${randomBytes(6).toString('hex')}`;
   const admin = new pg.Client({ connectionString: server });
   await admin.connect();
@@ -44,15 +41,16 @@ const openTestDatabase = async (): Promise<Database> => {
   await admin.end();
   const url = new URL(server);
   url.pathname = `/${name}`;
-  return openDatabase({ url: url.href });
+  return openDatabase(url.href);
 };
 
+/** A full server with the same migrations and security as production. */
 export const createWorld = async (model: LanguageModel | null = null): Promise<World> => {
   const db = await openTestDatabase();
   const ports = samplePorts(() => TODAY);
   await seedDemo(db, ports, TODAY);
   const config = loadConfig({ NODE_ENV: 'test', DEMO_MODE: '1' });
-  const app = await createServer({ db, ports, model, today: () => TODAY }, config);
+  const app = await createServer({ db, ports, model, demo: true, today: () => TODAY }, config);
   const as = async (email: string): Promise<Client> => {
     const signIn = await app.inject({
       method: 'POST',
@@ -95,14 +93,10 @@ export const createWorld = async (model: LanguageModel | null = null): Promise<W
 };
 
 export const people = {
-  admin: 'grace@northfield.example',
-  analyst: 'alex@northfield.example',
-  manager: 'nina@northfield.example',
-  compliance: 'owen@northfield.example',
-  finance: 'felix@northfield.example',
+  operations: 'grace@northfield.example',
+  second: 'alex@northfield.example',
   sam: 'sam@northfield.example',
   john: 'john@northfield.example',
   agency: 'blueridge@northfield.example',
-  harborAdmin: 'ana@harbor.example',
-  harborBroker: 'felicity@harbor.example',
+  harborOperations: 'ana@harbor.example',
 } as const;

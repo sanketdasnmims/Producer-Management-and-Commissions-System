@@ -41,7 +41,7 @@ let withModel: World;
 beforeAll(async () => {
   world = await createWorld();
   withModel = await createWorld(model);
-  admin = await world.as(people.admin);
+  admin = await world.as(people.operations);
 });
 afterAll(async () => {
   await world.close();
@@ -188,6 +188,20 @@ describe('change sets (CFG, RAT-7)', () => {
       { type: 'SET_STATE_RULE', state: 'GA', appointmentRule: 'NONE' },
       { type: 'SET_PARAMETER', key: 'min_payment', value: 50 },
       {
+        type: 'SET_PLAN',
+        planCode: 'LIFE_LEVEL',
+        name: 'Life level 2027',
+        renewalHierarchy: 'CURRENT',
+      },
+      {
+        type: 'ASSIGN_PLAN',
+        partyId: idOf('Tom Becker'),
+        partyName: 'Tom Becker',
+        productLine: 'LIFE',
+        planCode: 'LIFE_HEAPED',
+        effectiveFrom: '2027-01-01',
+      },
+      {
         type: 'CREATE_PRODUCT',
         code: 'UL',
         name: 'Universal Life',
@@ -288,8 +302,8 @@ describe('the configuration agent (AGT)', () => {
   });
 
   it('works only with the rights of the person using it', async () => {
-    const analyst = await world.as(people.analyst);
-    const response = await analyst.send('POST', '/api/agent/plan', {
+    const sam = await world.as(people.sam);
+    const response = await sam.send('POST', '/api/agent/plan', {
       prompt: 'Set minimum payment to 1',
     });
     expect(response.status).toBe(403);
@@ -307,7 +321,7 @@ describe('the configuration agent (AGT)', () => {
   });
 
   it('checks a model answer against real records before anyone sees it', async () => {
-    const client = await withModel.as(people.admin);
+    const client = await withModel.as(people.operations);
     modelAnswer = {
       title: 'Bad plan',
       changes: [
@@ -328,7 +342,7 @@ describe('the configuration agent (AGT)', () => {
   });
 
   it('cannot be given a change type that does not exist', async () => {
-    const client = await withModel.as(people.admin);
+    const client = await withModel.as(people.operations);
     modelAnswer = {
       title: 'x',
       changes: [{ type: 'RELEASE_PAYMENTS' }],

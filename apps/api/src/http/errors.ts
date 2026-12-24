@@ -12,7 +12,7 @@ export class AppError extends Error {
 
 export const notFound = (what: string): AppError =>
   new AppError(404, 'NOT_FOUND', `${what} was not found.`);
-export const forbidden = (message = 'Your role does not allow this.'): AppError =>
+export const forbidden = (message = 'Your sign-in does not allow this.'): AppError =>
   new AppError(403, 'FORBIDDEN', message);
 export const conflict = (message: string, details?: unknown): AppError =>
   new AppError(409, 'CONFLICT', message, details);

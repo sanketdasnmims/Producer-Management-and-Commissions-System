@@ -29,7 +29,7 @@ describe('the assistant (CHT)', () => {
   });
 
   it('says exactly what is missing', async () => {
-    const answer = await ask(people.admin, 'Can Tom Becker sell annuities in Ohio?');
+    const answer = await ask(people.operations, 'Can Tom Becker sell annuities in Ohio?');
     expect(answer.text).toMatch(/^Not yet.*Annuity best interest/);
   });
 

@@ -188,7 +188,6 @@ const PARAMETER_WORDS: readonly (readonly [RegExp, ParameterKey])[] = [
   [/\b(minimum|smallest|min)\s+pay/i, 'min_payment'],
   [/\bbank\b.*\b(hold|days?)\b|\bhold\b.*\bbank\b/i, 'bank_change_hold_days'],
   [/\b(errors and omissions|e&o)\b/i, 'eo_limit_min'],
-  [/\badjustments?\b.*\b(manager|approv|limit)/i, 'adjust_approval_limit'],
   [/\b(ai|assistant)\b.*\b(correct|dispute|post)/i, 'auto_adjust_limit'],
   [/\bdisputes?\b.*\b(answer|respond|due)/i, 'dispute_due_days'],
   [/\bunusual\b.*\bpay/i, 'unusual_payment_factor'],

@@ -6,8 +6,8 @@ let admin: Client;
 let harbor: Client;
 beforeAll(async () => {
   world = await createWorld();
-  admin = await world.as(people.admin);
-  harbor = await world.as(people.harborAdmin);
+  admin = await world.as(people.operations);
+  harbor = await world.as(people.harborOperations);
 });
 afterAll(() => world.close());
 
@@ -66,7 +66,13 @@ describe('rights', () => {
 
   it('keeps a producer out of carrier screens', async () => {
     const sam = await world.as(people.sam);
-    for (const url of ['/api/producers', '/api/lines', '/api/runs', '/api/change-sets']) {
+    for (const url of [
+      '/api/producers',
+      '/api/lines',
+      '/api/runs',
+      '/api/change-sets',
+      '/api/portal',
+    ]) {
       expect((await sam.send('GET', url)).status).toBe(403);
     }
   });
@@ -85,7 +91,7 @@ describe('rights', () => {
       method: 'POST',
       url: '/api/session/demo',
       headers: { origin: 'https://evil.example' },
-      payload: { email: people.admin },
+      payload: { email: people.operations },
     });
     expect(response.statusCode).toBe(403);
   });
@@ -93,7 +99,10 @@ describe('rights', () => {
   it('gives the same answer for a wrong password and an unknown person', async () => {
     const attempt = (email: string) =>
       world.app.inject({ method: 'POST', url: '/api/session', payload: { email, password: 'x' } });
-    const [known, unknown] = [await attempt(people.admin), await attempt('nobody@example.com')];
+    const [known, unknown] = [
+      await attempt(people.operations),
+      await attempt('nobody@example.com'),
+    ];
     expect(known.statusCode).toBe(401);
     expect(known.json()).toEqual(unknown.json());
   });

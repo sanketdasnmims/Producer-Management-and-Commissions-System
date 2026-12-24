@@ -14,10 +14,9 @@ import {
   percentOf,
   toCents,
 } from '@pmc/domain';
-import { conflict, forbidden, invalid, notFound } from '../http/errors.js';
+import { invalid, notFound } from '../http/errors.js';
 import { eligibilityFor } from './clearance.js';
 import { type Ctx, audit } from './context.js';
-import { loadParameters } from './parameters.js';
 import { type Terms, loadTerms } from './terms.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -208,7 +207,6 @@ const saveCalculated = async (
     title: `Commission held on ${policy?.number ?? 'a policy'}`,
     detail: [...new Set(held.map((line) => line.holdReason))].join(' '),
     subject: ['policy', event.policy_id],
-    permission: 'commissions.adjust',
     amount: money(held.reduce((total, line) => total.plus(line.amount), ZERO)),
   });
 };
@@ -591,7 +589,7 @@ export type RecoveryChange =
   | { readonly action: 'SET_PERCENT'; readonly percent: number; readonly reason: string }
   | { readonly action: 'WRITE_OFF'; readonly amount: string; readonly reason: string };
 
-/** ADV-5: a person decides what is recovered. Large changes need a manager. */
+/** ADV-5: a person decides what is recovered. The reason goes into history. */
 export const changeRecovery = async (
   ctx: Ctx,
   accountId: string,
@@ -599,11 +597,6 @@ export const changeRecovery = async (
 ): Promise<void> => {
   const [account] = (await listAdvances(ctx, null)).filter((item) => item.id === accountId);
   if (!account) throw notFound('An open advance account');
-  const { adjust_approval_limit: limit } = await loadParameters(ctx);
-  const atStake = change.action === 'WRITE_OFF' ? change.amount : account.balance;
-  if (dec(atStake).greaterThan(limit) && !ctx.actor.permissions.has('commissions.approve')) {
-    throw forbidden(`Changes above ${formatMoney(limit)} need a commission manager.`);
-  }
   switch (change.action) {
     case 'PAUSE':
       if (change.until <= ctx.today) throw invalid('Choose a date in the future.');
@@ -640,7 +633,7 @@ export const changeRecovery = async (
   });
 };
 
-/** Posts a correction by hand, for disputes and exceptions. */
+/** Posts a correction by hand. It is paid only after a second person approves the run. */
 export const postAdjustment = async (
   ctx: Ctx,
   input: {
@@ -650,14 +643,7 @@ export const postAdjustment = async (
     readonly correctsId?: string | null;
   },
 ): Promise<string> => {
-  const { adjust_approval_limit: limit } = await loadParameters(ctx);
   if (dec(input.amount).isZero()) throw invalid('Enter an amount other than zero.');
-  if (
-    dec(input.amount).abs().greaterThan(limit) &&
-    !ctx.actor.permissions.has('commissions.approve')
-  ) {
-    throw conflict(`Adjustments above ${formatMoney(limit)} need a commission manager.`);
-  }
   const original = input.correctsId ? await getLine(ctx, input.correctsId) : null;
   const id = await insertLine(ctx, {
     partyId: input.partyId,

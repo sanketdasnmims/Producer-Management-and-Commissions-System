@@ -1,12 +1,11 @@
 import type { IsoDate } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
-import { forbidden } from '../http/errors.js';
-import type { Permission } from './permissions.js';
+import type { Role } from './permissions.js';
 
 export interface Actor {
   readonly id: string;
   readonly name: string;
-  readonly permissions: ReadonlySet<Permission>;
+  readonly role: Role;
   readonly partyId: string | null;
 }
 
@@ -18,12 +17,7 @@ export interface Ctx {
   readonly via: 'PERSON' | 'AGENT' | 'SYSTEM';
 }
 
-export const can = (ctx: Ctx, permission: Permission): boolean =>
-  ctx.actor.permissions.has(permission);
-
-export const demand = (ctx: Ctx, permission: Permission, message?: string): void => {
-  if (!can(ctx, permission)) throw forbidden(message);
-};
+export const isOperations = (ctx: Ctx): boolean => ctx.actor.role === 'OPERATIONS';
 
 /** Writes history in the same transaction as the change, so neither exists without the other. */
 export const audit = async (

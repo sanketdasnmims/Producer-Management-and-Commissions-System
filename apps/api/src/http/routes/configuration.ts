@@ -17,9 +17,11 @@ import {
 } from '../../modules/configuration.js';
 import type { Ctx } from '../../modules/context.js';
 import { PARAMETERS, loadParameters } from '../../modules/parameters.js';
+import { tryPlan } from '../../modules/what-if.js';
 import { loadPlans, loadRates } from '../../modules/terms.js';
-import { type Services, byId, routesFor, withCtx } from '../route.js';
-import { document } from '../schemas.js';
+import { forbidden } from '../errors.js';
+import { type Services, byId, requireSignIn, routesFor, withCtx } from '../route.js';
+import { document, percent, positiveAmount, state } from '../schemas.js';
 
 const readConfiguration = async (ctx: Ctx) => {
   const values = await loadParameters(ctx);
@@ -37,6 +39,14 @@ const readConfiguration = async (ctx: Ctx) => {
       `SELECT id, product_line AS "productLine", state, course FROM training_rule
        ORDER BY product_line, course`,
     ),
+    assignments: await ctx.tx.query(
+      `SELECT a.id, a.party_id AS "partyId", p.name AS "partyName", a.product_line AS "productLine",
+              a.plan_code AS "planCode", a.effective_from AS "effectiveFrom", a.effective_to AS "effectiveTo"
+       FROM plan_assignment a JOIN party p ON p.id = a.party_id ORDER BY p.name, a.effective_from`,
+    ),
+    policiesByPlan: await ctx.tx.query(
+      'SELECT plan_code AS "planCode", count(*)::int AS policies FROM policy_seller GROUP BY plan_code',
+    ),
     parameters: Object.entries(PARAMETERS).map(([key, { label, unit }]) => ({
       key,
       label,
@@ -49,15 +59,15 @@ const readConfiguration = async (ctx: Ctx) => {
 export const configurationRoutes = (app: FastifyInstance, services: Services): void => {
   const route = routesFor(app, services);
 
-  route('GET', '/api/configuration', { permission: 'config.read', handle: readConfiguration });
-  route('GET', '/api/change-sets', { permission: 'config.read', handle: listChangeSets });
+  route('GET', '/api/configuration', { for: 'OPERATIONS', handle: readConfiguration });
+  route('GET', '/api/change-sets', { for: 'OPERATIONS', handle: listChangeSets });
   route('GET', '/api/change-sets/:id', {
-    permission: 'config.read',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => getChangeSet(ctx, params.id),
   });
   route('POST', '/api/change-sets', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     body: z.object({
       title: z.string().trim().min(2).max(120),
       prompt: z.string().max(4000).optional(),
@@ -65,51 +75,66 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     handle: async (ctx, { body }) => ({ id: await createChangeSet(ctx, body) }),
   });
   route('POST', '/api/change-sets/:id/changes', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     params: byId,
     body: changeSchema,
     handle: (ctx, { params, body }) => addChange(ctx, params.id, body),
   });
   route('DELETE', '/api/change-sets/:id/changes/:index', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     params: byId.extend({ index: z.coerce.number().int().min(0) }),
     handle: (ctx, { params }) => removeChange(ctx, params.id, params.index),
   });
   route('POST', '/api/change-sets/:id/test', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => testChangeSet(ctx, params.id),
   });
   route('POST', '/api/change-sets/:id/release', {
-    permission: 'config.release',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => releaseChangeSet(ctx, params.id),
   });
   route('POST', '/api/change-sets/:id/undo', {
-    permission: 'config.release',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => undoChangeSet(ctx, params.id),
   });
   route('DELETE', '/api/change-sets/:id', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => discardChangeSet(ctx, params.id),
   });
+  route('POST', '/api/what-if', {
+    for: 'OPERATIONS',
+    body: z.object({
+      productCode: z.string().min(1),
+      state,
+      premium: positiveAmount,
+      policyYear: z.number().int().min(1).max(30).default(1),
+      employees: positiveAmount.default('0'),
+      changeSetId: z.uuid().nullable().default(null),
+      sellers: z
+        .array(z.object({ partyId: z.uuid(), planCode: z.string().min(1), pct: percent }))
+        .min(1)
+        .max(5),
+    }),
+    handle: (ctx, { body }) => tryPlan(ctx, body, body.changeSetId),
+  });
   route('POST', '/api/configuration/read-schedule', {
-    permission: 'config.edit',
+    for: 'OPERATIONS',
     body: document,
     handle: async (ctx, { body }) => readRateSchedule(body, ctx.today),
   });
   route('GET', '/api/audit', {
-    permission: 'audit.read',
+    for: 'OPERATIONS',
     query: z.object({ search: z.string().max(80).default('') }),
     handle: (ctx, { query }) =>
       ctx.tx.query(
         `SELECT id::int, at::text, actor, via, action, summary FROM audit_event
-         WHERE ($2 OR action <> 'CHECK_DECIDED')
-           AND ($1 = '' OR summary ILIKE '%' || $1 || '%' OR actor ILIKE '%' || $1 || '%')
+         WHERE ($1 = '' OR summary ILIKE '%' || $1 || '%' OR actor ILIKE '%' || $1 || '%')
          ORDER BY id DESC LIMIT 200`,
-        [query.search, ctx.actor.permissions.has('compliance.decide')],
+        [query.search],
       ),
   });
 
@@ -117,10 +142,11 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
 
   /** Plans only. The browser then carries out each step through the routes above (ADR-005). */
   app.post('/api/agent/plan', aiLimit, async (request) => {
+    if (requireSignIn(request).actor.role !== 'OPERATIONS') throw forbidden();
     const { prompt } = z.object({ prompt: z.string().trim().min(3).max(4000) }).parse(request.body);
     const setup = await withCtx(services, request, loadAgentSetup);
     const drafted = await draftPlan(prompt, setup, services.model);
-    return withCtx(services, request, async (ctx) => finishPlan(ctx, setup, drafted));
+    return finishPlan(setup, drafted);
   });
 
   app.post('/api/assistant', aiLimit, async (request) => {

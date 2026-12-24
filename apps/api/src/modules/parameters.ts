@@ -10,11 +10,6 @@ export const PARAMETERS = {
   },
   min_payment: { label: 'Smallest payment', unit: '$', value: 25 },
   bank_change_hold_days: { label: 'Hold after a bank change', unit: 'days', value: 3 },
-  adjust_approval_limit: {
-    label: 'Adjustments above this need a manager',
-    unit: '$',
-    value: 1000,
-  },
   auto_adjust_limit: {
     label: 'AI may post dispute corrections up to',
     unit: '$',

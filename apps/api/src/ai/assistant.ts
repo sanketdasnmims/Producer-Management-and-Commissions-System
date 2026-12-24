@@ -2,7 +2,7 @@ import { type TraceStep, dec, formatDate, formatMoney } from '@pmc/domain';
 import { z } from 'zod';
 import { LINE_LABELS, clearanceMap } from '../modules/clearance.js';
 import { listAdvances, listLines } from '../modules/commissions.js';
-import { type Ctx, can } from '../modules/context.js';
+import { type Ctx, isOperations } from '../modules/context.js';
 import { listPrograms, standingFor } from '../modules/incentives.js';
 import { nextPay } from '../modules/runs.js';
 import { listWorkItems } from '../modules/work-items.js';
@@ -91,7 +91,7 @@ const subjectOf = async (
   ctx: Ctx,
   question: Question,
 ): Promise<{ readonly id: string; readonly name: string; readonly self: boolean } | null> => {
-  if (!can(ctx, 'producers.read')) {
+  if (!isOperations(ctx)) {
     return ctx.actor.partyId ? { id: ctx.actor.partyId, name: ctx.actor.name, self: true } : null;
   }
   if (!question.producerName) return null;
@@ -103,16 +103,16 @@ const subjectOf = async (
 };
 
 export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => {
-  const staff = can(ctx, 'producers.read');
+  const staff = isOperations(ctx);
   if (question.intent === 'MY_WORK' && staff) {
     const items = await listWorkItems(ctx);
     const [first] = items;
     return first
       ? answer(
           `You have ${items.length} open item${items.length === 1 ? '' : 's'}. Start with "${first.title}". ${first.why}.`,
-          { label: 'In-basket', path: '/' },
+          { label: 'Tasks', path: '/production/tasks' },
         )
-      : answer('Nothing is waiting for you.', { label: 'In-basket', path: '/' });
+      : answer('Nothing is waiting for you.', { label: 'Tasks', path: '/production/tasks' });
   }
   const subject = await subjectOf(ctx, question);
   if (!subject || question.intent === 'UNKNOWN') {
@@ -128,7 +128,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
   const who = subject.self ? 'You' : subject.name;
   const are = subject.self ? 'are' : 'is';
   const have = subject.self ? 'have' : 'has';
-  const home = subject.self ? '/' : `/producers/${subject.id}`;
+  const home = subject.self ? '/' : `/production/producers/${subject.id}`;
   switch (question.intent) {
     case 'NEXT_PAY': {
       const pay = await nextPay(ctx, subject.id);
@@ -215,7 +215,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
         .join('; ');
       return answer(
         `${who} ${are} at ${standing.level ?? 'no level yet'} in ${program.name}.${standing.next ? ` For ${standing.next.name}: ${missing}.` : ' That is the top level.'}`,
-        subject.self ? { label: 'Bonus', path: '/' } : null,
+        subject.self ? { label: 'Home', path: '/' } : null,
       );
     }
     default: {

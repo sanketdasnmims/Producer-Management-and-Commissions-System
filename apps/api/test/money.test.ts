@@ -22,9 +22,9 @@ let manager: Client;
 let finance: Client;
 beforeAll(async () => {
   world = await createWorld();
-  analyst = await world.as(people.analyst);
-  manager = await world.as(people.manager);
-  finance = await world.as(people.finance);
+  analyst = await world.as(people.second);
+  manager = await world.as(people.operations);
+  finance = await world.as(people.second);
 });
 afterAll(() => world.close());
 
@@ -174,10 +174,11 @@ describe('a payment run (PAY)', () => {
 
   it('cannot be paid before approval, or approved by someone without the right', async () => {
     expect((await finance.send('POST', `/api/runs/${runId}/pay`)).status).toBe(409);
-    expect((await analyst.send('POST', `/api/runs/${runId}/approve`)).status).toBe(403);
+    const sam = await world.as(people.sam);
+    expect((await sam.send('POST', `/api/runs/${runId}/approve`)).status).toBe(403);
   });
 
-  it('cannot be approved by the person who prepared it, even a manager (PAY-4)', async () => {
+  it('cannot be approved by the person who prepared it, (PAY-4)', async () => {
     await analyst.send('DELETE', `/api/runs/${runId}`);
     const { id } = await manager.post<{ id: string }>('/api/runs', {
       frequency: 'MONTHLY',
@@ -194,7 +195,7 @@ describe('a payment run (PAY)', () => {
     }));
   });
 
-  it('is released by Finance only, never by the agent, and its entries balance (PAY-11)', async () => {
+  it('is never released by the agent, and its entries balance (PAY-11)', async () => {
     await manager.post(`/api/runs/${runId}/approve`);
     const byAgent = await finance.send('POST', `/api/runs/${runId}/pay`, undefined, {
       'x-acted-by': 'agent',
@@ -261,11 +262,31 @@ describe('policy endings (CHB)', () => {
   });
 });
 
-describe('manual changes', () => {
-  it('sends an adjustment above the limit to a manager', async () => {
-    const [john] = await analyst.get<{ id: string }[]>('/api/producers?search=John');
-    const body = { partyId: john!.id, amount: '1000.01', reason: 'Goodwill' };
-    expect((await analyst.send('POST', '/api/adjustments', body)).status).toBe(409);
-    expect((await manager.send('POST', '/api/adjustments', body)).status).toBe(200);
+describe('a sale without a named plan', () => {
+  it('uses the plan assigned to the producer for that product line', async () => {
+    const [sam] = await analyst.get<{ id: string }[]>('/api/producers?search=Sam');
+    const sale = {
+      number: 'NL-ASSIGNED',
+      productCode: 'WL10',
+      state: 'TX',
+      customer: 'Test',
+      saleDate: TODAY,
+      effectiveOn: TODAY,
+      termEndsOn: '2036-12-24',
+      annualPremium: '1000',
+      monthlyPremium: '83.33',
+      sellers: [{ partyId: sam!.id, premiumPct: '100' }],
+    };
+    await analyst.post('/api/policies', sale);
+    const [policy] = await analyst.get<{ sellers: { plan: string }[] }[]>(
+      '/api/policies?search=NL-ASSIGNED',
+    );
+    expect(policy!.sellers[0]!.plan).toBe('LIFE_HEAPED');
+    const group = await analyst.send('POST', '/api/policies', {
+      ...sale,
+      number: 'NL-NONE',
+      productCode: 'GDENT',
+    });
+    expect(group).toMatchObject({ status: 422, body: { message: /has no plan/ } });
   });
 });

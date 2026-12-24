@@ -1,0 +1,50 @@
+.flow {
+  overflow-x: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 18px 18px;
+}
+.flow-canvas {
+  position: relative;
+}
+.flow-canvas svg {
+  position: absolute;
+  inset: 0;
+}
+.flow-canvas path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+.flow-node {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  gap: 0.05rem;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--paper);
+  text-align: left;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.flow-node strong {
+  font-size: 1.0625rem;
+}
+.flow-node .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-node.rule {
+  border-color: color-mix(in srgb, var(--accent) 45%, white);
+}
+.flow-node.money strong {
+  color: var(--good);
+}
+.flow-node[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

@@ -1,7 +1,7 @@
 import { type HierarchyLink, type IsoDate, addDays, isActiveOn } from '@pmc/domain';
 import { invalid, notFound } from '../http/errors.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
-import { type Ctx, audit } from './context.js';
+import { type Ctx, audit, isOperations } from './context.js';
 import { loadLinks } from './hierarchy.js';
 
 export interface ProducerSummary {
@@ -107,8 +107,8 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
               CASE WHEN $2 OR kind = 'INSURANCE' THEN detail ELSE '' END AS detail,
               limit_amount AS "limit", expires_on AS "expiresOn"
        FROM credential_check WHERE party_id = $1 ORDER BY kind`,
-      // INB-2 and NFR-6: findings are visible to compliance only.
-      [id, ctx.actor.permissions.has('compliance.decide')],
+      // INB-2 and NFR-6: a producer sees that a check is under review, never the finding.
+      [id, isOperations(ctx)],
     ),
     contracts: await tx.query(
       `SELECT id, level, advance_months AS "advanceMonths", recovery_pct AS "recoveryPct",
@@ -126,7 +126,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
       `SELECT at, actor, via, action, summary FROM audit_event
        WHERE subject_type = 'party' AND subject_id = $1 AND ($2 OR action <> 'CHECK_DECIDED')
        ORDER BY id DESC LIMIT 30`,
-      [id, ctx.actor.permissions.has('compliance.decide')],
+      [id, isOperations(ctx)],
     ),
   };
 };

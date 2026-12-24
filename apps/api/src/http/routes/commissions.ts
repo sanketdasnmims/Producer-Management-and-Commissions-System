@@ -65,7 +65,7 @@ const policy = z.object({
     .array(
       z.object({
         partyId: z.uuid(),
-        planCode: z.string().min(1),
+        planCode: z.string().min(1).optional(),
         premiumPct: percent,
         creditPct: percent.optional(),
       }),
@@ -84,28 +84,32 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
   const route = routesFor(app, services);
 
   route('GET', '/api/policies', {
-    permission: 'commissions.read',
-    query: z.object({ search: z.string().max(80).default('') }),
-    handle: (ctx, { query }) => listPolicies(ctx, query),
+    for: 'OPERATIONS',
+    query: z.object({ search: z.string().max(80).default(''), partyId: z.uuid().optional() }),
+    handle: (ctx, { query }) =>
+      listPolicies(ctx, {
+        search: query.search,
+        ...(query.partyId ? { partyIds: [query.partyId] } : {}),
+      }),
   });
   route('POST', '/api/policies', {
-    permission: 'sales.write',
+    for: 'OPERATIONS',
     body: policy,
     handle: async (ctx, { body }) => ({ id: await recordPolicy(ctx, services.ports, body) }),
   });
   route('POST', '/api/events', {
-    permission: 'sales.write',
+    for: 'OPERATIONS',
     body: event,
     handle: async (ctx, { body }) => ({ outcome: await recordEvent(ctx, body) }),
   });
   route('POST', '/api/policies/:id/retry', {
-    permission: 'commissions.adjust',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => retryHeld(ctx, params.id),
   });
 
   route('GET', '/api/lines', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     query: z.object({
       partyId: z.uuid().optional(),
       policyId: z.uuid().optional(),
@@ -114,57 +118,57 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     handle: (ctx, { query }) => listLines(ctx, query),
   });
   route('GET', '/api/lines/:id/replay', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => replayLine(ctx, params.id),
   });
   route('POST', '/api/adjustments', {
-    permission: 'commissions.adjust',
+    for: 'OPERATIONS',
     body: z.object({ partyId: z.uuid(), amount, reason, correctsId: z.uuid().nullish() }),
     handle: async (ctx, { body }) => ({
       id: await postAdjustment(ctx, { ...body, correctsId: body.correctsId ?? null }),
     }),
   });
   route('GET', '/api/advances', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     query: z.object({ partyId: z.uuid().optional() }),
     handle: (ctx, { query }) => listAdvances(ctx, query.partyId ?? null),
   });
   route('POST', '/api/advances/:id', {
-    permission: 'commissions.adjust',
+    for: 'OPERATIONS',
     params: byId,
     body: recovery,
     handle: (ctx, { params, body }) => changeRecovery(ctx, params.id, body),
   });
 
-  route('GET', '/api/runs', { permission: 'commissions.read', handle: listRuns });
+  route('GET', '/api/runs', { for: 'OPERATIONS', handle: listRuns });
   route('GET', '/api/runs/:id', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => getRun(ctx, params.id),
   });
   route('POST', '/api/runs', {
-    permission: 'runs.prepare',
+    for: 'OPERATIONS',
     body: z.object({ frequency, periodEnd: date }),
     handle: async (ctx, { body }) => ({ id: await prepareRun(ctx, body) }),
   });
   route('POST', '/api/runs/:id/approve', {
-    permission: 'runs.approve',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => approveRun(ctx, params.id),
   });
   route('POST', '/api/runs/:id/pay', {
-    permission: 'runs.pay',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => payRun(ctx, params.id),
   });
   route('DELETE', '/api/runs/:id', {
-    permission: 'runs.prepare',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => discardRun(ctx, params.id),
   });
   route('GET', '/api/runs/:id/payment-file', {
-    permission: 'runs.pay',
+    for: 'OPERATIONS',
     params: byId,
     handle: async (ctx, { params }, reply) => {
       const csv = await paymentFile(ctx, params.id);
@@ -175,32 +179,32 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     },
   });
 
-  route('GET', '/api/programs', { permission: 'commissions.read', handle: listPrograms });
+  route('GET', '/api/programs', { for: 'OPERATIONS', handle: listPrograms });
   route('GET', '/api/programs/:id', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => programStandings(ctx, params.id),
   });
   route('POST', '/api/programs/:id/finalize', {
-    permission: 'commissions.approve',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => finalizeProgram(ctx, params.id),
   });
 
   route('GET', '/api/disputes', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     handle: (ctx) => listDisputes(ctx, null),
   });
   route('GET', '/api/disputes/:id', {
-    permission: 'commissions.read',
+    for: 'OPERATIONS',
     params: byId,
     handle: (ctx, { params }) => getDispute(ctx, params.id),
   });
   route('POST', '/api/disputes/:id/resolve', {
-    permission: 'disputes.work',
+    for: 'OPERATIONS',
     params: byId,
     body: z.object({ reply: z.string().trim().min(3).max(2000), amount: amount.nullable() }),
     handle: (ctx, { params, body }) => resolveDispute(ctx, params.id, body),
   });
-  route('GET', '/api/insights', { permission: 'commissions.read', handle: insights });
+  route('GET', '/api/insights', { for: 'OPERATIONS', handle: insights });
 };

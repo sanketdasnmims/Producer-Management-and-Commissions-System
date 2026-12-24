@@ -3,7 +3,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/domain/package.json packages/domain/
 COPY apps/api/package.json apps/api/
-COPY apps/web/package.json apps/web/
+COPY packages/ui/package.json packages/ui/
+COPY apps/portal/package.json apps/portal/
+COPY apps/operations/package.json apps/operations/
 RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev

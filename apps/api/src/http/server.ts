@@ -10,15 +10,21 @@ import { ZodError } from 'zod';
 import type { Config } from '../config.js';
 import { findSession } from '../modules/identity.js';
 import { AppError } from './errors.js';
+import { startPage } from './start-page.js';
 import type { Services } from './route.js';
 import { applicationRoutes } from './routes/applications.js';
 import { commissionRoutes } from './routes/commissions.js';
 import { configurationRoutes } from './routes/configuration.js';
+import { portalRoutes } from './routes/portal.js';
 import { meRoutes } from './routes/me.js';
 import { producerRoutes } from './routes/producers.js';
-import { SESSION_COOKIE, sessionRoutes } from './routes/session.js';
+import { cookieFor, sessionRoutes } from './routes/session.js';
 
-const WEB_FILES = fileURLToPath(new URL('../../../web/dist', import.meta.url));
+/** Two separate applications, each built on its own and served from its own address. */
+const APPS = (['portal', 'operations'] as const).map((name) => ({
+  prefix: `/${name}/`,
+  files: fileURLToPath(new URL(`../../../${name}/dist`, import.meta.url)),
+}));
 
 const toResponse = (error: unknown): { status: number; body: object } | null => {
   if (error instanceof AppError) {
@@ -33,6 +39,12 @@ const toResponse = (error: unknown): { status: number; body: object } | null => 
     };
   }
   const status = (error as { statusCode?: number }).statusCode;
+  if ((error as { code?: string }).code === '23503') {
+    return {
+      status: 409,
+      body: { code: 'IN_USE', message: 'Something still uses this, so it cannot be removed.' },
+    };
+  }
   if (status && status < 500) {
     return {
       status,
@@ -51,7 +63,7 @@ export const createServer = async (
 ): Promise<FastifyInstance> => {
   const app = Fastify({
     logger:
-      config.NODE_ENV === 'test'
+      config.NODE_ENV === 'test' || !config.LOG
         ? false
         : { redact: ['req.headers.cookie', 'req.headers["x-application-token"]'] },
     bodyLimit: 8_000_000,
@@ -75,11 +87,11 @@ export const createServer = async (
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       const { origin, host } = request.headers;
       const own = origin && URL.canParse(origin) && new URL(origin).host === host;
-      if (origin && !own && origin !== config.WEB_ORIGIN) {
+      if (origin && !own && !config.WEB_ORIGIN.split(',').includes(origin)) {
         throw new AppError(403, 'WRONG_ORIGIN', 'This request came from another site.');
       }
     }
-    const signed = request.cookies[SESSION_COOKIE];
+    const signed = request.cookies[cookieFor(request)];
     const { valid, value } = signed ? request.unsignCookie(signed) : { valid: false, value: null };
     if (valid && value) request.signedIn = await findSession(services.db, value);
   });
@@ -99,18 +111,28 @@ export const createServer = async (
   sessionRoutes(app, services, config);
   applicationRoutes(app, services);
   meRoutes(app, services);
+  portalRoutes(app, services);
   producerRoutes(app, services);
   commissionRoutes(app, services);
   configurationRoutes(app, services);
 
-  if (existsSync(WEB_FILES)) {
-    await app.register(serveStatic, { root: WEB_FILES });
+  const built = APPS.filter((item) => existsSync(item.files));
+  for (const [index, item] of built.entries()) {
+    await app.register(serveStatic, {
+      root: item.files,
+      prefix: item.prefix,
+      decorateReply: index === 0,
+    });
   }
+  app.get('/', async (_request, reply) =>
+    reply
+      .type('text/html')
+      .send(startPage(services.demo ? 'Demo data. Everyone in it is fictional.' : '')),
+  );
   app.setNotFoundHandler((request, reply) => {
-    // The web app handles its own paths, so a refresh on any page works.
-    if (request.method === 'GET' && !request.url.startsWith('/api/') && existsSync(WEB_FILES)) {
-      return reply.sendFile('index.html');
-    }
+    // Each app handles its own paths, so a refresh on any page works.
+    const owner = built.find((item) => `${request.url}/`.startsWith(item.prefix));
+    if (request.method === 'GET' && owner) return reply.sendFile('index.html', owner.files);
     return reply.status(404).send({ code: 'NOT_FOUND', message: 'That address does not exist.' });
   });
   return app;

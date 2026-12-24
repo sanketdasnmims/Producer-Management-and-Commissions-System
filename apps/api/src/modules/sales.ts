@@ -21,12 +21,29 @@ export interface NewPolicy {
   readonly targetPremium?: string | undefined;
   readonly sellers: readonly {
     readonly partyId: string;
-    readonly planCode: string;
+    /** Left out, the plan assigned to the producer for this product line is used. */
+    readonly planCode?: string | undefined;
     readonly premiumPct: string;
     /** SPL-3: production credit can differ from the pay split. */
     readonly creditPct?: string | undefined;
   }[];
 }
+
+const assignedPlan = async (
+  ctx: Ctx,
+  partyId: string,
+  productLine: string,
+  date: IsoDate,
+): Promise<string> => {
+  const [row] = await ctx.tx.query<{ plan_code: string }>(
+    `SELECT plan_code FROM plan_assignment WHERE party_id = $1 AND product_line = $2
+       AND effective_from <= $3 AND (effective_to IS NULL OR effective_to >= $3)`,
+    [partyId, productLine, date],
+  );
+  if (!row)
+    throw invalid('This producer has no plan for that product line. Assign one, or name a plan.');
+  return row.plan_code;
+};
 
 /** TXN-1, SPL-1, TXN-8: records a sale, checks each seller on the sale date, and appoints if due. */
 export const recordPolicy = async (
@@ -41,10 +58,19 @@ export const recordPolicy = async (
   const { products, plans } = terms ?? (await loadTerms(ctx));
   const product = [...products.values()].find((item) => item.code === input.productCode);
   if (!product) throw notFound(`Product ${input.productCode}`);
-  const unknownPlan = input.sellers.find(
-    (seller) => !plans.some((plan) => plan.code === seller.planCode),
-  );
-  if (unknownPlan) throw notFound(`Plan ${unknownPlan.planCode}`);
+  const sellers: {
+    partyId: string;
+    planCode: string;
+    premiumPct: string;
+    creditPct?: string | undefined;
+  }[] = [];
+  for (const seller of input.sellers) {
+    const planCode =
+      seller.planCode ??
+      (await assignedPlan(ctx, seller.partyId, product.productLine, input.saleDate));
+    if (!plans.some((plan) => plan.code === planCode)) throw notFound(`Plan ${planCode}`);
+    sellers.push({ ...seller, planCode });
+  }
 
   const [policy] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO policy (number, product_id, state, customer, status, sale_date, effective_on,
@@ -66,7 +92,7 @@ export const recordPolicy = async (
   );
   if (!policy) throw conflict(`Policy ${input.number} is already recorded.`);
 
-  for (const seller of input.sellers) {
+  for (const seller of sellers) {
     const { requirements } = await eligibilityFor(ctx, seller.partyId, {
       productLine: product.productLine,
       lineOfAuthority: product.lineOfAuthority,
@@ -150,7 +176,6 @@ export const recordEvent = async (
       title: `Unmatched event for ${input.policyNumber}`,
       detail: suspenseReason ?? '',
       subject: ['premium_event', event.id],
-      permission: 'commissions.adjust',
       amount: input.kind === 'ENDED' ? '0' : input.amount,
     });
     return 'SUSPENSE';

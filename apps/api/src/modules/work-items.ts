@@ -1,7 +1,6 @@
 import { type IsoDate, addDays, formatDate } from '@pmc/domain';
-import { conflict, forbidden, notFound } from '../http/errors.js';
+import { conflict, notFound } from '../http/errors.js';
 import { type Ctx, audit } from './context.js';
-import type { Permission } from './permissions.js';
 
 export type WorkItemType =
   | 'ONBOARDING_REVIEW'
@@ -36,16 +35,15 @@ export const openWorkItem = async (
     readonly title: string;
     readonly detail: string;
     readonly subject: readonly [type: string, id: string];
-    readonly permission: Permission;
     readonly amount?: string;
     readonly blocksProducer?: boolean;
     readonly dueInDays?: number;
   },
 ): Promise<void> => {
   await ctx.tx.query(
-    `INSERT INTO work_item (type, title, detail, subject_type, subject_id, permission, amount,
+    `INSERT INTO work_item (type, title, detail, subject_type, subject_id, amount,
                             blocks_producer, due_on)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (tenant_id, type, subject_id) WHERE status = 'OPEN'
      DO UPDATE SET detail = EXCLUDED.detail, amount = EXCLUDED.amount`,
     [
@@ -54,7 +52,6 @@ export const openWorkItem = async (
       item.detail,
       item.subject[0],
       item.subject[1],
-      item.permission,
       item.amount ?? '0',
       item.blocksProducer ?? false,
       addDays(ctx.today, item.dueInDays ?? 3),
@@ -97,13 +94,13 @@ const explainOrder = (row: ItemRow, today: IsoDate): string => {
   return `Due ${formatDate(row.due_on)}`;
 };
 
-/** INB-2 and INB-3: only what this person may decide, most urgent first. */
+/** INB-3: most urgent first, with the reason. */
 export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
   const rows = await ctx.tx.query<ItemRow>(
     `SELECT w.*, u.name AS assignee FROM work_item w LEFT JOIN app_user u ON u.id = w.assignee_id
-     WHERE w.status = 'OPEN' AND w.permission = ANY($1)
-     ORDER BY (w.due_on > $2), w.blocks_producer DESC, w.due_on, abs(w.amount) DESC, w.created_at`,
-    [[...ctx.actor.permissions], ctx.today],
+     WHERE w.status = 'OPEN'
+     ORDER BY (w.due_on > $1), w.blocks_producer DESC, w.due_on, abs(w.amount) DESC, w.created_at`,
+    [ctx.today],
   );
   return rows.map((row) => ({
     id: row.id,
@@ -122,12 +119,11 @@ export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
 };
 
 export const claimWorkItem = async (ctx: Ctx, id: string): Promise<void> => {
-  const [item] = await ctx.tx.query<{ permission: Permission; assignee_id: string | null }>(
-    "SELECT permission, assignee_id FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
+  const [item] = await ctx.tx.query<{ assignee_id: string | null }>(
+    "SELECT assignee_id FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
     [id],
   );
   if (!item) throw notFound('That work item');
-  if (!ctx.actor.permissions.has(item.permission)) throw forbidden();
   if (item.assignee_id && item.assignee_id !== ctx.actor.id) {
     throw conflict('Someone else is already working on this.');
   }

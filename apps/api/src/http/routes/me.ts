@@ -27,12 +27,16 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
   const route = routesFor(app, services);
 
   route('GET', '/api/me/home', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: async (ctx) => {
       const id = selfOf(ctx);
+      const [party] = await ctx.tx.query<{ name: string }>('SELECT name FROM party WHERE id = $1', [
+        id,
+      ]);
+      if (!party) throw notFound('That producer');
       const standings = [];
       for (const program of (await listPrograms(ctx)).filter((item) => !item.finalizedOn)) {
-        standings.push(await standingFor(ctx, program, { id, name: ctx.actor.name }));
+        standings.push(await standingFor(ctx, program, { id, name: party.name }));
       }
       const expiring = await ctx.tx.query(
         `SELECT state, min(expires_on) AS "expiresOn" FROM license
@@ -40,6 +44,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
         [id, ctx.today],
       );
       return {
+        name: party.name,
         pay: await nextPay(ctx, id),
         clearance: await clearanceMap(ctx, id),
         standings: standings.map((standing) => ({
@@ -47,32 +52,42 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
           payout: standing.payout.toFixed(2),
         })),
         expiring,
-        recent: (await listLines(ctx, { partyId: id, open: true })).slice(0, 6),
+        payments: (await listPayments(ctx, { partyId: id }))
+          .slice(0, 5)
+          .map(({ unusual: _, ...row }) => row),
+        production: await ctx.tx.query(
+          `SELECT to_char(m, 'YYYY-MM') AS month, coalesce(sum(y.annual_premium * s.credit_pct / 100), 0)::numeric(14,2)::text AS premium
+           FROM generate_series(date_trunc('month', $2::date) - interval '11 months', date_trunc('month', $2::date), interval '1 month') m
+           LEFT JOIN policy_seller s ON s.party_id = ANY($1)
+           LEFT JOIN policy y ON y.id = s.policy_id AND date_trunc('month', y.sale_date) = m
+           GROUP BY m ORDER BY m`,
+          [[id, ...(await teamOf(ctx))], ctx.today],
+        ),
       };
     },
   });
   route('GET', '/api/me/profile', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: async (ctx) => {
       const { timeline: _, ...profile } = await getProducer(ctx, selfOf(ctx));
       return profile;
     },
   });
   route('GET', '/api/me/lines', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: (ctx) => listLines(ctx, { partyId: selfOf(ctx) }),
   });
   route('GET', '/api/me/statements', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: async (ctx) =>
       (await listPayments(ctx, { partyId: selfOf(ctx) })).map(({ unusual: _, ...row }) => row),
   });
   route('GET', '/api/me/advances', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: (ctx) => listAdvances(ctx, selfOf(ctx)),
   });
   route('GET', '/api/me/policies', {
-    permission: 'self',
+    for: 'PRODUCER',
     query: z.object({
       search: z.string().max(80).default(''),
       team: z.coerce.boolean().default(false),
@@ -84,7 +99,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
       }),
   });
   route('GET', '/api/me/team', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: async (ctx) => {
       const team = await teamOf(ctx);
       return ctx.tx.query(
@@ -107,11 +122,11 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
   });
 
   route('GET', '/api/me/disputes', {
-    permission: 'self',
+    for: 'PRODUCER',
     handle: (ctx) => listDisputes(ctx, selfOf(ctx)),
   });
   route('POST', '/api/me/disputes', {
-    permission: 'self',
+    for: 'PRODUCER',
     body: z.object({ lineId: z.uuid(), question: z.string().trim().min(3).max(2000) }),
     handle: async (ctx, { body }) => {
       const partyId = selfOf(ctx);
@@ -122,7 +137,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
     },
   });
   route('POST', '/api/me/disputes/:id/reply', {
-    permission: 'self',
+    for: 'PRODUCER',
     params: byId,
     body: z.object({ body: z.string().trim().min(2).max(2000) }),
     handle: async (ctx, { params, body }) => {

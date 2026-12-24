@@ -17,20 +17,24 @@ Four qualities drive every decision, in this order:
 
 ## 2. Shape: a modular monolith
 
-One deployable, three packages, strict one-way dependencies ([ADR-001](adr/001-modular-monolith.md)).
+One deployable API, two web apps, two shared packages, strict one-way dependencies ([ADR-001](adr/001-modular-monolith.md)).
 
 ```mermaid
 flowchart TB
-  web["apps/web<br/>React portals and studio"] -->|HTTP, JSON| api
+  portal["apps/portal<br/>Producers and agencies"] -->|HTTP, JSON| api
+  operations["apps/operations<br/>The carrier"] -->|HTTP, JSON| api
+  portal --> ui["packages/ui<br/>Shared screen parts"]
+  operations --> ui
   api["apps/api<br/>Fastify: routes, services, repositories"] --> domain["packages/domain<br/>Pure rules and calculations"]
   api --> db[("PostgreSQL<br/>row-level security")]
   api --> ports["Ports: language model, NIPR,<br/>background vendor, payment"]
-  web --> domain
+  ui --> domain
 ```
 
 - **`packages/domain`** has no I/O, clock, randomness or framework. Dates and data come in as arguments. It holds every rule that decides pay or eligibility.
 - **`apps/api`** loads data, calls the domain, saves the result. Each module has routes (HTTP only), a service (one use case per function) and SQL.
-- **`apps/web`** displays and collects. It never calculates an amount it shows as fact.
+- **`apps/portal`** and **`apps/operations`** display and collect. They never calculate an amount they show as fact. Each has a Configuration view and a Production preview view ([ADR-007](adr/007-two-apps.md)).
+- **`packages/ui`** holds the styles, tables, forms and API client both apps use.
 
 A lint rule stops `domain` importing from anything else.
 
@@ -38,7 +42,7 @@ A lint rule stops `domain` importing from anything else.
 
 | Module          | Owns                                           | Requirements            |
 | --------------- | ---------------------------------------------- | ----------------------- |
-| `identity`      | Sign-in, sessions, roles                       | NFR-10, NFR-11          |
+| `identity`      | Sign-in, sessions, two roles                   | NFR-10, NFR-11          |
 | `producers`     | Parties, licenses, checks, training, clearance | ONB, LIC, BGC, TRN, CON |
 | `onboarding`    | Cases and their steps                          | ONB                     |
 | `appointments`  | Filing rules and status                        | APT                     |
@@ -49,6 +53,8 @@ A lint rule stops `domain` importing from anything else.
 | `runs`          | Runs, payments, statements                     | PAY                     |
 | `disputes`      | Questions, answers, hand-off                   | DSP                     |
 | `workitems`     | The in-basket                                  | INB                     |
+| `portal`        | Portal settings: draft, publish, versions      | POR, CFG                |
+| `what-if`       | Pretend sales paid by the real calculator      | RAT                     |
 | `configuration` | Rates, parameters, change sets                 | RAT, CFG                |
 | `ai`            | Agent, assistant, document reading             | AI, CHT, AGT            |
 | `audit`         | Append-only history                            | NFR-12                  |
@@ -113,7 +119,7 @@ AI never produces an amount or an eligibility result. Text from documents is pas
 
 ## 8. Running it
 
-Node 22 and PostgreSQL 16 in production. Development and tests use PGlite, which is PostgreSQL compiled to run in-process, so the same SQL and security policies run with no setup ([ADR-006](adr/006-pglite-for-development.md)).
+Node 22 and PostgreSQL. Without a `DATABASE_URL`, the app starts the PostgreSQL that comes with it ([ADR-006](adr/006-one-database-engine.md)). [DATA_MODEL.md](DATA_MODEL.md) describes the tables.
 
 ## 9. Coding standards
 
