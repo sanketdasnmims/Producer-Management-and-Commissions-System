@@ -1,0 +1,481 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { ProductLine } from '@pmc/domain';
+import { conflict, invalid, notFound } from '../http/errors.js';
+import type { Ports } from '../ports/registry.js';
+import { clearanceMap } from './clearance.js';
+import { type Ctx, audit } from './context.js';
+import { requestAppointment } from './appointments.js';
+import { loadParameters } from './parameters.js';
+import { setContract } from './producers.js';
+import { closeWorkItem, openWorkItem } from './work-items.js';
+
+const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+export interface OnboardingStep {
+  readonly key: string;
+  readonly label: string;
+  readonly state: 'DONE' | 'WAITING' | 'TODO';
+  readonly who: 'PRODUCER' | 'CARRIER';
+  readonly detail: string;
+}
+
+export interface OnboardingView {
+  readonly id: string;
+  readonly status: string;
+  readonly name: string;
+  readonly npn: string;
+  readonly states: string[];
+  readonly lines: ProductLine[];
+  readonly steps: OnboardingStep[];
+}
+
+interface CaseRow {
+  id: string;
+  party_id: string;
+  status: string;
+  requested_states: string[];
+  requested_lines: ProductLine[];
+  consent_at: string | null;
+  signed_at: string | null;
+  name: string;
+  npn: string;
+}
+
+const CASE = `SELECT c.*, p.name, p.npn FROM onboarding_case c JOIN party p ON p.id = c.party_id`;
+
+/** ONB-1 to ONB-3: the NPN fills the profile, and a known NPN joins the existing record. */
+export const startOnboarding = async (
+  ctx: Ctx,
+  ports: Ports,
+  input: {
+    readonly npn: string;
+    readonly name: string;
+    readonly email: string;
+    readonly states: readonly string[];
+    readonly lines: readonly ProductLine[];
+  },
+): Promise<{ readonly id: string; readonly token: string }> => {
+  const { tx } = ctx;
+  const [known] = await tx.query<{ id: string }>('SELECT id FROM party WHERE npn = $1', [
+    input.npn,
+  ]);
+  if (known) {
+    const [open] = await tx.query(
+      "SELECT 1 FROM onboarding_case WHERE party_id = $1 AND status NOT IN ('APPROVED', 'DECLINED')",
+      [known.id],
+    );
+    if (open)
+      throw conflict('An application for this NPN is already open. Use the link you were given.');
+  }
+  const [party] = known
+    ? [known]
+    : await tx.query<{ id: string }>(
+        `INSERT INTO party (kind, name, npn, email, status) VALUES ('PERSON', $1, $2, $3, 'PROSPECT')
+         RETURNING id`,
+        [input.name, input.npn, input.email],
+      );
+  if (!party) throw new Error('The producer record was not created');
+
+  const record = await ports.registry.find(input.npn);
+  for (const license of record?.licenses ?? []) {
+    await tx.query(
+      `INSERT INTO license (party_id, state, number, line_of_authority, status, effective_from, expires_on)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (tenant_id, party_id, state, line_of_authority)
+       DO UPDATE SET status = EXCLUDED.status, expires_on = EXCLUDED.expires_on, checked_at = now()`,
+      [
+        party.id,
+        license.state,
+        license.number,
+        license.lineOfAuthority,
+        license.status,
+        license.effectiveFrom,
+        license.expiresOn,
+      ],
+    );
+  }
+  const token = randomBytes(24).toString('base64url');
+  const [created] = await tx.query<{ id: string }>(
+    `INSERT INTO onboarding_case (access_hash, party_id, status, requested_states, requested_lines)
+     VALUES ($1, $2, 'IN_PROGRESS', $3, $4) RETURNING id`,
+    [hash(token), party.id, input.states, input.lines],
+  );
+  if (!created) throw new Error('The case was not created');
+  await audit(ctx, {
+    action: 'ONBOARDING_STARTED',
+    subject: ['party', party.id],
+    summary: `${input.lines.join(', ')} in ${input.states.join(', ')}. ${record?.licenses.length ?? 0} licenses found.`,
+  });
+  if (record && record.regulatoryActions.length > 0) {
+    // Held as a finding, so nothing moves on until a compliance officer decides (LIC-9).
+    await tx.query(
+      `INSERT INTO credential_check (party_id, kind, result, detail) VALUES ($1, 'BACKGROUND', 'REVIEW', $2)
+       ON CONFLICT (tenant_id, party_id, kind)
+       DO UPDATE SET result = 'REVIEW', detail = EXCLUDED.detail, updated_at = now()`,
+      [party.id, record.regulatoryActions.join('; ')],
+    );
+    await openWorkItem(ctx, {
+      type: 'COMPLIANCE_REVIEW',
+      title: `Regulatory action: ${input.name}`,
+      detail: record.regulatoryActions.join('; '),
+      subject: ['party', party.id],
+      permission: 'compliance.decide',
+      blocksProducer: true,
+    });
+  }
+  return { id: created.id, token };
+};
+
+const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => {
+  const { tx } = ctx;
+  const licenses = await tx.query<{ state: string }>(
+    "SELECT DISTINCT state FROM license WHERE party_id = $1 AND status = 'ACTIVE' ORDER BY state",
+    [row.party_id],
+  );
+  const licensed = new Set(licenses.map((license) => license.state));
+  const missingStates = row.requested_states.filter((state) => !licensed.has(state));
+  const checks = new Map(
+    (
+      await tx.query<{ kind: string; result: string; limit_amount: string | null }>(
+        'SELECT kind, result, limit_amount FROM credential_check WHERE party_id = $1',
+        [row.party_id],
+      )
+    ).map((check) => [check.kind, check]),
+  );
+  const courses = await tx.query<{ course: string; done: boolean }>(
+    `SELECT DISTINCT r.course,
+            EXISTS (SELECT 1 FROM training_record t
+                    WHERE t.party_id = $1 AND t.course = r.course AND t.verified) AS done
+     FROM training_rule r
+     WHERE r.product_line = ANY($2) AND (r.state IS NULL OR r.state = ANY($3)) ORDER BY 1`,
+    [row.party_id, row.requested_lines, row.requested_states],
+  );
+  const missingCourses = courses.filter((course) => !course.done).map((course) => course.course);
+  const checked = (['BACKGROUND', 'SANCTIONS'] as const).every(
+    (kind) => checks.get(kind)?.result === 'CLEAR',
+  );
+  const insurance = checks.get('INSURANCE');
+  return [
+    {
+      key: 'licenses',
+      label: 'Licenses',
+      who: 'PRODUCER',
+      state: missingStates.length === 0 ? 'DONE' : 'TODO',
+      detail:
+        missingStates.length === 0
+          ? `Active in ${row.requested_states.join(', ')}.`
+          : `No active license found in ${missingStates.join(', ')}.`,
+    },
+    {
+      key: 'consent',
+      label: 'Background check consent',
+      who: 'PRODUCER',
+      state: row.consent_at ? 'DONE' : 'TODO',
+      detail: row.consent_at ? 'Consent given.' : 'Read the disclosure and give your consent.',
+    },
+    {
+      key: 'checks',
+      label: 'Background and sanctions checks',
+      who: 'CARRIER',
+      state: checked ? 'DONE' : row.consent_at ? 'WAITING' : 'TODO',
+      detail: !row.consent_at
+        ? 'Starts when you give consent.'
+        : checked
+          ? 'Complete.'
+          : 'The carrier is reviewing the result.',
+    },
+    {
+      key: 'insurance',
+      label: 'Errors and omissions cover',
+      who: 'PRODUCER',
+      state: insurance?.result === 'CLEAR' ? 'DONE' : 'TODO',
+      detail: insurance?.result === 'CLEAR' ? 'On file.' : 'Add your certificate details.',
+    },
+    {
+      key: 'training',
+      label: 'Required training',
+      who: 'PRODUCER',
+      state: missingCourses.length === 0 ? 'DONE' : 'TODO',
+      detail:
+        missingCourses.length === 0 ? 'Complete.' : `Still to do: ${missingCourses.join(', ')}.`,
+    },
+    {
+      key: 'signature',
+      label: 'Contract signature',
+      who: 'PRODUCER',
+      state: row.signed_at ? 'DONE' : 'TODO',
+      detail: row.signed_at ? 'Signed.' : 'Review and sign the producer contract.',
+    },
+  ];
+};
+
+const toView = async (ctx: Ctx, row: CaseRow): Promise<OnboardingView> => ({
+  id: row.id,
+  status: row.status,
+  name: row.name,
+  npn: row.npn,
+  states: row.requested_states,
+  lines: row.requested_lines,
+  steps: await buildSteps(ctx, row),
+});
+
+const byToken = async (ctx: Ctx, token: string): Promise<CaseRow> => {
+  const [row] = await ctx.tx.query<CaseRow>(`${CASE} WHERE c.access_hash = $1`, [hash(token)]);
+  if (!row) throw notFound('That application');
+  return row;
+};
+
+export const viewByToken = async (ctx: Ctx, token: string): Promise<OnboardingView> =>
+  toView(ctx, await byToken(ctx, token));
+
+export const listCases = async (ctx: Ctx): Promise<OnboardingView[]> => {
+  const rows = await ctx.tx.query<CaseRow>(
+    `${CASE} WHERE c.status NOT IN ('APPROVED', 'DECLINED') ORDER BY c.created_at`,
+  );
+  const views: OnboardingView[] = [];
+  for (const row of rows) views.push(await toView(ctx, row));
+  return views;
+};
+
+export type OnboardingAnswer =
+  | { readonly step: 'consent'; readonly agreed: true }
+  | {
+      readonly step: 'insurance';
+      readonly limit: number;
+      readonly expiresOn: string;
+      readonly carrier: string;
+    }
+  | {
+      readonly step: 'training';
+      readonly course: string;
+      readonly completedOn: string;
+      readonly provider: string;
+    }
+  | { readonly step: 'signature'; readonly signedName: string };
+
+/** Saves one step, then moves the case on if nothing is left (ONB-7, ONB-10). */
+export const answerStep = async (
+  ctx: Ctx,
+  ports: Ports,
+  token: string,
+  answer: OnboardingAnswer,
+): Promise<OnboardingView> => {
+  const { tx } = ctx;
+  const row = await byToken(ctx, token);
+  if (row.status !== 'IN_PROGRESS') throw conflict('This application is with the carrier now.');
+  switch (answer.step) {
+    case 'consent': {
+      if (row.consent_at) break;
+      await tx.query('UPDATE onboarding_case SET consent_at = now() WHERE id = $1', [row.id]);
+      const results = await ports.screening.order({ npn: row.npn, name: row.name });
+      for (const [kind, check] of [
+        ['BACKGROUND', results.background],
+        ['SANCTIONS', results.sanctions],
+      ] as const) {
+        await tx.query(
+          `INSERT INTO credential_check (party_id, kind, result, detail) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET updated_at = now(),
+             -- A clear result never wipes out a finding a person has not decided.
+             result = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
+                           THEN credential_check.result ELSE EXCLUDED.result END,
+             detail = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
+                           THEN credential_check.detail || ' ' || EXCLUDED.detail ELSE EXCLUDED.detail END`,
+          [row.party_id, kind, check.result, check.detail],
+        );
+        if (check.result === 'REVIEW') {
+          await openWorkItem(ctx, {
+            type: 'COMPLIANCE_REVIEW',
+            title: `${kind === 'BACKGROUND' ? 'Background finding' : 'Sanctions match'}: ${row.name}`,
+            detail: check.detail,
+            subject: ['party', row.party_id],
+            permission: 'compliance.decide',
+            blocksProducer: true,
+          });
+        }
+      }
+      break;
+    }
+    case 'insurance': {
+      const minimum = (await loadParameters(ctx)).eo_limit_min;
+      if (answer.limit < minimum) {
+        throw invalid(`Cover must be at least $${minimum.toLocaleString('en-US')}.`);
+      }
+      if (answer.expiresOn <= ctx.today) throw invalid('That certificate has expired.');
+      await tx.query(
+        `INSERT INTO credential_check (party_id, kind, result, detail, limit_amount, expires_on)
+         VALUES ($1, 'INSURANCE', 'CLEAR', $2, $3, $4)
+         ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET result = 'CLEAR',
+           detail = EXCLUDED.detail, limit_amount = EXCLUDED.limit_amount,
+           expires_on = EXCLUDED.expires_on, updated_at = now()`,
+        [row.party_id, answer.carrier, answer.limit, answer.expiresOn],
+      );
+      break;
+    }
+    case 'training':
+      // TRN-7: a producer's own word never clears them. The carrier or provider verifies it.
+      await tx.query(
+        `INSERT INTO training_record (party_id, course, provider, completed_on, verified)
+         VALUES ($1, $2, $3, $4, false)`,
+        [row.party_id, answer.course, answer.provider, answer.completedOn],
+      );
+      await openWorkItem(ctx, {
+        type: 'CREDENTIAL',
+        title: `Verify training: ${row.name}`,
+        detail: `${answer.course}, ${answer.provider}, completed ${answer.completedOn}`,
+        subject: ['party', row.party_id],
+        permission: 'producers.write',
+        blocksProducer: true,
+      });
+      break;
+    case 'signature':
+      await tx.query(
+        'UPDATE onboarding_case SET signed_name = $2, signed_at = now() WHERE id = $1',
+        [row.id, answer.signedName],
+      );
+      break;
+  }
+  await audit(ctx, {
+    action: 'ONBOARDING_STEP',
+    subject: ['party', row.party_id],
+    summary: `Completed: ${answer.step}`,
+  });
+  await advanceCase(ctx, ports, row.party_id);
+  return toView(ctx, await byToken(ctx, token));
+};
+
+/** Moves a finished case to approval, or approves it when the carrier allows clean cases through. */
+export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Promise<void> => {
+  const [row] = await ctx.tx.query<CaseRow>(
+    `${CASE} WHERE c.party_id = $1 AND c.status = 'IN_PROGRESS'`,
+    [partyId],
+  );
+  if (!row) return;
+  const steps = await buildSteps(ctx, row);
+  if (steps.some((step) => step.state !== 'DONE')) return;
+  const [finding] = await ctx.tx.query(
+    `SELECT 1 FROM work_item WHERE subject_id = $1 AND type = 'COMPLIANCE_REVIEW'`,
+    [partyId],
+  );
+  const { auto_approve_clean_cases: automatic } = await loadParameters(ctx);
+  if (automatic && !finding) {
+    await approveCase(ctx, ports, row.id);
+    return;
+  }
+  await ctx.tx.query("UPDATE onboarding_case SET status = 'REVIEW' WHERE id = $1", [row.id]);
+  await openWorkItem(ctx, {
+    type: 'ONBOARDING_REVIEW',
+    title: `Approve ${row.name}`,
+    detail: finding
+      ? 'Every step is complete. Compliance had a finding, so a person approves.'
+      : 'Every step is complete.',
+    subject: ['onboarding_case', row.id],
+    permission: 'producers.write',
+    blocksProducer: true,
+  });
+};
+
+export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<void> => {
+  const { tx } = ctx;
+  const [row] = await tx.query<CaseRow>(`${CASE} WHERE c.id = $1 FOR UPDATE OF c`, [id]);
+  if (!row) throw notFound('That application');
+  const steps = await buildSteps(ctx, row);
+  const open = steps.filter((step) => step.state !== 'DONE');
+  if (open.length > 0) {
+    throw conflict(`Not ready: ${open.map((step) => step.label.toLowerCase()).join(', ')}.`);
+  }
+  const [contract] = await tx.query('SELECT 1 FROM contract WHERE party_id = $1', [row.party_id]);
+  if (!contract) {
+    await setContract(ctx, row.party_id, {
+      level: 'STREET',
+      advanceMonths: 0,
+      recoveryPct: 50,
+      effectiveFrom: ctx.today,
+    });
+  }
+  await tx.query("UPDATE party SET status = 'ACTIVE' WHERE id = $1", [row.party_id]);
+  await tx.query(
+    "UPDATE onboarding_case SET status = 'APPROVED', updated_at = now() WHERE id = $1",
+    [id],
+  );
+  await closeWorkItem(ctx, 'ONBOARDING_REVIEW', id, 'Approved');
+  const cells = await clearanceMap(ctx, row.party_id);
+  for (const cell of cells) {
+    if (
+      !row.requested_states.includes(cell.state) ||
+      !row.requested_lines.includes(cell.productLine)
+    ) {
+      continue;
+    }
+    await requestAppointment(ctx, ports, {
+      partyId: row.party_id,
+      state: cell.state,
+      lineOfAuthority: { PC: 'PROPERTY_CASUALTY', LIFE: 'LIFE', ANNUITY: 'LIFE', GROUP: 'HEALTH' }[
+        cell.productLine
+      ],
+      firstBusiness: false,
+    });
+  }
+  await audit(ctx, {
+    action: 'ONBOARDING_APPROVED',
+    subject: ['party', row.party_id],
+    summary: 'Approved and ready to sell where every rule is met',
+  });
+};
+
+/** Verifies training a producer entered, then lets the case move on. */
+export const verifyTraining = async (ctx: Ctx, ports: Ports, partyId: string): Promise<void> => {
+  const rows = await ctx.tx.query(
+    'UPDATE training_record SET verified = true WHERE party_id = $1 AND NOT verified RETURNING id',
+    [partyId],
+  );
+  if (rows.length === 0) throw notFound('Training waiting to be verified');
+  await closeWorkItem(ctx, 'CREDENTIAL', partyId, 'Verified');
+  await audit(ctx, {
+    action: 'TRAINING_VERIFIED',
+    subject: ['party', partyId],
+    summary: `${rows.length} course${rows.length === 1 ? '' : 's'} verified`,
+  });
+  await advanceCase(ctx, ports, partyId);
+};
+
+/** BGC-4, BGC-5: only a named compliance officer clears or fails a finding, with a reason. */
+export const decideCheck = async (
+  ctx: Ctx,
+  ports: Ports,
+  partyId: string,
+  decision: {
+    readonly kind: 'BACKGROUND' | 'SANCTIONS';
+    readonly clear: boolean;
+    readonly reason: string;
+  },
+): Promise<void> => {
+  const [row] = await ctx.tx.query(
+    `UPDATE credential_check SET result = $3, detail = $4, decided_by = $5, updated_at = now()
+     WHERE party_id = $1 AND kind = $2 AND result = 'REVIEW' RETURNING id`,
+    [partyId, decision.kind, decision.clear ? 'CLEAR' : 'FAILED', decision.reason, ctx.actor.name],
+  );
+  if (!row) throw notFound('A finding waiting for a decision');
+  await closeWorkItem(
+    ctx,
+    'COMPLIANCE_REVIEW',
+    partyId,
+    decision.clear ? 'Cleared' : 'Not cleared',
+  );
+  await audit(ctx, {
+    action: 'CHECK_DECIDED',
+    subject: ['party', partyId],
+    summary: `${decision.kind === 'BACKGROUND' ? 'Background check' : 'Sanctions match'} ${
+      decision.clear ? 'cleared' : 'not cleared'
+    }: ${decision.reason}`,
+  });
+  if (!decision.clear) {
+    await ctx.tx.query(
+      `UPDATE onboarding_case SET status = 'DECLINED', updated_at = now()
+       WHERE party_id = $1 AND status NOT IN ('APPROVED', 'DECLINED')`,
+      [partyId],
+    );
+    return;
+  }
+  // A decision can be the last thing an application was waiting for.
+  await advanceCase(ctx, ports, partyId);
+};
