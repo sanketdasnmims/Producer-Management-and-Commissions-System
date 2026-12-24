@@ -11,6 +11,7 @@ import {
   sum,
 } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
+import type { ExportFile, Ports } from '../ports/registry.js';
 import { insertLine, listAdvances } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { loadParameters } from './parameters.js';
@@ -112,6 +113,7 @@ interface PayParty {
   id: string;
   name: string;
   bank_changed_on: IsoDate | null;
+  pay_hold_reason: string | null;
   sanctions: string | null;
   opening: string;
   typical: string | null;
@@ -201,7 +203,7 @@ export const prepareRun = async (
     [run.id, input.frequency, input.periodEnd],
   );
   const parties = await tx.query<PayParty>(
-    `SELECT p.id, p.name, p.bank_changed_on,
+    `SELECT p.id, p.name, p.bank_changed_on, p.pay_hold_reason,
             (SELECT result FROM credential_check c WHERE c.party_id = p.id AND kind = 'SANCTIONS') AS sanctions,
             coalesce(last.closing_balance, 0)::text AS opening,
             (SELECT avg(paid)::numeric(14,2)::text FROM payment h WHERE h.party_id = p.id AND h.paid > 0) AS typical
@@ -221,6 +223,7 @@ export const prepareRun = async (
     const earned = money(sum(amounts.map((line) => line.amount)));
     const activity = await recoverAdvances(ctx, party, run.id, earned);
     const holds: string[] = [];
+    if (party.pay_hold_reason) holds.push(party.pay_hold_reason);
     if (party.sanctions !== 'CLEAR') holds.push('Sanctions screening is not clear.');
     if (
       party.bank_changed_on &&
@@ -344,8 +347,16 @@ export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
     if (dec(amount).isZero()) continue;
     const debit = dec(amount).greaterThan(0);
     await ctx.tx.query(
-      'INSERT INTO journal_entry (run_id, account, debit, credit) VALUES ($1, $2, $3, $4)',
-      [id, account, debit ? amount : '0', debit ? '0' : money(dec(amount).abs())],
+      `INSERT INTO journal_entry (run_id, account, debit, credit, posted_on, memo)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        id,
+        account,
+        debit ? amount : '0',
+        debit ? '0' : money(dec(amount).abs()),
+        ctx.today,
+        `${run.frequency.toLowerCase()} run to ${run.periodEnd}`,
+      ],
     );
   }
   await ctx.tx.query("UPDATE commission_run SET status = 'PAID', paid_on = $2 WHERE id = $1", [
@@ -416,21 +427,40 @@ export const nextPay = async (
   };
 };
 
-const csvCell = (value: string): string =>
-  // A leading = + - @ would run as a formula when the file is opened in a spreadsheet.
-  `"${(/^[=+\-@]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
-
-/** Stand-in for the bank file. It never holds a full account number, because none is stored. */
-export const paymentFile = async (ctx: Ctx, id: string): Promise<string> => {
+/** PAY-15: the files a bank and a general ledger take in. The formats sit behind an interface. */
+export const paymentFile = async (ctx: Ctx, ports: Ports, id: string): Promise<ExportFile> => {
   const run = await getSummary(ctx, id);
   if (run.status !== 'PAID') throw conflict('Release the run first.');
-  const rows = await ctx.tx.query<{ name: string; last4: string; paid: string }>(
-    `SELECT p.name, coalesce(p.bank_last4, '') AS last4, y.paid::text FROM payment y
+  const rows = await ctx.tx.query<{ payee: string; last4: string; amount: string }>(
+    `SELECT p.name AS payee, coalesce(p.bank_last4, '') AS last4, y.paid::text AS amount FROM payment y
      JOIN party p ON p.id = y.party_id WHERE y.run_id = $1 AND y.paid > 0 ORDER BY p.name`,
     [id],
   );
-  return [
-    'payee,account_ending,amount,period_end',
-    ...rows.map((row) => [csvCell(row.name), row.last4, row.paid, run.periodEnd].join(',')),
-  ].join('\n');
+  return ports.payouts.payments(run.periodEnd, rows);
+};
+
+export interface LedgerEntry {
+  readonly date: IsoDate;
+  readonly account: string;
+  readonly debit: string;
+  readonly credit: string;
+  readonly memo: string;
+}
+
+export const listLedger = (
+  ctx: Ctx,
+  filter: { readonly runId?: string; readonly from?: IsoDate; readonly to?: IsoDate },
+): Promise<LedgerEntry[]> =>
+  ctx.tx.query<LedgerEntry>(
+    `SELECT posted_on AS date, account, debit::text, credit::text, memo FROM journal_entry
+     WHERE ($1::uuid IS NULL OR run_id = $1) AND ($2::date IS NULL OR posted_on >= $2)
+       AND ($3::date IS NULL OR posted_on <= $3)
+     ORDER BY posted_on, memo, credit, account`,
+    [filter.runId ?? null, filter.from ?? null, filter.to ?? null],
+  );
+
+export const ledgerFile = async (ctx: Ctx, ports: Ports, id: string): Promise<ExportFile> => {
+  const run = await getSummary(ctx, id);
+  if (run.status !== 'PAID') throw conflict('Release the run first.');
+  return ports.payouts.ledger(run.periodEnd, await listLedger(ctx, { runId: id }));
 };

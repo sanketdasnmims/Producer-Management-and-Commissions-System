@@ -9,6 +9,7 @@ import { loadLinks } from '../../modules/hierarchy.js';
 import { listPrograms, standingFor } from '../../modules/incentives.js';
 import { getProducer } from '../../modules/producers.js';
 import { listPayments, nextPay } from '../../modules/runs.js';
+import { listExpiries } from '../../modules/sync.js';
 import { listPolicies } from '../../modules/sales.js';
 import { forbidden, notFound } from '../errors.js';
 import { type Services, byId, routesFor } from '../route.js';
@@ -38,10 +39,11 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
       for (const program of (await listPrograms(ctx)).filter((item) => !item.finalizedOn)) {
         standings.push(await standingFor(ctx, program, { id, name: party.name }));
       }
-      const expiring = await ctx.tx.query(
-        `SELECT state, min(expires_on) AS "expiresOn" FROM license
-         WHERE party_id = $1 AND expires_on <= $2::date + 90 GROUP BY state ORDER BY 2`,
-        [id, ctx.today],
+      const expiring = (await listExpiries(ctx, { partyId: id })).filter(
+        (item, index, all) =>
+          item.kind !== 'APPOINTMENT' &&
+          all.findIndex((other) => other.kind === item.kind && other.state === item.state) ===
+            index,
       );
       return {
         name: party.name,
@@ -92,11 +94,14 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
       search: z.string().max(80).default(''),
       team: z.coerce.boolean().default(false),
     }),
-    handle: async (ctx, { query }) =>
-      listPolicies(ctx, {
-        search: query.search,
-        partyIds: query.team ? await teamOf(ctx) : [selfOf(ctx)],
-      }),
+    handle: async (ctx, { query }) => {
+      if (!query.team) return listPolicies(ctx, { search: query.search, partyIds: [selfOf(ctx)] });
+      // OQ-14: an agency sees what its team sold, but not to whom, and cannot find out by searching.
+      const policies = await listPolicies(ctx, { partyIds: await teamOf(ctx) });
+      return policies
+        .filter((policy) => policy.number.toLowerCase().includes(query.search.toLowerCase()))
+        .map((policy) => ({ ...policy, customer: '' }));
+    },
   });
   route('GET', '/api/me/team', {
     for: 'PRODUCER',

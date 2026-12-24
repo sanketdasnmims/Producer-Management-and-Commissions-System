@@ -10,17 +10,18 @@ import {
 } from '../../modules/commissions.js';
 import { getDispute, listDisputes, resolveDispute } from '../../modules/disputes.js';
 import { finalizeProgram, listPrograms, programStandings } from '../../modules/incentives.js';
-import { insights } from '../../modules/insights.js';
 import {
   approveRun,
   discardRun,
   getRun,
   listRuns,
   payRun,
+  ledgerFile,
   paymentFile,
   prepareRun,
 } from '../../modules/runs.js';
 import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
+import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
 import { amount, date, frequency, percent, positiveAmount, reason, state } from '../schemas.js';
 
@@ -29,7 +30,7 @@ const eventBase = {
   policyNumber: z.string().min(1).max(60),
   date,
 };
-const event = z.discriminatedUnion('kind', [
+export const eventSchema = z.discriminatedUnion('kind', [
   z.object({
     ...eventBase,
     kind: z.enum(['ISSUED', 'COLLECTED', 'ENROLLMENT', 'ACCOUNT_VALUE']),
@@ -50,7 +51,7 @@ const event = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const policy = z.object({
+export const policySchema = z.object({
   number: z.string().min(1).max(60),
   productCode: z.string().min(1),
   state,
@@ -94,12 +95,12 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
   });
   route('POST', '/api/policies', {
     for: 'OPERATIONS',
-    body: policy,
+    body: policySchema,
     handle: async (ctx, { body }) => ({ id: await recordPolicy(ctx, services.ports, body) }),
   });
   route('POST', '/api/events', {
     for: 'OPERATIONS',
-    body: event,
+    body: eventSchema,
     handle: async (ctx, { body }) => ({ outcome: await recordEvent(ctx, body) }),
   });
   route('POST', '/api/policies/:id/retry', {
@@ -167,15 +168,12 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     params: byId,
     handle: (ctx, { params }) => discardRun(ctx, params.id),
   });
-  route('GET', '/api/runs/:id/payment-file', {
+  route('GET', '/api/runs/:id/files/:file', {
     for: 'OPERATIONS',
-    params: byId,
+    params: byId.extend({ file: z.enum(['payments', 'ledger']) }),
     handle: async (ctx, { params }, reply) => {
-      const csv = await paymentFile(ctx, params.id);
-      reply
-        .header('content-type', 'text/csv; charset=utf-8')
-        .header('content-disposition', 'attachment; filename="payments.csv"');
-      return csv;
+      const make = params.file === 'payments' ? paymentFile : ledgerFile;
+      return sendFile(reply, await make(ctx, services.ports, params.id));
     },
   });
 
@@ -206,5 +204,4 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     body: z.object({ reply: z.string().trim().min(3).max(2000), amount: amount.nullable() }),
     handle: (ctx, { params, body }) => resolveDispute(ctx, params.id, body),
   });
-  route('GET', '/api/insights', { for: 'OPERATIONS', handle: insights });
 };

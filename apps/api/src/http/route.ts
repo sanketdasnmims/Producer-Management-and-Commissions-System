@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { LanguageModel } from '../ai/language-model.js';
 import type { Database } from '../db/database.js';
+import { systemFor } from '../modules/api-keys.js';
 import type { Actor, Ctx } from '../modules/context.js';
 import type { SignedIn } from '../modules/identity.js';
 import type { Role } from '../modules/permissions.js';
@@ -37,7 +38,13 @@ const actorFor = (request: FastifyRequest): Actor => {
   const { actor } = requireSignIn(request);
   const producer = request.headers[VIEW_AS];
   if (typeof producer !== 'string' || actor.role !== 'OPERATIONS') return actor;
-  return { ...actor, role: 'PRODUCER', partyId: z.uuid().parse(producer) };
+  return {
+    ...actor,
+    role: 'PRODUCER',
+    partyId: z.uuid().parse(producer),
+    seesSensitive: false,
+    previewing: true,
+  };
 };
 const isPreview = (request: FastifyRequest): boolean =>
   request.signedIn?.actor.role === 'OPERATIONS' && request.headers[VIEW_AS] !== undefined;
@@ -71,6 +78,20 @@ const parse = <S extends z.ZodType>(schema: S, value: unknown): z.output<S> => {
     result.error.issues.map(({ path, message }) => ({ path, message })),
   );
 };
+
+/** One transaction for another system, which signs in with an API key. */
+export const asSystem = async <T>(
+  services: Services,
+  request: FastifyRequest,
+  work: (ctx: Ctx) => Promise<T>,
+): Promise<T> => {
+  const { tenantId, actor } = await systemFor(services.db, request.headers.authorization);
+  return services.db.tenant(tenantId, (tx) =>
+    work({ tx, actor, today: services.today(), via: 'SYSTEM' }),
+  );
+};
+
+export const parseWith = parse;
 
 const anything = z.unknown();
 

@@ -6,7 +6,7 @@ import { eligibilityFor } from './clearance.js';
 import { type EventRow, chargeBack, postEvent } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { type Terms, loadTerms } from './terms.js';
-import { openWorkItem } from './work-items.js';
+import { closeWorkItem, openWorkItem } from './work-items.js';
 
 export interface NewPolicy {
   readonly number: string;
@@ -136,7 +136,7 @@ export type SourceEvent = {
   | { readonly kind: 'ENDED'; readonly reason: EndReason }
 );
 
-export type EventOutcome = 'POSTED' | 'ALREADY_RECORDED' | 'SUSPENSE';
+export type EventOutcome = 'POSTED' | 'ALREADY_RECORDED' | 'SUSPENSE' | 'DIFFERENT';
 
 export const recordEvent = async (
   ctx: Ctx,
@@ -169,7 +169,7 @@ export const recordEvent = async (
       suspenseReason ? 'SUSPENSE' : 'POSTED',
     ],
   );
-  if (!event) return 'ALREADY_RECORDED';
+  if (!event) return compareWithRecorded(ctx, input);
   if (!policy || suspenseReason) {
     await openWorkItem(ctx, {
       type: 'SUSPENSE',
@@ -203,6 +203,121 @@ export const recordEvent = async (
   return 'POSTED';
 };
 
+/** TXN-11: the same ID with other contents is never paid, and someone is told. */
+const compareWithRecorded = async (ctx: Ctx, input: SourceEvent): Promise<EventOutcome> => {
+  const [first] = await ctx.tx.query<{ id: string; same: boolean }>(
+    `SELECT id, policy_number = $2 AND kind = $3 AND amount = $4::numeric AND event_date = $5
+              AND reason IS NOT DISTINCT FROM $6 AS same
+     FROM premium_event WHERE source_event_id = $1`,
+    [
+      input.sourceEventId,
+      input.policyNumber,
+      input.kind,
+      input.kind === 'ENDED' ? '0' : input.amount,
+      input.date,
+      input.kind === 'ENDED' ? input.reason : null,
+    ],
+  );
+  if (!first || first.same) return 'ALREADY_RECORDED';
+  await openWorkItem(ctx, {
+    type: 'EVENT_CONFLICT',
+    title: `Event ${input.sourceEventId} arrived twice with different contents`,
+    detail: `The first one stands. The second said ${input.kind === 'ENDED' ? `ended, ${input.reason}` : `${input.kind.toLowerCase()} ${input.amount}`} on ${input.date} for ${input.policyNumber}. Ask the source system which is right.`,
+    subject: ['premium_event', first.id],
+  });
+  return 'DIFFERENT';
+};
+
+export interface UnmatchedEvent {
+  readonly id: string;
+  readonly sourceEventId: string;
+  readonly policyNumber: string;
+  readonly kind: string;
+  readonly amount: string;
+  readonly date: IsoDate;
+  readonly reason: string | null;
+  readonly status: 'SUSPENSE' | 'CORRECTED' | 'DISMISSED';
+  readonly resolvedBy: string | null;
+  readonly resolvedAt: string | null;
+  readonly resolution: string | null;
+}
+
+export const listUnmatched = (ctx: Ctx): Promise<UnmatchedEvent[]> =>
+  ctx.tx.query<UnmatchedEvent>(
+    `SELECT id, source_event_id AS "sourceEventId", policy_number AS "policyNumber", kind, amount::text,
+            event_date AS date, reason, status, resolved_by AS "resolvedBy",
+            resolved_at::text AS "resolvedAt", resolution
+     FROM premium_event WHERE status <> 'POSTED' ORDER BY (status <> 'SUSPENSE'), seq DESC LIMIT 200`,
+  );
+
+export type EventRepair =
+  | {
+      readonly action: 'MATCH';
+      readonly policyNumber: string;
+      readonly amount?: string | undefined;
+      readonly date?: IsoDate | undefined;
+    }
+  | { readonly action: 'DISMISS'; readonly reason: string };
+
+/**
+ * TXN-10: the original event never changes. A correction is a second event that points back to it,
+ * so replaying the original later still finds it recorded and pays nothing.
+ */
+export const repairEvent = async (ctx: Ctx, id: string, repair: EventRepair): Promise<void> => {
+  const { tx } = ctx;
+  const [event] = await tx.query<{
+    source_event_id: string;
+    policy_number: string;
+    kind: PremiumEventKind | 'ENDED';
+    amount: string;
+    event_date: IsoDate;
+    reason: EndReason | null;
+    status: string;
+  }>('SELECT * FROM premium_event WHERE id = $1 FOR UPDATE', [id]);
+  if (!event) throw notFound('That event');
+  if (event.status !== 'SUSPENSE') throw conflict('This event has already been dealt with.');
+  let resolution: string;
+  if (repair.action === 'DISMISS') {
+    resolution = `Dismissed: ${repair.reason}`;
+  } else {
+    const base = {
+      sourceEventId: `${event.source_event_id}~corrected`,
+      policyNumber: repair.policyNumber.trim(),
+      date: repair.date ?? event.event_date,
+    };
+    const [policy] = await tx.query<{ status: string }>(
+      'SELECT status FROM policy WHERE number = $1',
+      [base.policyNumber],
+    );
+    if (!policy) throw notFound(`Policy ${base.policyNumber}`);
+    if (policy.status === 'ENDED') throw conflict(`Policy ${base.policyNumber} has already ended.`);
+    const outcome = await recordEvent(
+      ctx,
+      event.kind === 'ENDED'
+        ? { ...base, kind: 'ENDED', reason: event.reason ?? 'LAPSED' }
+        : { ...base, kind: event.kind, amount: repair.amount ?? event.amount },
+    );
+    if (outcome !== 'POSTED') throw conflict('The corrected event could not be posted.');
+    await tx.query('UPDATE premium_event SET corrects_event_id = $2 WHERE source_event_id = $1', [
+      base.sourceEventId,
+      id,
+    ]);
+    resolution = `Matched to ${base.policyNumber}`;
+  }
+  await tx.query(
+    `UPDATE premium_event SET status = $2, resolved_by = $3, resolved_at = now(), resolution = $4 WHERE id = $1`,
+    [id, repair.action === 'DISMISS' ? 'DISMISSED' : 'CORRECTED', ctx.actor.name, resolution],
+  );
+  await closeWorkItem(ctx, 'SUSPENSE', id, resolution);
+  await audit(ctx, {
+    action: repair.action === 'DISMISS' ? 'EVENT_DISMISSED' : 'EVENT_MATCHED',
+    subject: ['premium_event', id],
+    summary: `${event.source_event_id}: ${resolution}`,
+    before: { policyNumber: event.policy_number, amount: event.amount, date: event.event_date },
+    after: repair,
+  });
+};
+
 export interface PolicySummary {
   readonly id: string;
   readonly number: string;
@@ -219,7 +334,12 @@ export interface PolicySummary {
 
 export const listPolicies = (
   ctx: Ctx,
-  filter: { readonly partyIds?: readonly string[]; readonly search?: string },
+  filter: {
+    readonly partyIds?: readonly string[];
+    readonly search?: string;
+    readonly group?: boolean | undefined;
+    readonly limit?: number;
+  },
 ): Promise<PolicySummary[]> =>
   ctx.tx.query<PolicySummary>(
     `SELECT y.id, y.number, d.name AS product, d.product_line AS "productLine", y.state, y.customer,
@@ -232,6 +352,7 @@ export const listPolicies = (
      WHERE ($1::uuid[] IS NULL OR EXISTS
              (SELECT 1 FROM policy_seller s WHERE s.policy_id = y.id AND s.party_id = ANY($1)))
        AND ($2 = '' OR y.number ILIKE '%' || $2 || '%' OR y.customer ILIKE '%' || $2 || '%')
-     ORDER BY y.sale_date DESC, y.number LIMIT 300`,
-    [filter.partyIds ?? null, filter.search ?? ''],
+       AND ($3::boolean IS NULL OR (d.product_line = 'GROUP') = $3)
+     ORDER BY y.sale_date DESC, y.number LIMIT $4`,
+    [filter.partyIds ?? null, filter.search ?? '', filter.group ?? null, filter.limit ?? 300],
   );

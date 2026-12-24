@@ -1,4 +1,4 @@
-import type { IsoDate } from '@pmc/domain';
+import { type IsoDate, addDays } from '@pmc/domain';
 import type { Tx } from '../db/database.js';
 import type { Ctx } from '../modules/context.js';
 
@@ -30,7 +30,7 @@ export const seedCtx = (tx: Tx, userId: string, name: string, today: IsoDate): C
   tx,
   today,
   via: 'SYSTEM',
-  actor: { id: userId, name, partyId: null, role: 'OPERATIONS' },
+  actor: { id: userId, name, partyId: null, role: 'OPERATIONS', seesSensitive: true },
 });
 
 export interface SeedParty {
@@ -82,11 +82,25 @@ export const addParty = async (
         line_of_authority: authority,
         status: 'ACTIVE',
         effective_from: dates.start,
+        renews_on: addDays(dates.end, -340 + index * 25),
         reference: `SAMPLE-${state}-${party.npn}`,
-        note: 'Sample filing. Nothing was sent to NIPR.',
+        note: 'Simulated. Nothing was sent to NIPR.',
       });
     }
   }
+  // The simulator starts out knowing what is on file, so the first sync changes nothing.
+  await tx.query(
+    `INSERT INTO simulated_registry (npn, record)
+     SELECT $2, jsonb_build_object('name', $3::text, 'regulatoryActions', '[]'::jsonb, 'appointments', '[]'::jsonb,
+       'licenses', jsonb_agg(jsonb_build_object('state', state, 'number', number, 'lineOfAuthority', line_of_authority,
+         'status', status, 'effectiveFrom', effective_from, 'expiresOn', expires_on)))
+     FROM license WHERE party_id = $1`,
+    [id, party.npn, party.name],
+  );
+  await tx.query(
+    "UPDATE party SET synced_at = now(), sync_source = 'NIPR simulator' WHERE id = $1",
+    [id],
+  );
   for (const course of party.courses ?? []) {
     await insert(tx, 'training_record', {
       party_id: id,

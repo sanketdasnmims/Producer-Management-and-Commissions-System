@@ -26,6 +26,12 @@ export interface Client {
     body?: object,
     headers?: Record<string, string>,
   ) => Promise<{ readonly status: number; readonly body: never }>;
+  /** For files and refusals: the status and the body as text. */
+  readonly raw: (
+    url: string,
+    headers?: Record<string, string>,
+  ) => Promise<{ readonly status: number; readonly text: string }>;
+  readonly put: <T = Record<string, unknown>>(url: string, body: object) => Promise<T>;
   /** Fails the test unless the call succeeds. */
   readonly post: <T = Record<string, unknown>>(url: string, body?: object) => Promise<T>;
 }
@@ -68,7 +74,7 @@ export const createWorld = async (model: LanguageModel | null = null): Promise<W
       });
       return { status: response.statusCode, body: response.json() as never };
     };
-    const succeed = async (method: 'GET' | 'POST', url: string, body?: object) => {
+    const succeed = async (method: 'GET' | 'POST' | 'PUT', url: string, body?: object) => {
       const response = await send(method, url, body);
       if (response.status !== 200) {
         throw new Error(`${method} ${url}: ${response.status} ${JSON.stringify(response.body)}`);
@@ -79,6 +85,11 @@ export const createWorld = async (model: LanguageModel | null = null): Promise<W
       send,
       get: (url) => succeed('GET', url),
       post: (url, body) => succeed('POST', url, body),
+      put: (url, body) => succeed('PUT', url, body),
+      raw: async (url, headers = {}) => {
+        const response = await app.inject({ method: 'GET', url, cookies, headers });
+        return { status: response.statusCode, text: response.rawPayload.toString('latin1') };
+      },
     };
   };
   return {

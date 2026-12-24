@@ -90,13 +90,14 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
       email: string;
       role: Role;
       party_id: string | null;
+      sees_sensitive: boolean;
       tenant_id: string;
       slug: string;
       tenant_name: string;
       brand_color: string;
       uses_sample_data: boolean;
     }>(
-      `SELECT u.id, u.name, u.email, u.role, u.party_id, t.id AS tenant_id, t.slug,
+      `SELECT u.id, u.name, u.email, u.role, u.party_id, u.sees_sensitive, t.id AS tenant_id, t.slug,
               t.name AS tenant_name, t.brand_color, t.uses_sample_data
        FROM session s JOIN app_user u ON u.id = s.user_id JOIN tenant t ON t.id = u.tenant_id
        WHERE s.token_hash = $1 AND s.expires_at > now()`,
@@ -110,6 +111,7 @@ export const findSession = async (db: Database, token: string): Promise<SignedIn
       name: row.name,
       role: row.role,
       partyId: row.party_id,
+      seesSensitive: row.sees_sensitive,
     },
     tenant: {
       id: row.tenant_id,

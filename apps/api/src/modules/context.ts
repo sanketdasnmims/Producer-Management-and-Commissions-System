@@ -7,6 +7,10 @@ export interface Actor {
   readonly name: string;
   readonly role: Role;
   readonly partyId: string | null;
+  /** May open W-9s, voided checks and background findings. Given person by person. */
+  readonly seesSensitive?: boolean;
+  /** Operations looking at the portal as a producer. They see less than the producer would. */
+  readonly previewing?: boolean;
 }
 
 /** Everything one use case needs: an open transaction for one carrier, who is asking, and the date. */
@@ -18,6 +22,8 @@ export interface Ctx {
 }
 
 export const isOperations = (ctx: Ctx): boolean => ctx.actor.role === 'OPERATIONS';
+export const seesSensitive = (ctx: Ctx): boolean =>
+  isOperations(ctx) && ctx.actor.seesSensitive === true;
 
 /** Writes history in the same transaction as the change, so neither exists without the other. */
 export const audit = async (

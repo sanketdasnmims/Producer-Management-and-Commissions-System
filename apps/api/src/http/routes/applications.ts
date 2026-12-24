@@ -2,7 +2,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readInsurance } from '../../ai/documents.js';
 import type { Ctx } from '../../modules/context.js';
-import { answerStep, startOnboarding, viewByToken } from '../../modules/onboarding.js';
+import {
+  answerStep,
+  attachCertificate,
+  readInvitation,
+  startOnboarding,
+  viewByToken,
+} from '../../modules/onboarding.js';
 import { loadParameters } from '../../modules/parameters.js';
 import { livePortal } from '../../modules/portal.js';
 import { notFound } from '../errors.js';
@@ -15,6 +21,7 @@ const application = z.object({
   email: z.email('Enter a full email address.'),
   states: z.array(state).min(1, 'Choose at least one state.').max(50),
   lines: z.array(productLine).min(1, 'Choose at least one product line.'),
+  invitation: z.string().min(20).max(100).optional(),
 });
 
 const answer = z.discriminatedUnion('step', [
@@ -83,6 +90,11 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
       };
     }),
   );
+  app.get('/api/public/:slug/invitation', limited, (request) =>
+    forCarrier(request, (ctx) =>
+      readInvitation(ctx, z.string().min(20).max(100).parse(request.headers['x-invitation'])),
+    ),
+  );
   app.post('/api/public/:slug/applications', limited, (request) => {
     const input = application.parse(request.body);
     return forCarrier(request, (ctx) => startOnboarding(ctx, services.ports, input));
@@ -101,7 +113,7 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
     async (request) => {
       const upload = document.parse(request.body);
       const minimumConfidence = await forCarrier(request, async (ctx) => {
-        await viewByToken(ctx, tokenOf(request));
+        await attachCertificate(ctx, services.ports, tokenOf(request), upload);
         return (await loadParameters(ctx)).ai_confidence_min;
       });
       return readInsurance(upload, {

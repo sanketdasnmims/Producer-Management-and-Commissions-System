@@ -73,8 +73,10 @@ describe('onboarding (ONB)', () => {
     const decision = { kind: 'BACKGROUND', clear: true, reason: 'Older than ten years' };
     const sam = await world.as(people.sam);
     expect((await sam.send('POST', `/api/producers/${id}/checks`, decision)).status).toBe(403);
-    const officer = await world.as(people.second);
-    await officer.post(`/api/producers/${id}/checks`, decision);
+    // Alex works in operations too, but was not given access to sensitive records (ONB-17).
+    const alex = await world.as(people.second);
+    expect((await alex.send('POST', `/api/producers/${id}/checks`, decision)).status).toBe(403);
+    await admin.post(`/api/producers/${id}/checks`, decision);
     const [review] = (
       await admin.get<{ type: string; subjectId: string; title: string }[]>('/api/work-items')
     ).filter((item) => item.title === 'Approve Test 70000017');
@@ -85,13 +87,12 @@ describe('onboarding (ONB)', () => {
   it('holds a regulatory action until compliance decides, even when screening is clear', async () => {
     const view = await finish(await apply('70000028'));
     expect(view.steps.find((step) => step.key === 'checks')?.state).toBe('WAITING');
-    const officer = await world.as(people.second);
-    await officer.post(`/api/producers/${await partyFor('70000028')}/checks`, {
+    const admin = await world.as(people.operations);
+    await admin.post(`/api/producers/${await partyFor('70000028')}/checks`, {
       kind: 'BACKGROUND',
       clear: false,
       reason: 'Open regulatory matter',
     });
-    const admin = await world.as(people.operations);
     const open = await admin.get<{ npn: string }[]>('/api/onboarding');
     expect(open.map((item) => item.npn)).not.toContain('70000028');
   });

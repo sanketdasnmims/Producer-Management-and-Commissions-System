@@ -14,6 +14,8 @@ import { startPage } from './start-page.js';
 import type { Services } from './route.js';
 import { applicationRoutes } from './routes/applications.js';
 import { commissionRoutes } from './routes/commissions.js';
+import { dataRoutes } from './routes/data.js';
+import { recordRoutes } from './routes/records.js';
 import { configurationRoutes } from './routes/configuration.js';
 import { portalRoutes } from './routes/portal.js';
 import { meRoutes } from './routes/me.js';
@@ -115,6 +117,8 @@ export const createServer = async (
   producerRoutes(app, services);
   commissionRoutes(app, services);
   configurationRoutes(app, services);
+  recordRoutes(app, services);
+  dataRoutes(app, services);
 
   const built = APPS.filter((item) => existsSync(item.files));
   for (const [index, item] of built.entries()) {

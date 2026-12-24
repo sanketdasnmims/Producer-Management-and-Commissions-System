@@ -86,11 +86,11 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     for: 'OPERATIONS',
     params: byId,
     body: z.object({ forCause: z.boolean(), reason }),
-    handle: (ctx, { params, body }) => terminateAppointment(ctx, params.id, body),
+    handle: (ctx, { params, body }) => terminateAppointment(ctx, services.ports, params.id, body),
   });
 
   route('GET', '/api/onboarding/funnel', { for: 'OPERATIONS', handle: onboardingFunnel });
-  route('GET', '/api/onboarding', { for: 'OPERATIONS', handle: listCases });
+  route('GET', '/api/onboarding', { for: 'OPERATIONS', handle: (ctx) => listCases(ctx) });
   route('POST', '/api/onboarding/:id/approve', {
     for: 'OPERATIONS',
     params: byId,

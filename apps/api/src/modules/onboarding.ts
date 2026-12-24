@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { ProductLine } from '@pmc/domain';
-import { conflict, invalid, notFound } from '../http/errors.js';
-import type { Ports } from '../ports/registry.js';
+import { type ProductLine, addDays, formatDate } from '@pmc/domain';
+import { AppError, conflict, forbidden, invalid, notFound } from '../http/errors.js';
+import type { Ports, RegistryRecord } from '../ports/registry.js';
 import { clearanceMap } from './clearance.js';
-import { type Ctx, audit } from './context.js';
+import { type Ctx, audit, seesSensitive } from './context.js';
+import { addDocument } from './documents.js';
+import { sendMessage } from './messages.js';
 import { requestAppointment } from './appointments.js';
 import { loadParameters } from './parameters.js';
 import { checkAnswer, livePortal } from './portal.js';
@@ -25,7 +27,19 @@ export interface OnboardingStep {
 
 export interface OnboardingView {
   readonly id: string;
+  readonly partyId: string;
   readonly status: string;
+  readonly source: 'LINK' | 'INVITATION';
+  readonly ownerId: string | null;
+  readonly owner: string | null;
+  readonly startedAt: string;
+  readonly submittedAt: string | null;
+  readonly decidedAt: string | null;
+  readonly decisionReason: string | null;
+  readonly daysOpen: number;
+  /** Who has the ball, and the one thing they should do next. */
+  readonly waitingOn: 'PRODUCER' | 'CARRIER' | 'NO_ONE';
+  readonly nextAction: string;
   readonly name: string;
   readonly npn: string;
   readonly states: string[];
@@ -41,11 +55,22 @@ interface CaseRow {
   requested_lines: ProductLine[];
   consent_at: string | null;
   signed_at: string | null;
+  source: 'LINK' | 'INVITATION';
+  owner_id: string | null;
+  owner: string | null;
+  started: string;
+  submitted: string | null;
+  decided: string | null;
+  decision_reason: string | null;
+  days: number;
   name: string;
   npn: string;
 }
 
-const CASE = `SELECT c.*, p.name, p.npn FROM onboarding_case c JOIN party p ON p.id = c.party_id`;
+const CASE = `SELECT c.*, p.name, p.npn, u.name AS owner, c.created_at::text AS started,
+    c.submitted_at::text AS submitted, c.decided_at::text AS decided,
+    floor(extract(epoch FROM coalesce(c.decided_at, now()) - c.created_at) / 86400)::int AS days
+  FROM onboarding_case c JOIN party p ON p.id = c.party_id LEFT JOIN app_user u ON u.id = c.owner_id`;
 
 /** ONB-1 to ONB-3: the NPN fills the profile, and a known NPN joins the existing record. */
 export const startOnboarding = async (
@@ -57,9 +82,12 @@ export const startOnboarding = async (
     readonly email: string;
     readonly states: readonly string[];
     readonly lines: readonly ProductLine[];
+    /** The secret from an invitation, when the producer was invited. */
+    readonly invitation?: string | undefined;
   },
 ): Promise<{ readonly id: string; readonly token: string }> => {
   const { tx } = ctx;
+  const invitation = input.invitation ? await openInvitation(ctx, input.invitation) : null;
   const [known] = await tx.query<{ id: string }>('SELECT id FROM party WHERE npn = $1', [
     input.npn,
   ]);
@@ -80,7 +108,25 @@ export const startOnboarding = async (
       );
   if (!party) throw new Error('The producer record was not created');
 
-  const record = await ports.registry.find(input.npn);
+  let record: RegistryRecord | null = null;
+  try {
+    record = await ports.registry.find(input.npn, tx);
+  } catch {
+    // The applicant can carry on. Operations sees that the lookup must be repeated.
+    await openWorkItem(ctx, {
+      type: 'SYNC_FAILED',
+      title: `License lookup failed: ${input.name}`,
+      detail: 'Refresh the licenses on the producer page.',
+      subject: ['party', party.id],
+      blocksProducer: true,
+    });
+  }
+  if (record) {
+    await tx.query('UPDATE party SET synced_at = now(), sync_source = $2 WHERE id = $1', [
+      party.id,
+      ports.registry.source,
+    ]);
+  }
   for (const license of record?.licenses ?? []) {
     await tx.query(
       `INSERT INTO license (party_id, state, number, line_of_authority, status, effective_from, expires_on)
@@ -100,11 +146,14 @@ export const startOnboarding = async (
   }
   const token = randomBytes(24).toString('base64url');
   const [created] = await tx.query<{ id: string }>(
-    `INSERT INTO onboarding_case (access_hash, party_id, status, requested_states, requested_lines)
-     VALUES ($1, $2, 'IN_PROGRESS', $3, $4) RETURNING id`,
-    [hash(token), party.id, input.states, input.lines],
+    `INSERT INTO onboarding_case (access_hash, party_id, status, requested_states, requested_lines, source)
+     VALUES ($1, $2, 'IN_PROGRESS', $3, $4, $5) RETURNING id`,
+    [hash(token), party.id, input.states, input.lines, invitation ? 'INVITATION' : 'LINK'],
   );
   if (!created) throw new Error('The case was not created');
+  if (invitation) {
+    await tx.query('UPDATE invitation SET case_id = $2 WHERE id = $1', [invitation.id, created.id]);
+  }
   await audit(ctx, {
     action: 'ONBOARDING_STARTED',
     subject: ['party', party.id],
@@ -241,14 +290,41 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     });
 };
 
-const toView = async (ctx: Ctx, row: CaseRow): Promise<OnboardingView> => ({
+const CLOSED = new Set(['APPROVED', 'DECLINED']);
+
+const nextFor = (
+  row: CaseRow,
+  steps: readonly OnboardingStep[],
+): Pick<OnboardingView, 'waitingOn' | 'nextAction'> => {
+  if (row.status === 'APPROVED') return { waitingOn: 'NO_ONE', nextAction: 'Nothing. Approved.' };
+  if (row.status === 'DECLINED') return { waitingOn: 'NO_ONE', nextAction: 'Nothing. Closed.' };
+  const theirs = steps.find((step) => step.state === 'TODO' && step.who === 'PRODUCER');
+  if (theirs) return { waitingOn: 'PRODUCER', nextAction: theirs.label };
+  const ours = steps.find((step) => step.state !== 'DONE');
+  return { waitingOn: 'CARRIER', nextAction: ours ? ours.label : 'Approve the application' };
+};
+
+const toView = async (ctx: Ctx, row: CaseRow): Promise<OnboardingView> => {
+  const steps = await buildSteps(ctx, row);
+  return { ...describe(row), ...nextFor(row, steps), steps };
+};
+
+const describe = (row: CaseRow): Omit<OnboardingView, 'steps' | 'waitingOn' | 'nextAction'> => ({
   id: row.id,
+  partyId: row.party_id,
+  source: row.source,
+  ownerId: row.owner_id,
+  owner: row.owner,
+  startedAt: row.started,
+  submittedAt: row.submitted,
+  decidedAt: row.decided,
+  decisionReason: row.decision_reason,
+  daysOpen: row.days,
   status: row.status,
   name: row.name,
   npn: row.npn,
   states: row.requested_states,
   lines: row.requested_lines,
-  steps: await buildSteps(ctx, row),
 });
 
 const byToken = async (ctx: Ctx, token: string): Promise<CaseRow> => {
@@ -260,13 +336,256 @@ const byToken = async (ctx: Ctx, token: string): Promise<CaseRow> => {
 export const viewByToken = async (ctx: Ctx, token: string): Promise<OnboardingView> =>
   toView(ctx, await byToken(ctx, token));
 
-export const listCases = async (ctx: Ctx): Promise<OnboardingView[]> => {
+/** Open applications first, then the latest closed ones. */
+export const listCases = async (ctx: Ctx, all = false): Promise<OnboardingView[]> => {
   const rows = await ctx.tx.query<CaseRow>(
-    `${CASE} WHERE c.status NOT IN ('APPROVED', 'DECLINED') ORDER BY c.created_at`,
+    `${CASE} WHERE $1 OR c.status NOT IN ('APPROVED', 'DECLINED')
+     ORDER BY (c.status IN ('APPROVED', 'DECLINED')), c.created_at DESC LIMIT 300`,
+    [all],
   );
   const views: OnboardingView[] = [];
-  for (const row of rows) views.push(await toView(ctx, row));
+  for (const row of rows) {
+    // A closed application is history, so today's rules are not run against it.
+    views.push(
+      CLOSED.has(row.status)
+        ? { ...describe(row), ...nextFor(row, []), steps: [] }
+        : await toView(ctx, row),
+    );
+  }
   return views;
+};
+
+const caseById = async (ctx: Ctx, id: string): Promise<CaseRow> => {
+  const [row] = await ctx.tx.query<CaseRow>(`${CASE} WHERE c.id = $1`, [id]);
+  if (!row) throw notFound('That application');
+  return row;
+};
+
+export interface Stage {
+  readonly key: string;
+  readonly label: string;
+  readonly at: string | null;
+  readonly state: 'DONE' | 'CURRENT' | 'AHEAD';
+}
+
+export interface CaseDetail extends OnboardingView {
+  readonly stages: Stage[];
+  readonly answers: { readonly question: string; readonly answer: string }[];
+}
+
+/** ONB-15: one application, with where it stands and when each stage was reached. */
+export const getCase = async (ctx: Ctx, id: string): Promise<CaseDetail> => {
+  const row = await caseById(ctx, id);
+  const view = await toView(ctx, row);
+  const [dates] = await ctx.tx.query<{
+    invited: string | null;
+    synced: string | null;
+    checks: string | null;
+  }>(
+    `SELECT (SELECT invited_at::text FROM invitation WHERE case_id = $1) AS invited,
+            (SELECT synced_at::text FROM party WHERE id = $2) AS synced,
+            (SELECT CASE WHEN count(*) FILTER (WHERE result = 'CLEAR') = 2 THEN max(updated_at)::text END
+             FROM credential_check WHERE party_id = $2 AND kind IN ('BACKGROUND', 'SANCTIONS')) AS checks`,
+    [id, row.party_id],
+  );
+  const done: (readonly [key: string, label: string, at: string | null])[] = [
+    ...(row.source === 'INVITATION'
+      ? [['invited', 'Invited', dates?.invited ?? null] as const]
+      : []),
+    ['started', 'Started', row.started],
+    ['licenses', 'License lookup', dates?.synced ? row.started : null],
+    ['submitted', 'Producer steps', row.submitted],
+    [
+      'checks',
+      'Background check',
+      row.status === 'APPROVED' ? (dates?.checks ?? row.decided) : (dates?.checks ?? null),
+    ],
+    ['decided', row.status === 'DECLINED' ? 'Closed' : 'Approval', row.decided],
+    ['active', 'Active', row.status === 'APPROVED' ? row.decided : null],
+  ];
+  const current = CLOSED.has(row.status) ? -1 : done.findIndex(([, , at]) => at === null);
+  return {
+    ...view,
+    stages: done.map(([key, label, at], index) => ({
+      key,
+      label,
+      at,
+      state: at ? 'DONE' : index === current ? 'CURRENT' : 'AHEAD',
+    })),
+    answers: await ctx.tx.query(
+      'SELECT question, answer FROM onboarding_answer WHERE case_id = $1 ORDER BY question',
+      [id],
+    ),
+  };
+};
+
+export const assignCase = async (ctx: Ctx, id: string, ownerId: string): Promise<void> => {
+  const row = await caseById(ctx, id);
+  const [owner] = await ctx.tx.query<{ name: string }>(
+    "SELECT name FROM app_user WHERE id = $1 AND role = 'OPERATIONS'",
+    [ownerId],
+  );
+  if (!owner) throw notFound('That person');
+  await ctx.tx.query('UPDATE onboarding_case SET owner_id = $2 WHERE id = $1', [id, ownerId]);
+  await audit(ctx, {
+    action: 'APPLICATION_ASSIGNED',
+    subject: ['party', row.party_id],
+    summary: `Application given to ${owner.name}`,
+    before: { owner: row.owner },
+    after: { owner: owner.name },
+  });
+};
+
+/** Closes an open application and tells the producer why. They can apply again later. */
+export const closeCase = async (
+  ctx: Ctx,
+  ports: Ports,
+  id: string,
+  reason: string,
+): Promise<void> => {
+  const row = await caseById(ctx, id);
+  if (CLOSED.has(row.status)) throw conflict('This application is already closed.');
+  await ctx.tx.query(
+    `UPDATE onboarding_case SET status = 'DECLINED', decided_at = now(), updated_at = now(),
+       decision_reason = $2 WHERE id = $1`,
+    [id, reason],
+  );
+  await closeWorkItem(ctx, 'ONBOARDING_REVIEW', id, 'Closed');
+  await audit(ctx, {
+    action: 'ONBOARDING_CLOSED',
+    subject: ['party', row.party_id],
+    summary: `Application closed: ${reason}`,
+    before: { status: row.status },
+    after: { status: 'DECLINED' },
+  });
+  await sendMessage(ctx, ports, {
+    partyId: row.party_id,
+    subject: 'Your application was closed',
+    body: reason,
+  });
+};
+
+const INVITATION_DAYS = 30;
+
+export interface Invitation {
+  readonly id: string;
+  readonly email: string;
+  readonly name: string;
+  readonly invitedBy: string;
+  readonly invitedAt: string;
+  readonly expiresOn: string;
+  readonly caseId: string | null;
+  readonly state: 'WAITING' | 'STARTED' | 'EXPIRED' | 'WITHDRAWN';
+}
+
+export const listInvitations = (ctx: Ctx): Promise<Invitation[]> =>
+  ctx.tx.query<Invitation>(
+    `SELECT id, email, name, invited_by AS "invitedBy", invited_at::text AS "invitedAt",
+            expires_on AS "expiresOn", case_id AS "caseId",
+            CASE WHEN withdrawn_at IS NOT NULL THEN 'WITHDRAWN' WHEN case_id IS NOT NULL THEN 'STARTED'
+                 WHEN expires_on < $1 THEN 'EXPIRED' ELSE 'WAITING' END AS state
+     FROM invitation ORDER BY invited_at DESC LIMIT 200`,
+    [ctx.today],
+  );
+
+const openInvitation = async (
+  ctx: Ctx,
+  token: string,
+): Promise<{ id: string; email: string; name: string }> => {
+  const [row] = await ctx.tx.query<{ id: string; email: string; name: string }>(
+    `SELECT id, email, name FROM invitation WHERE token_hash = $1 AND case_id IS NULL
+       AND withdrawn_at IS NULL AND expires_on >= $2 FOR UPDATE`,
+    [hash(token), ctx.today],
+  );
+  if (!row) throw conflict('This invitation has been used or has ended. Ask for a new one.');
+  return row;
+};
+export const readInvitation = async (ctx: Ctx, token: string) => {
+  const { email, name } = await openInvitation(ctx, token);
+  return { email, name };
+};
+
+/** ONB-1: a link that only works once. The secret is shown now and never stored. */
+export const invite = async (
+  ctx: Ctx,
+  ports: Ports,
+  person: { readonly email: string; readonly name: string },
+): Promise<{ readonly path: string }> => {
+  const email = person.email.toLowerCase();
+  const [open] = await ctx.tx.query(
+    `SELECT 1 FROM invitation WHERE lower(email) = $1 AND case_id IS NULL AND withdrawn_at IS NULL
+       AND expires_on >= $2`,
+    [email, ctx.today],
+  );
+  if (open) throw conflict(`${email} already has an open invitation.`);
+  const [tenant] = await ctx.tx.query<{ slug: string; name: string }>(
+    'SELECT slug, name FROM tenant',
+  );
+  const token = randomBytes(24).toString('base64url');
+  const [row] = await ctx.tx.query<{ id: string }>(
+    `INSERT INTO invitation (email, name, token_hash, invited_by, expires_on)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [email, person.name, hash(token), ctx.actor.name, addDays(ctx.today, INVITATION_DAYS)],
+  );
+  // The secret sits after the #, so it never reaches a server log or another site.
+  const path = `/portal/apply/${tenant?.slug ?? ''}#invite=${token}`;
+  await sendMessage(ctx, ports, {
+    partyId: null,
+    to: email,
+    subject: `${tenant?.name ?? ''} invites you to apply`,
+    body: `Open your link within ${INVITATION_DAYS} days to start.`,
+  });
+  await audit(ctx, {
+    action: 'INVITED',
+    subject: ['invitation', row?.id ?? ''],
+    summary: `Invited ${email}`,
+  });
+  return { path };
+};
+
+export interface InvitedRow {
+  readonly line: number;
+  readonly email: string;
+  readonly path: string | null;
+  readonly problem: string | null;
+}
+
+/** Many at once from a file. A bad row is listed with its reason and stops no other row. */
+export const inviteMany = async (
+  ctx: Ctx,
+  ports: Ports,
+  rows: readonly { readonly line: number; readonly row: Readonly<Record<string, string>> }[],
+): Promise<InvitedRow[]> => {
+  const results: InvitedRow[] = [];
+  for (const { line, row } of rows) {
+    const email = row.email ?? '';
+    const base = { line, email, path: null };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      results.push({ ...base, problem: 'That is not a full email address.' });
+      continue;
+    }
+    try {
+      const { path } = await invite(ctx, ports, { email, name: row.name ?? '' });
+      results.push({ line, email, path, problem: null });
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      results.push({ ...base, problem: error.message });
+    }
+  }
+  return results;
+};
+
+export const withdrawInvitation = async (ctx: Ctx, id: string): Promise<void> => {
+  const [row] = await ctx.tx.query<{ email: string }>(
+    'UPDATE invitation SET withdrawn_at = now() WHERE id = $1 AND case_id IS NULL AND withdrawn_at IS NULL RETURNING email',
+    [id],
+  );
+  if (!row) throw notFound('An open invitation');
+  await audit(ctx, {
+    action: 'INVITATION_WITHDRAWN',
+    subject: ['invitation', id],
+    summary: `Withdrew the invitation to ${row.email}`,
+  });
 };
 
 export type OnboardingAnswer =
@@ -372,6 +691,14 @@ export const answerStep = async (
         'UPDATE onboarding_case SET signed_name = $2, signed_at = now() WHERE id = $1',
         [row.id, answer.signedName],
       );
+      await addDocument(ctx, ports, {
+        partyId: row.party_id,
+        kind: 'SIGNED_CONTRACT',
+        name: `Producer contract, ${row.name}.txt`,
+        mediaType: 'text/plain',
+        contents: Buffer.from(contractText(row, answer.signedName, ctx.today)),
+        accepted: true,
+      });
       break;
   }
   await audit(ctx, {
@@ -383,6 +710,39 @@ export const answerStep = async (
   return toView(ctx, await byToken(ctx, token));
 };
 
+/** Keeps the certificate an applicant uploads, so staff can check it against what they confirm. */
+export const attachCertificate = async (
+  ctx: Ctx,
+  ports: Ports,
+  token: string,
+  file: { readonly name: string; readonly mediaType: string; readonly base64: string },
+): Promise<void> => {
+  const row = await byToken(ctx, token);
+  if (row.status !== 'IN_PROGRESS') throw conflict('This application is with the carrier now.');
+  await addDocument(ctx, ports, {
+    partyId: row.party_id,
+    kind: 'INSURANCE',
+    name: file.name,
+    mediaType: file.mediaType,
+    contents: Buffer.from(file.base64, 'base64'),
+  });
+};
+
+/** The record of what was signed. The wording is a sample until counsel supplies the real one. */
+const contractText = (row: CaseRow, signedName: string, today: string): string =>
+  [
+    'PRODUCER CONTRACT (SAMPLE WORDING)',
+    '',
+    `Producer: ${row.name}, NPN ${row.npn}`,
+    `States: ${row.requested_states.join(', ')}`,
+    `Product lines: ${row.requested_lines.join(', ')}`,
+    '',
+    'The producer may sell only where cleared. Commission follows the published schedule.',
+    'Commission on policies that end early may be taken back.',
+    '',
+    `Signed electronically by ${signedName} on ${formatDate(today)}.`,
+  ].join('\n');
+
 /** Moves a finished case to approval, or approves it when the carrier allows clean cases through. */
 export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Promise<void> => {
   const [row] = await ctx.tx.query<CaseRow>(
@@ -391,6 +751,12 @@ export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Prom
   );
   if (!row) return;
   const steps = await buildSteps(ctx, row);
+  if (!steps.some((step) => step.who === 'PRODUCER' && step.state === 'TODO')) {
+    await ctx.tx.query(
+      'UPDATE onboarding_case SET submitted_at = coalesce(submitted_at, now()) WHERE id = $1',
+      [row.id],
+    );
+  }
   if (steps.some((step) => step.state !== 'DONE')) return;
   const [finding] = await ctx.tx.query(
     `SELECT 1 FROM work_item WHERE subject_id = $1 AND type = 'COMPLIANCE_REVIEW'`,
@@ -417,6 +783,7 @@ export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<v
   const { tx } = ctx;
   const [row] = await tx.query<CaseRow>(`${CASE} WHERE c.id = $1 FOR UPDATE OF c`, [id]);
   if (!row) throw notFound('That application');
+  if (CLOSED.has(row.status)) throw conflict('This application is already closed.');
   const steps = await buildSteps(ctx, row);
   const open = steps.filter((step) => step.state !== 'DONE');
   if (open.length > 0) {
@@ -433,7 +800,7 @@ export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<v
   }
   await tx.query("UPDATE party SET status = 'ACTIVE' WHERE id = $1", [row.party_id]);
   await tx.query(
-    "UPDATE onboarding_case SET status = 'APPROVED', updated_at = now() WHERE id = $1",
+    "UPDATE onboarding_case SET status = 'APPROVED', updated_at = now(), submitted_at = coalesce(submitted_at, now()), decided_at = now() WHERE id = $1",
     [id],
   );
   await closeWorkItem(ctx, 'ONBOARDING_REVIEW', id, 'Approved');
@@ -488,6 +855,9 @@ export const decideCheck = async (
     readonly reason: string;
   },
 ): Promise<void> => {
+  if (!seesSensitive(ctx)) {
+    throw forbidden('Only someone with access to sensitive records decides a finding.');
+  }
   const [row] = await ctx.tx.query(
     `UPDATE credential_check SET result = $3, detail = $4, decided_by = $5, updated_at = now()
      WHERE party_id = $1 AND kind = $2 AND result = 'REVIEW' RETURNING id`,
@@ -509,7 +879,8 @@ export const decideCheck = async (
   });
   if (!decision.clear) {
     await ctx.tx.query(
-      `UPDATE onboarding_case SET status = 'DECLINED', updated_at = now()
+      `UPDATE onboarding_case SET status = 'DECLINED', updated_at = now(), decided_at = now(),
+         decision_reason = 'Not cleared'
        WHERE party_id = $1 AND status NOT IN ('APPROVED', 'DECLINED')`,
       [partyId],
     );

@@ -31,8 +31,8 @@ await db.system(async (tx) => {
     [slug, name],
   );
   await tx.query(
-    `INSERT INTO app_user (tenant_id, email, name, role, password_hash)
-     VALUES ($1, lower($2), $3, 'OPERATIONS', $4)`,
+    `INSERT INTO app_user (tenant_id, email, name, role, password_hash, sees_sensitive)
+     VALUES ($1, lower($2), $3, 'OPERATIONS', $4, true)`,
     [tenant?.id, email, admin, await hashPassword(password)],
   );
 });

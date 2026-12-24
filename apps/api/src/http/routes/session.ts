@@ -60,6 +60,7 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
       partyId: actor.partyId,
       role: actor.role,
       roleLabel: ROLES[actor.role],
+      seesSensitive: actor.seesSensitive === true,
       tenant: {
         name: tenant.name,
         slug: tenant.slug,

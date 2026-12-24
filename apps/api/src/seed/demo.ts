@@ -5,7 +5,9 @@ import { postAdjustment } from '../modules/commissions.js';
 import type { Ctx } from '../modules/context.js';
 import { raiseDispute } from '../modules/disputes.js';
 import { hashPassword } from '../modules/identity.js';
-import { answerStep, startOnboarding } from '../modules/onboarding.js';
+import { addDocument } from '../modules/documents.js';
+import { addNote } from '../modules/messages.js';
+import { answerStep, invite, startOnboarding } from '../modules/onboarding.js';
 import type { Role } from '../modules/permissions.js';
 import { type Frequency, approveRun, payRun, prepareRun } from '../modules/runs.js';
 import { recordEvent, recordPolicy } from '../modules/sales.js';
@@ -17,6 +19,7 @@ export interface DemoUser {
   readonly name: string;
   readonly role: Role;
   readonly party?: string;
+  readonly seesSensitive?: boolean;
 }
 
 interface DemoTenant {
@@ -31,7 +34,12 @@ const NORTHFIELD: DemoTenant = {
   name: 'Northfield Life & Casualty',
   brandColor: '#1d5fd0',
   users: [
-    { email: 'grace@northfield.example', name: 'Grace Kim', role: 'OPERATIONS' },
+    {
+      email: 'grace@northfield.example',
+      name: 'Grace Kim',
+      role: 'OPERATIONS',
+      seesSensitive: true,
+    },
     { email: 'alex@northfield.example', name: 'Alex Morgan', role: 'OPERATIONS' },
     { email: 'sam@northfield.example', name: 'Sam Rivera', role: 'PRODUCER', party: 'Sam Rivera' },
     {
@@ -54,7 +62,7 @@ const HARBOR: DemoTenant = {
   name: 'Harbor Group Benefits',
   brandColor: '#1f4e79',
   users: [
-    { email: 'ana@harbor.example', name: 'Ana Lopes', role: 'OPERATIONS' },
+    { email: 'ana@harbor.example', name: 'Ana Lopes', role: 'OPERATIONS', seesSensitive: true },
     { email: 'marcus@harbor.example', name: 'Marcus Reed', role: 'OPERATIONS' },
     {
       email: 'felicity@harbor.example',
@@ -177,6 +185,7 @@ const addUsers = async (
       email: user.email,
       name: user.name,
       role: user.role,
+      sees_sensitive: user.seesSensitive ?? false,
       party_id: (user.party && parties.get(user.party)) ?? null,
       // Nobody knows these. Demo sign-in works by choosing a person, and only in demo mode.
       password_hash: await hashPassword(randomBytes(24).toString('hex')),
@@ -265,15 +274,17 @@ const addNorthfieldSetup = async (tx: Tx, start: IsoDate, today: IsoDate): Promi
       chargeback_rule: rule,
     });
   }
-  for (const [state, rule, days] of [
-    ['TX', 'FIRST_BUSINESS', 30],
-    ['OH', 'FIRST_BUSINESS', 30],
-    ['FL', 'BEFORE_SALE', 45],
-    ['CO', 'NONE', 15],
+  // Made-up fees and hours, so the screens have something to show. They are not state rules.
+  for (const [state, rule, days, fee, renewal, hours] of [
+    ['TX', 'FIRST_BUSINESS', 30, 11, 11, 24],
+    ['OH', 'FIRST_BUSINESS', 30, 16, 21, 24],
+    ['FL', 'BEFORE_SALE', 45, 61, 61, 24],
+    ['CO', 'NONE', 15, null, null, null],
   ] as const) {
     await tx.query(
-      'INSERT INTO state_rule (state, appointment_rule, filing_days) VALUES ($1, $2, $3)',
-      [state, rule, days],
+      `INSERT INTO state_rule (state, appointment_rule, filing_days, appointment_fee, renewal_fee, education_hours)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [state, rule, days, fee, renewal, hours],
     );
   }
   await insert(tx, 'training_rule', { product_line: 'ANNUITY', course: ANNUITY_COURSE });
@@ -657,6 +668,7 @@ const seedNorthfield = (db: Database, ports: Ports, today: IsoDate): Promise<voi
       ]);
       await addDisputes(alex, parties);
       await addApplicants(alex, ports);
+      await addRecords(alex, ports, parties);
     },
     today,
   );
@@ -701,6 +713,8 @@ const addHistory = async (
       consent_at: applied,
       signed_at: applied,
       created_at: applied,
+      submitted_at: addDays(applied, days % 5),
+      decided_at: addDays(applied, (days % 7) + 1),
       updated_at: addDays(applied, (days % 7) + 1),
     });
     days += 1;
@@ -750,6 +764,98 @@ const addApplicants = async (ctx: Ctx, ports: Ports): Promise<void> => {
     `UPDATE onboarding_case c SET created_at = now() - interval '11 days'
      FROM party p WHERE p.id = c.party_id AND p.name = 'Casey Dunn'`,
   );
+};
+
+const paper = (title: string, lines: readonly string[]): Buffer =>
+  Buffer.from([title, '', 'Fictional. Made for the demo.', '', ...lines].join('\n'));
+
+/** Files, hours, notes and an invitation, so every tab of a producer has something on it. */
+const addRecords = async (
+  ctx: Ctx,
+  ports: Ports,
+  parties: ReadonlyMap<string, string>,
+): Promise<void> => {
+  const { tx, today } = ctx;
+  const idOf = (name: string): string => parties.get(name) ?? '';
+  for (const [name, id] of parties) {
+    await tx.query(
+      `UPDATE party SET phone = $2, address_line = $3, city = $4, postal_code = $5 WHERE id = $1`,
+      [
+        id,
+        `(555) 01${String(10 + (name.length % 90)).padStart(2, '0')}-${String(1000 + name.length * 37).slice(0, 4)}`,
+        `${100 + name.length * 7} Sample Street`,
+        { TX: 'Austin', OH: 'Columbus', FL: 'Tampa' }[
+          PEOPLE.find((person) => person.name === name)?.states[0] ?? 'OH'
+        ] ?? 'Columbus',
+        '00000',
+      ],
+    );
+    await insert(tx, 'payment_method', {
+      party_id: id,
+      bank_name: 'Sample Bank',
+      holder: name,
+      account_type: 'CHECKING',
+      account_last4: PEOPLE.find((person) => person.name === name)?.npn.slice(-4) ?? '0000',
+      token: `sim_${name.length}`,
+      added_by: 'Demo data',
+    });
+    if (name === 'Tom Becker') continue;
+    await addDocument(ctx, ports, {
+      partyId: id,
+      kind: 'W9',
+      name: `W-9 ${name}.txt`,
+      mediaType: 'text/plain',
+      contents: paper('FORM W-9 (SAMPLE)', [`Name: ${name}`, 'Taxpayer ID: not shown']),
+      accepted: true,
+    });
+    await addDocument(ctx, ports, {
+      partyId: id,
+      kind: 'SIGNED_CONTRACT',
+      name: `Producer contract ${name}.txt`,
+      mediaType: 'text/plain',
+      contents: paper('PRODUCER CONTRACT (SAMPLE)', [`Producer: ${name}`]),
+      accepted: true,
+    });
+  }
+  await addDocument(ctx, ports, {
+    partyId: idOf('Tom Becker'),
+    kind: 'W9',
+    name: 'W-9 Tom Becker.txt',
+    mediaType: 'text/plain',
+    contents: paper('FORM W-9 (SAMPLE)', ['Name: Tom Becker', 'Taxpayer ID: not shown']),
+  });
+  for (const [name, state, hours, months] of [
+    ['Sam Rivera', 'TX', 24, 4],
+    ['Sam Rivera', 'OH', 24, 5],
+    ['Sam Rivera', 'FL', 20, 3],
+    ['John Carter', 'TX', 14, 6],
+    ['John Carter', 'OH', 24, 6],
+    ['Maya Chen', 'FL', 24, 2],
+    ['Maya Chen', 'OH', 24, 2],
+    ['Priya Natarajan', 'TX', 12, 3],
+    ['Priya Natarajan', 'FL', 24, 3],
+  ] as const) {
+    await insert(tx, 'education_credit', {
+      party_id: idOf(name),
+      state,
+      course: 'Ethics and state law',
+      provider: 'Sample Learning',
+      hours,
+      completed_on: addMonths(today, -months),
+    });
+  }
+  // Two cover certificates end soon, so the expiry list and warnings have work to show.
+  for (const [name, days] of [
+    ['Tom Becker', 60],
+    ['Alder Benefits', 18],
+  ] as const) {
+    await tx.query(
+      "UPDATE credential_check SET expires_on = $2 WHERE party_id = $1 AND kind = 'INSURANCE'",
+      [idOf(name), addDays(today, days)],
+    );
+  }
+  await addNote(ctx, 'party', idOf('Sam Rivera'), 'Prefers a call before noon.');
+  await invite(ctx, ports, { email: 'taylor.quinn@example.com', name: 'Taylor Quinn' });
 };
 
 const seedHarbor = (db: Database, ports: Ports, today: IsoDate): Promise<void> => {

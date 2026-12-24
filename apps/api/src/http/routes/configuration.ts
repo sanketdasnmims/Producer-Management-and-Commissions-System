@@ -15,7 +15,8 @@ import {
   testChangeSet,
   undoChangeSet,
 } from '../../modules/configuration.js';
-import type { Ctx } from '../../modules/context.js';
+import { type Ctx, seesSensitive } from '../../modules/context.js';
+import { listPrograms } from '../../modules/incentives.js';
 import { PARAMETERS, loadParameters } from '../../modules/parameters.js';
 import { tryPlan } from '../../modules/what-if.js';
 import { loadPlans, loadRates } from '../../modules/terms.js';
@@ -31,8 +32,11 @@ const readConfiguration = async (ctx: Ctx) => {
     products: await ctx.tx.query(
       `SELECT code, name, product_line AS "productLine" FROM product ORDER BY product_line, name`,
     ),
+    programs: await listPrograms(ctx),
     stateRules: await ctx.tx.query(
-      `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays"
+      `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays",
+              appointment_fee::text AS "appointmentFee", renewal_fee::text AS "renewalFee",
+              education_hours AS "educationHours", education_months AS "educationMonths"
        FROM state_rule ORDER BY state`,
     ),
     trainingRules: await ctx.tx.query(
@@ -131,10 +135,11 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     query: z.object({ search: z.string().max(80).default('') }),
     handle: (ctx, { query }) =>
       ctx.tx.query(
-        `SELECT id::int, at::text, actor, via, action, summary FROM audit_event
+        `SELECT id::int, at::text, actor, via, action, summary, before, after FROM audit_event
          WHERE ($1 = '' OR summary ILIKE '%' || $1 || '%' OR actor ILIKE '%' || $1 || '%')
+           AND ($2 OR action NOT IN ('CHECK_DECIDED', 'REGULATORY_ACTION'))
          ORDER BY id DESC LIMIT 200`,
-        [query.search],
+        [query.search, seesSensitive(ctx)],
       ),
   });
 

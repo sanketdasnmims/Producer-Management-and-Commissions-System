@@ -16,3 +16,31 @@ export const document = z.object({
   mediaType: z.enum(['text/plain', 'text/csv', 'application/pdf']),
   base64: z.string().max(7_000_000, 'Use a file under 5 MB.'),
 });
+
+export const upload = z.object({
+  name: z.string().min(1).max(200),
+  mediaType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'text/plain', 'text/csv']),
+  base64: z.string().min(1, 'That file is empty.').max(7_000_000, 'Use a file under 5 MB.'),
+});
+export const contact = z.object({
+  email: z.email('Enter a full email address.'),
+  phone: z
+    .string()
+    .trim()
+    .max(30)
+    .regex(/^[\d\s()+.-]*$/, 'Use a phone number.')
+    .default(''),
+  addressLine: z.string().trim().max(120).default(''),
+  city: z.string().trim().max(60).default(''),
+  homeState: z.union([z.literal(''), state]).default(''),
+  postalCode: z.string().trim().max(12).default(''),
+  contactBy: z.enum(['EMAIL', 'TEXT', 'MAIL']).default('EMAIL'),
+});
+/** These numbers go to the payment provider only. Nothing here writes them to a log or a table. */
+export const bank = z.object({
+  bankName: z.string().trim().min(2, 'Enter the bank name.').max(80),
+  holder: z.string().trim().min(2, 'Enter the name on the account.').max(120),
+  accountType: z.enum(['CHECKING', 'SAVINGS']),
+  routing: z.string().regex(/^\d{9}$/, 'A routing number has 9 digits.'),
+  account: z.string().regex(/^\d{4,17}$/, 'An account number has 4 to 17 digits.'),
+});

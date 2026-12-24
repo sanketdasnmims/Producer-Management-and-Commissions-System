@@ -21,6 +21,24 @@ const line = z.enum(['PC', 'LIFE', 'ANNUITY', 'GROUP']);
 
 const band = z.object({ upTo: z.string().nullable(), ratePct: z.string() });
 
+/** Bonus levels, from the easiest to the hardest. Every condition in a level must be met. */
+export const incentiveLevels = z
+  .array(
+    z.object({
+      name: z.string().min(1).max(40),
+      bonusPct: z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a number like 2.5.'),
+      gates: z
+        .array(
+          z.object({
+            measure: z.enum(['PERSISTENCY_13', 'GROWTH', 'PREMIUM', 'POLICY_COUNT']),
+            atLeast: z.string().regex(/^\d+(\.\d+)?$/, 'Use a number.'),
+          }),
+        )
+        .min(1),
+    }),
+  )
+  .min(1);
+
 /**
  * Every setting that can change, as data. A person's edit and the agent's step are the same thing,
  * so both get the same validation, preview, history and undo (ADR-005).
@@ -58,6 +76,11 @@ export const changeSchema = z.discriminatedUnion('type', [
     state,
     appointmentRule: z.enum(['BEFORE_SALE', 'FIRST_BUSINESS', 'NONE']),
     filingDays: z.number().int().min(1).max(90).default(15),
+    // Left out, these stay as they are. Null means the carrier has not entered one.
+    appointmentFee: z.coerce.number().min(0).max(10_000).nullable().optional(),
+    renewalFee: z.coerce.number().min(0).max(10_000).nullable().optional(),
+    educationHours: z.number().int().min(0).max(200).nullable().optional(),
+    educationMonths: z.number().int().min(1).max(60).optional(),
   }),
   z.object({
     type: z.literal('SET_TRAINING_RULE'),
@@ -77,22 +100,7 @@ export const changeSchema = z.discriminatedUnion('type', [
     productLine: line.nullable().default(null),
     periodStart: date,
     periodEnd: date,
-    levels: z
-      .array(
-        z.object({
-          name: z.string().min(1).max(40),
-          bonusPct: z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a number like 2.5.'),
-          gates: z
-            .array(
-              z.object({
-                measure: z.enum(['PERSISTENCY_13', 'GROWTH', 'PREMIUM', 'POLICY_COUNT']),
-                atLeast: z.string().regex(/^\d+(\.\d+)?$/, 'Use a number.'),
-              }),
-            )
-            .min(1),
-        }),
-      )
-      .min(1),
+    levels: incentiveLevels,
   }),
   z.object({
     type: z.literal('MOVE_PRODUCER'),
@@ -173,7 +181,7 @@ export const describeChange = (change: Change): string => {
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':
-      return `${change.state} appointments: ${{ BEFORE_SALE: 'before the first sale', FIRST_BUSINESS: 'with the first sale', NONE: 'not required' }[change.appointmentRule]}, ${change.filingDays} days to file`;
+      return `${change.state} appointments: ${{ BEFORE_SALE: 'before the first sale', FIRST_BUSINESS: 'with the first sale', NONE: 'not required' }[change.appointmentRule]}, ${change.filingDays} days to file${extras(change)}`;
     case 'SET_TRAINING_RULE':
       return `${change.required ? 'Require' : 'Stop requiring'} ${change.course} for ${LINE_LABELS[change.productLine]} in ${change.state ?? 'all states'}`;
     case 'SET_PARAMETER':
@@ -190,6 +198,28 @@ export const describeChange = (change: Change): string => {
       return `Move ${change.partyName} under ${change.uplineName} from ${formatDate(change.effectiveFrom)}`;
   }
 };
+
+const extras = (change: Extract<Change, { type: 'SET_STATE_RULE' }>): string =>
+  [
+    change.appointmentFee === undefined
+      ? ''
+      : change.appointmentFee === null
+        ? 'no appointment fee entered'
+        : `$${change.appointmentFee} appointment fee`,
+    change.renewalFee === undefined
+      ? ''
+      : change.renewalFee === null
+        ? 'no renewal fee entered'
+        : `$${change.renewalFee} renewal fee`,
+    change.educationHours === undefined
+      ? ''
+      : change.educationHours
+        ? `${change.educationHours} education hours every ${change.educationMonths ?? 24} months`
+        : 'no education hours',
+  ]
+    .filter(Boolean)
+    .map((text) => `, ${text}`)
+    .join('');
 
 /** The first date the change can affect, or null when it changes no past pay. */
 export const affectsPayFrom = (change: Change): IsoDate | null =>
@@ -372,7 +402,16 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
         ctx,
         'state_rule',
         { state: change.state },
-        { appointment_rule: change.appointmentRule, filing_days: change.filingDays },
+        Object.fromEntries(
+          Object.entries({
+            appointment_rule: change.appointmentRule,
+            filing_days: change.filingDays,
+            appointment_fee: change.appointmentFee,
+            renewal_fee: change.renewalFee,
+            education_hours: change.educationHours,
+            education_months: change.educationMonths,
+          }).filter(([, value]) => value !== undefined),
+        ),
       );
     case 'SET_PARAMETER': {
       const expected = PARAMETERS[change.key].value;

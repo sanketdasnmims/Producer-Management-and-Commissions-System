@@ -10,6 +10,8 @@ const { values } = parseArgs({
     name: { type: 'string' },
     email: { type: 'string' },
     npn: { type: 'string' },
+    /** May open W-9s, voided checks and background findings. */
+    sensitive: { type: 'boolean', default: false },
   },
 });
 const { slug, name, email, npn } = values;
@@ -27,11 +29,19 @@ const config = loadConfig(process.env);
 const db = await connectFrom(config);
 const added = await db.system(async (tx) =>
   tx.query(
-    `INSERT INTO app_user (tenant_id, email, name, role, party_id, password_hash)
-     SELECT t.id, lower($2), $3, $4, p.id, $6 FROM tenant t
+    `INSERT INTO app_user (tenant_id, email, name, role, party_id, password_hash, sees_sensitive)
+     SELECT t.id, lower($2), $3, $4, p.id, $6, $7 FROM tenant t
      LEFT JOIN party p ON p.tenant_id = t.id AND p.npn = $5
      WHERE t.slug = $1 AND ($5::text IS NULL OR p.id IS NOT NULL) RETURNING id`,
-    [slug, email, name, npn ? 'PRODUCER' : 'OPERATIONS', npn ?? null, await hashPassword(password)],
+    [
+      slug,
+      email,
+      name,
+      npn ? 'PRODUCER' : 'OPERATIONS',
+      npn ?? null,
+      await hashPassword(password),
+      !npn && values.sensitive,
+    ],
   ),
 );
 await db.close();

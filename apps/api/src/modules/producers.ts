@@ -1,7 +1,8 @@
 import { type HierarchyLink, type IsoDate, addDays, isActiveOn } from '@pmc/domain';
 import { invalid, notFound } from '../http/errors.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
-import { type Ctx, audit, isOperations } from './context.js';
+import { type Ctx, audit, seesSensitive } from './context.js';
+import { type EducationStatus, educationFor } from './people.js';
 import { loadLinks } from './hierarchy.js';
 
 export interface ProducerSummary {
@@ -17,7 +18,7 @@ export interface ProducerSummary {
   readonly premium: string;
 }
 
-export const listProducers = (ctx: Ctx, search: string): Promise<ProducerSummary[]> =>
+export const listProducers = (ctx: Ctx, search: string, limit = 200): Promise<ProducerSummary[]> =>
   ctx.tx.query<ProducerSummary>(
     `SELECT p.id, p.name, p.kind, p.npn, p.channel, p.status,
             (SELECT c.level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $2
@@ -32,8 +33,8 @@ export const listProducers = (ctx: Ctx, search: string): Promise<ProducerSummary
              WHERE s.party_id = p.id AND y.status = 'IN_FORCE') AS premium
      FROM party p
      WHERE $1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.npn LIKE $1 || '%'
-     ORDER BY p.name LIMIT 200`,
-    [search, ctx.today],
+     ORDER BY p.name LIMIT $3`,
+    [search, ctx.today, limit],
   );
 
 export interface ProducerDetail {
@@ -46,6 +47,21 @@ export interface ProducerDetail {
   readonly status: string;
   readonly payFrequency: string;
   readonly bankLast4: string | null;
+  readonly phone: string | null;
+  readonly addressLine: string | null;
+  readonly city: string | null;
+  readonly homeState: string | null;
+  readonly postalCode: string | null;
+  readonly contactBy: string;
+  readonly bankChangedOn: IsoDate | null;
+  readonly payHold: string | null;
+  readonly syncedAt: string | null;
+  readonly syncSource: string | null;
+  readonly syncProblem: string | null;
+  readonly owed: string;
+  readonly since: IsoDate | null;
+  readonly education: EducationStatus[];
+  readonly courses: object[];
   readonly clearance: ClearanceCell[];
   readonly licenses: object[];
   readonly appointments: object[];
@@ -58,19 +74,30 @@ export interface ProducerDetail {
 
 export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail> => {
   const { tx } = ctx;
-  const [party] = await tx.query<{
-    id: string;
-    name: string;
-    kind: string;
-    npn: string | null;
-    email: string | null;
-    channel: string;
-    status: string;
-    payFrequency: string;
-    bankLast4: string | null;
-  }>(
+  const [party] = await tx.query<
+    Omit<
+      ProducerDetail,
+      | 'clearance'
+      | 'licenses'
+      | 'appointments'
+      | 'training'
+      | 'checks'
+      | 'contracts'
+      | 'uplines'
+      | 'timeline'
+      | 'education'
+      | 'courses'
+    >
+  >(
     `SELECT id, name, kind, npn, email, channel, status, pay_frequency AS "payFrequency",
-            bank_last4 AS "bankLast4" FROM party WHERE id = $1`,
+            bank_last4 AS "bankLast4", phone, address_line AS "addressLine", city, home_state AS "homeState",
+            postal_code AS "postalCode", contact_by AS "contactBy", bank_changed_on AS "bankChangedOn",
+            pay_hold_reason AS "payHold", synced_at::text AS "syncedAt", sync_source AS "syncSource",
+            sync_problem AS "syncProblem",
+            (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account
+             WHERE party_id = party.id)::text AS owed,
+            (SELECT min(effective_from) FROM contract WHERE party_id = party.id) AS since
+     FROM party WHERE id = $1`,
     [id],
   );
   if (!party) throw notFound('That producer');
@@ -93,7 +120,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
     ),
     appointments: await tx.query(
       `SELECT id, state, line_of_authority AS "lineOfAuthority", status,
-              effective_from AS "effectiveFrom", reference, note
+              effective_from AS "effectiveFrom", renews_on AS "renewsOn", reference, note
        FROM appointment WHERE party_id = $1 ORDER BY state`,
       [id],
     ),
@@ -107,13 +134,19 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
               CASE WHEN $2 OR kind = 'INSURANCE' THEN detail ELSE '' END AS detail,
               limit_amount AS "limit", expires_on AS "expiresOn"
        FROM credential_check WHERE party_id = $1 ORDER BY kind`,
-      // INB-2 and NFR-6: a producer sees that a check is under review, never the finding.
-      [id, isOperations(ctx)],
+      // INB-2 and NFR-6: without access to sensitive records, a person sees that a check is under review, never the finding.
+      [id, seesSensitive(ctx)],
     ),
     contracts: await tx.query(
       `SELECT id, level, advance_months AS "advanceMonths", recovery_pct AS "recoveryPct",
               effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
        FROM contract WHERE party_id = $1 ORDER BY effective_from DESC`,
+      [id],
+    ),
+    education: await educationFor(ctx, id),
+    courses: await tx.query(
+      `SELECT id, state, course, provider, hours::float AS hours, completed_on AS "completedOn"
+       FROM education_credit WHERE party_id = $1 ORDER BY completed_on DESC LIMIT 100`,
       [id],
     ),
     uplines: links.map((link: HierarchyLink) => ({
@@ -123,10 +156,10 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
       from: link.effectiveFrom,
     })),
     timeline: await tx.query(
-      `SELECT at, actor, via, action, summary FROM audit_event
-       WHERE subject_type = 'party' AND subject_id = $1 AND ($2 OR action <> 'CHECK_DECIDED')
-       ORDER BY id DESC LIMIT 30`,
-      [id, isOperations(ctx)],
+      `SELECT at::text, actor, via, action, summary, before, after FROM audit_event
+       WHERE subject_type = 'party' AND subject_id = $1 AND ($2 OR action NOT IN ('CHECK_DECIDED', 'REGULATORY_ACTION'))
+       ORDER BY id DESC LIMIT 100`,
+      [id, seesSensitive(ctx)],
     ),
   };
 };

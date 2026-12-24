@@ -37,7 +37,7 @@ export const listPrograms = (ctx: Ctx): Promise<Program[]> =>
  * Persistency follows one group of policies: those that had their 13th month within the last year.
  * Growth compares issued premium with the same days last year, so a part-year is fair.
  */
-const measure = async (
+export const measureOn = async (
   ctx: Ctx,
   program: Program,
   partyId: string,
@@ -95,7 +95,7 @@ export const standingFor = async (
   program: Program,
   party: { readonly id: string; readonly name: string },
 ): Promise<ProgramStanding> => {
-  const measures = await measure(ctx, program, party.id, ctx.today);
+  const measures = await measureOn(ctx, program, party.id, ctx.today);
   return {
     ...evaluateProgram(program.levels, measures),
     program,

@@ -483,14 +483,25 @@ export const listLines = (
     readonly runId?: string | undefined;
     /** Lines not yet in any run. */
     readonly open?: boolean | undefined;
+    readonly held?: boolean | undefined;
+    readonly limit?: number;
+    readonly oldestFirst?: boolean;
   },
 ): Promise<LineDetail[]> =>
   ctx.tx.query<LineDetail>(
     `${LINE} WHERE l.status <> 'CANCELLED'
        AND ($1::uuid IS NULL OR l.party_id = $1) AND ($2::uuid IS NULL OR l.policy_id = $2)
        AND ($3::uuid IS NULL OR l.run_id = $3) AND (NOT $4 OR l.run_id IS NULL)
-     ORDER BY l.seq DESC LIMIT 500`,
-    [filter.partyId ?? null, filter.policyId ?? null, filter.runId ?? null, filter.open ?? false],
+       AND (NOT $5 OR l.status = 'HELD')
+     ORDER BY l.seq ${filter.oldestFirst ? 'ASC' : 'DESC'} LIMIT $6`,
+    [
+      filter.partyId ?? null,
+      filter.policyId ?? null,
+      filter.runId ?? null,
+      filter.open ?? false,
+      filter.held ?? false,
+      filter.limit ?? 500,
+    ],
   );
 
 /** CHB-1 to CHB-3: takes back the unearned share from everyone paid on the policy. */
@@ -621,6 +632,12 @@ export const changeRecovery = async (
       await ctx.tx.query(
         'UPDATE advance_account SET written_off = written_off + $2 WHERE id = $1',
         [accountId, change.amount],
+      );
+      // The loan will not come back, so it leaves the receivable and becomes a cost (PAY-15).
+      await ctx.tx.query(
+        `INSERT INTO journal_entry (account, debit, credit, posted_on, memo) VALUES
+           ('Advances written off', $1, 0, $2, $3), ('Agent advances receivable', 0, $1, $2, $3)`,
+        [change.amount, ctx.today, `Write-off, ${account.policyNumber}, ${account.partyName}`],
       );
       break;
   }

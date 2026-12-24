@@ -1,6 +1,6 @@
 import { type IsoDate, addDays, formatDate } from '@pmc/domain';
 import { conflict, notFound } from '../http/errors.js';
-import { type Ctx, audit } from './context.js';
+import { type Ctx, audit, seesSensitive } from './context.js';
 
 export type WorkItemType =
   | 'ONBOARDING_REVIEW'
@@ -9,7 +9,11 @@ export type WorkItemType =
   | 'SUSPENSE'
   | 'APPOINTMENT'
   | 'DISPUTE'
-  | 'CREDENTIAL';
+  | 'CREDENTIAL'
+  | 'SYNC_FAILED'
+  | 'LICENSE_LOST'
+  | 'DOCUMENT'
+  | 'EVENT_CONFLICT';
 
 export interface WorkItem {
   readonly id: string;
@@ -106,7 +110,11 @@ export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
     id: row.id,
     type: row.type,
     title: row.title,
-    detail: row.detail,
+    // The finding itself is for people allowed to see sensitive records.
+    detail:
+      row.type === 'COMPLIANCE_REVIEW' && !seesSensitive(ctx)
+        ? 'Restricted. Someone with access to sensitive records decides this.'
+        : row.detail,
     subjectType: row.subject_type,
     subjectId: row.subject_id,
     amount: row.amount,
