@@ -9,7 +9,14 @@ const NOT_SENT = 'Simulated. Nothing was sent to NIPR.';
 
 /** What the simulator says about an NPN it has not been asked about before. */
 const newRecord = (npn: string, today: string): RegistryRecord => ({
-  name: '',
+  name: `Sample Producer ${npn.slice(-4)}`,
+  contact: {
+    phone: `(555) 010-${npn.slice(-4).padStart(4, '0')}`,
+    addressLine: `${Number(npn.slice(-3)) + 100} Sample Street`,
+    city: 'Columbus',
+    homeState: 'OH',
+    postalCode: '00000',
+  },
   licenses: ['TX', 'OH', 'FL'].flatMap((state, index) =>
     ['LIFE', 'HEALTH', 'PROPERTY_CASUALTY'].map((lineOfAuthority, line) => ({
       state,

@@ -82,6 +82,26 @@ export const API_DESCRIPTION = {
         responses: answers('Recorded.', { id: { type: 'string', format: 'uuid' } }),
       },
     },
+    '/api/v1/applications': {
+      post: {
+        summary: 'Report a new application, before the policy is issued',
+        description:
+          'Sends the appointment that waited for the first application in this state. Safe to repeat.',
+        requestBody: body({
+          type: 'object',
+          required: ['npn', 'state', 'productLine'],
+          properties: {
+            npn: { type: 'string', pattern: '^\\d{5,10}$' },
+            state: { type: 'string', pattern: '^[A-Z]{2}$' },
+            productLine: { type: 'string', enum: ['PC', 'LIFE', 'ANNUITY', 'GROUP'] },
+          },
+        }),
+        responses: answers('Received. The reason says what happened.', {
+          filed: { type: 'boolean' },
+          reason: { type: 'string' },
+        }),
+      },
+    },
     '/api/v1/events': {
       post: {
         summary: 'Record a premium event or the end of a policy',

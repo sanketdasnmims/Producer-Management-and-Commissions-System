@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type ReactNode, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router';
-import { ApplyPage } from './apply.js';
+import { ApplyPage } from './apply/page.js';
 import { EditorProvider } from './configuration/editor.js';
 import {
   AssistantPage,
@@ -59,8 +59,8 @@ const OperationsView = ({ groups }: { readonly groups: Parameters<typeof Frame>[
     name={useSession().tenant.name}
     place="Producer portal"
     views={[
-      { label: 'Configuration', to: '/configuration' },
-      { label: 'Production preview', to: '/production' },
+      { label: 'Set up', to: '/configuration' },
+      { label: 'View as producer', to: '/production' },
     ]}
     groups={groups}
     tools={
@@ -129,17 +129,20 @@ if (!root) throw new Error('The page has no root element.');
 createRoot(root).render(
   <App>
     {inFrame ? (
-      <PreviewFrame
-        source={query.get('source') === 'draft' ? 'draft' : 'live'}
-        application={query.has('application')}
-      />
+      <SessionGate app="portal">
+        {' '}
+        <PreviewFrame
+          source={query.get('source') === 'draft' ? 'draft' : 'live'}
+          application={query.has('application')}
+        />
+      </SessionGate>
     ) : (
       <Routes>
         <Route path="/apply/:slug" element={<ApplyPage />} />
         <Route
           path="*"
           element={
-            <SessionGate title="Producer portal">
+            <SessionGate app="portal">
               <Portal />
             </SessionGate>
           }

@@ -156,6 +156,11 @@ export const Tray = () => {
           >
             Test changes
           </button>
+        ) : set.needsSecond ? (
+          <span>
+            Someone else must put this live, because it changes pay.{' '}
+            <Link to={`/configuration/changes/${set.id}`}>Send them this page</Link>
+          </span>
         ) : (
           <button
             className="button main"

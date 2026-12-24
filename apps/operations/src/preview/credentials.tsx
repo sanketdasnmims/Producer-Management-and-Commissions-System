@@ -15,7 +15,7 @@ import {
   post,
   showDate,
   useAct,
-  words,
+  authorityName,
 } from '@pmc/ui';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -103,7 +103,7 @@ export const ExpiringPage = () => {
                         ? (DOCUMENT_NAMES[row.detail] ?? row.detail)
                         : row.kind === 'INSURANCE'
                           ? row.detail
-                          : words(row.detail),
+                          : authorityName(row.detail),
                   },
                   { name: 'Ends', show: (row) => showDate(row.expiresOn) },
                 ]}

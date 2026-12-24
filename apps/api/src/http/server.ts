@@ -10,7 +10,6 @@ import { ZodError } from 'zod';
 import type { Config } from '../config.js';
 import { findSession } from '../modules/identity.js';
 import { AppError } from './errors.js';
-import { startPage } from './start-page.js';
 import type { Services } from './route.js';
 import { applicationRoutes } from './routes/applications.js';
 import { commissionRoutes } from './routes/commissions.js';
@@ -112,7 +111,7 @@ export const createServer = async (
     return { ok: true };
   });
   sessionRoutes(app, services, config);
-  applicationRoutes(app, services);
+  applicationRoutes(app, services, config.NODE_ENV === 'test' ? 100_000 : 60);
   meRoutes(app, services);
   portalRoutes(app, services);
   producerRoutes(app, services);
@@ -129,10 +128,9 @@ export const createServer = async (
       decorateReply: index === 0,
     });
   }
-  app.get('/', async (_request, reply) =>
-    reply
-      .type('text/html')
-      .send(startPage(services.demo ? 'Demo data. Everyone in it is fictional.' : '')),
+  // One sign-in page for both apps. It lives in the portal and sends people where they choose.
+  app.get('/', async (request, reply) =>
+    reply.redirect(`/portal/${new URL(request.url, 'http://app').search}`),
   );
   app.setNotFoundHandler((request, reply) => {
     // Each app handles its own paths, so a refresh on any page works.

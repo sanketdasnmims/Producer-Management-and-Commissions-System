@@ -48,3 +48,158 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* Organization chart */
+.org-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.org-page.with-chosen {
+  grid-template-columns: minmax(0, 1fr) 17rem;
+}
+.org-chosen {
+  position: sticky;
+  top: calc(var(--bar) + 1rem);
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+}
+.org {
+  overflow: auto;
+  max-height: calc(100dvh - var(--bar) - 15rem);
+  min-height: 18rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+}
+.org-tree,
+.org-tree ul {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+.org-tree {
+  gap: 2.5rem;
+}
+.org-tree ul:not(.org-stack) {
+  position: relative;
+  padding-top: 1.75rem;
+}
+.org-tree li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+}
+/* A line down from each upline, across its team, and down to each card. */
+.org-tree li > ul:not(.org-stack)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 0.875rem;
+  border-left: 1px solid var(--line-strong);
+}
+.org-tree ul:not(.org-stack) > li::before {
+  content: '';
+  position: absolute;
+  top: -0.875rem;
+  left: -0.5rem;
+  right: -0.5rem;
+  border-top: 1px solid var(--line-strong);
+}
+.org-tree ul:not(.org-stack) > li:first-child::before {
+  left: 50%;
+}
+.org-tree ul:not(.org-stack) > li:last-child::before {
+  right: 50%;
+}
+.org-tree ul:not(.org-stack) > li:only-child::before {
+  display: none;
+}
+.org-tree ul:not(.org-stack) > li::after {
+  content: '';
+  position: absolute;
+  top: -0.875rem;
+  left: 50%;
+  height: 0.875rem;
+  border-left: 1px solid var(--line-strong);
+}
+.org-tree .org-stack {
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.org-card {
+  position: relative;
+  width: 13.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--corner);
+  background: var(--paper);
+}
+.org-name {
+  display: grid;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  text-align: left;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.org-name strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-name:hover {
+  background: var(--wash);
+}
+.org-toggle {
+  position: absolute;
+  right: 0.4rem;
+  bottom: 0.4rem;
+  min-width: 2.2rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--paper);
+  color: var(--soft);
+  font-size: var(--note);
+  font-weight: 600;
+  cursor: pointer;
+}
+.org-card[data-line] {
+  border-color: var(--accent);
+}
+.org-card[data-chosen] {
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.org-card[data-target] {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+.org-card[data-over] {
+  background: var(--accent-wash);
+}
+.org-card[data-dim] {
+  opacity: 0.45;
+}
+.org-alone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+@media (max-width: 1100px) {
+  .org-page.with-chosen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org-chosen {
+    position: static;
+    order: -1;
+  }
+}

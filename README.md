@@ -11,24 +11,26 @@ npm ci
 npm run demo
 ```
 
-Open http://localhost:4000 and choose an app. Then choose a person; the demo needs no password.
+Open http://localhost:4000. Choose **Producer portal** or **Operations** in the list, then open **Demo: sign in as a sample person**. The demo needs no password.
 
 | App                 | Address                           | Who uses it            |
 | ------------------- | --------------------------------- | ---------------------- |
 | **Producer portal** | http://localhost:4000/portal/     | Producers and agencies |
 | **Operations**      | http://localhost:4000/operations/ | The carrier            |
 
-Operations people see two views in each app, at the top of the menu: **Configuration** to set it up, and **Production preview** to use it or see it as producers do.
+Operations opens on daily work. **Setup**, at the bottom of the menu, holds plans, rules and access. In the portal, operations people see **Set up** and **View as producer**.
 
 Good first steps:
 
-1. **Operations, as Grace Kim.** Open **Life heaped** to see the plan as a picture with a real calculation running through it. Change a rate, then use **Try it** to compare pay today and with your change.
-2. **Ask AI**, in Operations. Type: _Raise Life level by 1 point for all levels from 2027-02-01; set the minimum payment to $50_. Watch it work the screens, see who is affected, go live, then undo.
-3. **Portal, as Grace Kim.** Change the color, reorder the home page or add an onboarding question. The preview follows as you type. Publish when it is right.
-4. **Portal, as Sam Rivera.** See the next payment, open a line to see how it was worked out, and question it.
-5. **A producer record**, in Production preview. Open Priya Natarajan and go through the tabs. Under **Compliance**, open the simulator, let a Texas license lapse and see what follows.
-6. **Onboarding.** Invite a producer, open their link, apply, and follow it on the application page.
-7. **Payment run.** Prepare one as Grace, then approve and pay it as Alex. Grace cannot approve her own.
+1. **Apply.** Open http://localhost:4000/portal/apply/northfield and use any NPN of 5 to 10 digits, such as 30030011.
+2. **Review it**, in Operations as Grace Kim: Producers, Onboarding. Send it back for a correction, or approve it. The applicant then makes a sign-in.
+3. **Tasks.** Open the held commission. It shows what stops it, and links to the form that fixes it.
+4. **Hierarchy.** Drag a producer onto another agency, test the change, then sign in as Alex Morgan to put it live. Moves need two people.
+5. **A producer record.** Under Actions, move policies to someone else or end the contract, and see what it affects first.
+6. **State filings.** Choose **Appoint producers** with several states. Some go now, others wait for a first application.
+7. **Ask AI**, in Operations. Type: _Raise Life level by 1 point for all levels from 2027-02-01_. Watch it work the screens. A colleague puts it live, because it changes pay.
+8. **Portal, as Sam Rivera.** See the next payment, My contract, and where Sam can sell.
+9. **Payment run.** Prepare one as Grace, then approve and pay it as Alex. Grace cannot approve her own.
 
 New producers apply at `/portal/apply/northfield`. The last digit of the NPN picks the case: 7 has a background finding, 8 a regulatory action, 9 is unknown.
 
@@ -60,7 +62,7 @@ npm run check             # format, lint, types, tests, build
 
 ### Send data in
 
-Under **Configuration, Connections**, make a key for your policy or billing system. It sends policies to `POST /api/v1/policies` and events to `POST /api/v1/events`, with the key as a bearer token. `/api/v1/openapi.json` describes both. CSV files go in under **Data, Import a file**.
+Under **Setup, Control, Connections**, make a key for your policy or billing system. It sends new applications to `POST /api/v1/applications`, policies to `POST /api/v1/policies` and events to `POST /api/v1/events`, with the key as a bearer token. `/api/v1/openapi.json` describes them. An application releases the appointment that waited for it. CSV files go in under **Data, Import a file**.
 
 ## Run it for real
 
@@ -83,7 +85,9 @@ docker compose exec -e USER_PASSWORD app node apps/api/dist/cli/add-user.js \
   --slug acme --name "Nina Patel" --email nina@acme.com
 ```
 
-A new carrier starts empty. In Operations, under Configuration, add products, plans and rates. Producers then apply at `/portal/apply/acme`.
+A new carrier starts empty. In Operations, under Setup, add products, plans and rates. Producers then apply at `/portal/apply/acme`.
+
+Everyone who signs in with a password adds an authenticator app the first time. Five wrong tries lock an account for 15 minutes. Send people to `/?carrier=acme` to show the carrier's name on the sign-in page.
 
 Serve it over HTTPS. The sign-in cookie is not sent over plain HTTP in production.
 
@@ -93,4 +97,4 @@ NIPR, state filings, background screening, email and bank payments are **sample 
 
 ## AI
 
-With `ANTHROPIC_API_KEY` set, a language model plans agent steps, understands questions and reads certificates. Without it, built-in rules cover the common requests. Either way, the AI never works out an amount or decides eligibility, and it acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history.
+With `ANTHROPIC_API_KEY` set, a language model plans agent steps, understands questions and reads certificates. Without it, built-in rules cover the common requests. Either way, the AI never works out an amount or decides eligibility, and it acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history. A change it makes to pay always waits for a second person.

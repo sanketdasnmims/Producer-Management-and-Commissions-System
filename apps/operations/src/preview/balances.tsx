@@ -21,6 +21,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { formatMoney } from '@pmc/domain';
 
 interface DebtStep {
   readonly date: string;
@@ -59,18 +60,19 @@ export const DebtDrawer = ({
 }) => {
   const client = useQueryClient();
   const toast = useToast();
-  const [action, setAction] = useState<'PAUSE' | 'SET_PERCENT' | 'WRITE_OFF'>('PAUSE');
+  const [action, setAction] = useState<'PAUSE' | 'SPREAD' | 'SET_PERCENT' | 'WRITE_OFF'>('SPREAD');
   const save = useMutation({
     mutationFn: (form: FormData) =>
       post(`/advances/${advance.id}`, {
         action,
         reason: form.get('reason'),
         ...(action === 'PAUSE' ? { until: form.get('until') } : {}),
+        ...(action === 'SPREAD' ? { perRun: form.get('perRun') } : {}),
         ...(action === 'SET_PERCENT' ? { percent: Number(form.get('percent')) } : {}),
         ...(action === 'WRITE_OFF' ? { amount: form.get('amount') } : {}),
       }),
     onSuccess: async () => {
-      toast('Recovery changed');
+      toast('Sent to a colleague to approve');
       close();
       await client.invalidateQueries();
     },
@@ -86,7 +88,13 @@ export const DebtDrawer = ({
         ]}
       />
       <DebtHistory id={advance.id} />
+      {advance.waiting ? (
+        <p className="note hold">
+          {advance.waiting.askedBy} asked to change this. A colleague approves it under Tasks.
+        </p>
+      ) : null}
       <h3>Change the recovery</h3>
+      <p className="quiet">A second person approves this before it counts.</p>
       <form
         className="stack"
         onSubmit={(event) => {
@@ -99,6 +107,7 @@ export const DebtDrawer = ({
             value={action}
             onChange={(event) => setAction(event.target.value as typeof action)}
           >
+            <option value="SPREAD">Spread it out: a set amount from each payment</option>
             <option value="PAUSE">Pause recovery until a date</option>
             <option value="SET_PERCENT">Take a different share of other pay</option>
             <option value="WRITE_OFF">Forgive some or all of it</option>
@@ -107,6 +116,20 @@ export const DebtDrawer = ({
         {action === 'PAUSE' ? (
           <Field label="Until">
             <input name="until" type="date" required />
+          </Field>
+        ) : null}
+        {action === 'SPREAD' ? (
+          <Field
+            label="Most to take from each payment"
+            hint="In dollars. Premium on the same policy still pays it back first."
+          >
+            <input
+              name="perRun"
+              inputMode="decimal"
+              pattern="\d+(\.\d{1,2})?"
+              required
+              defaultValue={advance.perRun ?? ''}
+            />
           </Field>
         ) : null}
         {action === 'SET_PERCENT' ? (
@@ -138,7 +161,7 @@ export const DebtDrawer = ({
         <Problem error={save.error} />
         <div>
           <button className="button main" disabled={save.isPending}>
-            Save change
+            Ask for approval
           </button>
         </div>
       </form>
@@ -216,8 +239,12 @@ export const DebtPage = () => {
                   show: (row) =>
                     row.pausedUntil ? (
                       <Tag tone="wait">Paused until {showDate(row.pausedUntil)}</Tag>
-                    ) : row.policyStatus === 'ENDED' ? (
-                      `Policy ended: ${Number(row.recoveryPct)}% of other pay`
+                    ) : row.fromOtherPay ? (
+                      row.perRun ? (
+                        `Up to ${formatMoney(row.perRun)} from each payment`
+                      ) : (
+                        `Up to ${Number(row.recoveryPct)}% of other pay`
+                      )
                     ) : (
                       'As premium comes in'
                     ),

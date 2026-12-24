@@ -1,4 +1,5 @@
 import { type Change, changeSchema, describeChange } from '../modules/changes.js';
+import { namesByCode } from '../modules/levels.js';
 import type { Ctx } from '../modules/context.js';
 import { PARAMETERS } from '../modules/parameters.js';
 import { loadPlans, loadRates } from '../modules/terms.js';
@@ -27,12 +28,14 @@ export interface AgentPlan {
 interface AgentSetup extends Setup {
   readonly parties: readonly { readonly id: string; readonly name: string }[];
   readonly products: readonly { readonly code: string; readonly name: string }[];
+  readonly names: Readonly<Record<string, string>>;
 }
 
 /** Read in its own short transaction, so no lock is held while the model thinks. */
 export const loadAgentSetup = async (ctx: Ctx): Promise<AgentSetup> => {
   return {
     today: ctx.today,
+    names: await namesByCode(ctx),
     plans: await loadPlans(ctx),
     rates: await loadRates(ctx),
     parties: await ctx.tx.query('SELECT id, name FROM party WHERE status <> $1 ORDER BY name', [
@@ -83,6 +86,8 @@ const place = (change: Change): Pick<AgentStep, 'screen' | 'anchor'> => {
       return { screen: 'rules', anchor: 'new-product' };
     case 'CREATE_PLAN':
       return { screen: 'plans', anchor: 'new-plan' };
+    case 'SET_PRODUCT':
+      return { screen: 'rules', anchor: `product:${change.productCode}` };
     case 'SET_PLAN':
     case 'ASSIGN_PLAN':
       return { screen: 'plans', anchor: change.type };
@@ -152,7 +157,7 @@ export const finishPlan = (
     } else {
       steps.push({
         change: change.data,
-        say: describeChange(change.data),
+        say: describeChange(change.data, setup.names),
         ...place(change.data),
       });
     }

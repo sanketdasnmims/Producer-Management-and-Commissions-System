@@ -1,8 +1,9 @@
-import { dec, formatMoney } from '@pmc/domain';
+import { type ProductLine, dec, formatMoney, sum } from '@pmc/domain';
 import {
   Drawer,
   ExportLink,
   Field,
+  LINE_NAMES,
   Load,
   Money,
   Page,
@@ -15,11 +16,12 @@ import {
   showDate,
   useAct,
   useToast,
-  words,
+  authorityName,
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
+import { SavedViews, useFilter } from '../lists.js';
 import { Sim } from './parts.js';
 import type { ProducerRow } from './producers.js';
 
@@ -46,9 +48,15 @@ const FILING = {
 } as const;
 const ACTIONS = { APPOINT: 'Appoint', RENEW: 'Renew', END: 'End' } as const;
 
-export const AuthoritySelect = () => (
+const AUTHORITY_OF: Record<ProductLine, string> = {
+  LIFE: 'LIFE',
+  ANNUITY: 'LIFE',
+  GROUP: 'HEALTH',
+  PC: 'PROPERTY_CASUALTY',
+};
+export const AuthoritySelect = ({ line }: { readonly line?: ProductLine | undefined }) => (
   <Field label="For">
-    <select name="lineOfAuthority">
+    <select name="lineOfAuthority" defaultValue={line ? AUTHORITY_OF[line] : 'LIFE'}>
       <option value="LIFE">Life and annuities</option>
       <option value="PROPERTY_CASUALTY">Property and casualty</option>
       <option value="HEALTH">Health and group</option>
@@ -89,14 +97,14 @@ export const FilingTable = ({
                 },
               ]
             : []),
-          { name: 'For', show: (row) => words(row.lineOfAuthority) },
+          { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
           {
             name: 'Status',
             show: (row) => (
-              <>
+              <span className="stack tight">
                 <Tag tone={FILING[row.status][1]}>{FILING[row.status][0]}</Tag>
-                {row.reason ? <div className="quiet small">{row.reason}</div> : null}
-              </>
+                {row.reason ? <span className="quiet small">{row.reason}</span> : null}
+              </span>
             ),
           },
           {
@@ -142,43 +150,75 @@ export const FilingTable = ({
   );
 };
 
-type Show = 'OPEN' | 'SUBMITTED' | 'REJECTED' | 'ACCEPTED';
+type Show = 'OPEN' | 'SUBMITTED' | 'REJECTED' | 'ACCEPTED' | 'WAITING';
+const SHOWS: readonly Show[] = ['OPEN', 'SUBMITTED', 'REJECTED', 'ACCEPTED', 'WAITING'];
 const matches = (row: Filing, show: Show): boolean =>
   show === 'OPEN' ? row.status !== 'ACCEPTED' : row.status === show;
 
 export const FilingsPage = () => {
-  const [show, setShow] = useState<Show>('OPEN');
+  const [show, setShow] = useFilter<Show>('show', 'OPEN', SHOWS);
+  const [appointing, setAppointing] = useState(false);
   return (
     <Page
       title="State filings"
       lead="Appointments, renewals and endings sent to each state."
       tags={<Sim />}
-      actions={<ExportLink href="/export/filings" />}
+      actions={
+        <button type="button" className="button main" onClick={() => setAppointing(true)}>
+          Appoint producers
+        </button>
+      }
     >
-      <Load<Filing[]> path="/filings">
-        {(filings) => (
-          <>
-            <Pills
-              label="Status"
-              value={show}
-              choose={setShow}
-              options={(
-                [
-                  ['OPEN', 'Not finished'],
-                  ['SUBMITTED', 'With the state'],
-                  ['REJECTED', 'Refused'],
-                  ['ACCEPTED', 'Accepted'],
-                ] as const
-              ).map(([key, label]) => ({
-                key,
-                label,
-                count: filings.filter((row) => matches(row, key)).length,
-              }))}
-            />
-            <FilingTable filings={filings.filter((row) => matches(row, show))} />
-          </>
+      <Load<{ rows: WaitingRow[]; feesHeld: string }> path="/appointments/waiting">
+        {(waiting) => (
+          <Load<Filing[]> path="/filings">
+            {(filings) => (
+              <>
+                <div className="toolbar">
+                  <Pills
+                    label="Status"
+                    value={show}
+                    choose={setShow}
+                    options={[
+                      ...(
+                        [
+                          ['OPEN', 'Not finished'],
+                          ['SUBMITTED', 'With the state'],
+                          ['REJECTED', 'Refused'],
+                          ['ACCEPTED', 'Accepted'],
+                        ] as const
+                      ).map(([key, label]) => ({
+                        key,
+                        label,
+                        count: filings.filter((row) => matches(row, key)).length,
+                      })),
+                      {
+                        key: 'WAITING' as const,
+                        label: 'Wait for first application',
+                        count: waiting.rows.length,
+                      },
+                    ]}
+                  />
+                  <span className="push row">
+                    <SavedViews />
+                    <ExportLink href="/export/filings" />
+                  </span>
+                </div>
+                {show === 'WAITING' ? (
+                  <WaitingList data={waiting} />
+                ) : (
+                  <FilingTable filings={filings.filter((row) => matches(row, show))} />
+                )}
+              </>
+            )}
+          </Load>
         )}
       </Load>
+      {appointing ? (
+        <Load<ProducerRow[]> path="/producers">
+          {(rows) => <BulkAppointDrawer producers={rows} close={() => setAppointing(false)} />}
+        </Load>
+      ) : null}
     </Page>
   );
 };
@@ -294,6 +334,19 @@ export const BulkDrawer = ({
   );
 };
 
+interface BatchRow {
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly state: string;
+  readonly productLine: ProductLine;
+  readonly group: 'NOW' | 'WAIT' | 'NO';
+  readonly reason: string;
+  readonly fee: string | null;
+}
+const feesOf = (rows: readonly BatchRow[]): string =>
+  formatMoney(sum(rows.map((row) => row.fee ?? '0')).toFixed(2));
+
+/** FIX-40: several states and lines at once, sorted into send now, wait and cannot. */
 export const BulkAppointDrawer = ({
   producers,
   close,
@@ -301,40 +354,122 @@ export const BulkAppointDrawer = ({
   readonly producers: ProducerRow[];
   readonly close: () => void;
 }) => {
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
-  const [state, setState] = useState('');
-  const [line, setLine] = useState('LIFE');
+  const client = useQueryClient();
+  const toast = useToast();
   const active = producers.filter((row) => row.status === 'ACTIVE');
-  const toggle = (id: string): void => {
-    const next = new Set(chosen);
-    if (!next.delete(id)) next.add(id);
-    setChosen(next);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [states, setStates] = useState('');
+  const [lines, setLines] = useState<ReadonlySet<string>>(new Set(['LIFE']));
+  const toggle = (
+    set: ReadonlySet<string>,
+    keep: (next: ReadonlySet<string>) => void,
+    key: string,
+  ): void => {
+    const next = new Set(set);
+    if (!next.delete(key)) next.add(key);
+    keep(next);
   };
+  const body = {
+    partyIds: [...chosen],
+    states: [
+      ...new Set(
+        states
+          .toUpperCase()
+          .split(/[\s,]+/)
+          .filter(Boolean),
+      ),
+    ],
+    lines: [...lines],
+  };
+  const plan = useMutation({ mutationFn: () => post<BatchRow[]>('/appointments/plan', body) });
+  const send = useMutation({
+    mutationFn: () => post<{ sent: number; waiting: number }>('/appointments/send', body),
+    onSuccess: async ({ sent, waiting }) => {
+      toast(`${plural(sent, 'request')} sent, ${waiting} waiting for a first application`);
+      close();
+      await client.invalidateQueries();
+    },
+  });
+  const rows = plan.data;
+  const of = (group: BatchRow['group']): BatchRow[] =>
+    (rows ?? []).filter((row) => row.group === group);
+  const list = (title: string, about: string, group: BatchRow['group']) =>
+    of(group).length === 0 ? null : (
+      <section className="stack tight">
+        <h3>
+          {title} ({of(group).length})
+        </h3>
+        <p className="quiet small">{about}</p>
+        <Table
+          label={title}
+          empty=""
+          rows={of(group)}
+          rowKey={(row) => `${row.partyId}${row.state}${row.productLine}`}
+          columns={[
+            { name: 'Producer', show: (row) => row.partyName },
+            { name: 'Where', show: (row) => `${LINE_NAMES[row.productLine]} in ${row.state}` },
+            { name: 'Why', show: (row) => row.reason },
+            {
+              name: 'Fee',
+              number: true,
+              show: (row) => (row.fee ? <Money value={row.fee} /> : ''),
+            },
+          ]}
+        />
+      </section>
+    );
+  if (rows)
+    return (
+      <Drawer title="Check before you send" close={close} wide>
+        {list('Send now', 'The state needs these before the first sale.', 'NOW')}
+        {list(
+          'Wait for the first application',
+          'Nothing is sent or paid until an application arrives. Then it goes by itself.',
+          'WAIT',
+        )}
+        {list('Cannot be appointed', 'Fix the reason first.', 'NO')}
+        <p>
+          State fees now: <strong>{feesOf(of('NOW'))}</strong>. Fees not spent yet:{' '}
+          <strong>{feesOf(of('WAIT'))}</strong>.
+        </p>
+        <Problem error={send.error} />
+        <div className="row">
+          <button
+            type="button"
+            className="button main"
+            disabled={of('NOW').length === 0 || send.isPending}
+            onClick={() => send.mutate()}
+          >
+            Send {plural(of('NOW').length, 'request')}
+          </button>
+          <button type="button" className="button" onClick={() => plan.reset()}>
+            Change
+          </button>
+        </div>
+      </Drawer>
+    );
   return (
-    <BulkDrawer
-      title="Appoint many producers"
-      button="Send filings"
-      ready={chosen.size > 0 && state.length === 2}
-      request={() => ({
-        action: 'APPOINT',
-        partyIds: [...chosen],
-        state: state.toUpperCase(),
-        lineOfAuthority: line,
-      })}
-      close={close}
-    >
-      <div className="form-grid">
-        <Field label="State">
-          <input maxLength={2} value={state} onChange={(event) => setState(event.target.value)} />
-        </Field>
-        <Field label="For">
-          <select value={line} onChange={(event) => setLine(event.target.value)}>
-            <option value="LIFE">Life and annuities</option>
-            <option value="PROPERTY_CASUALTY">Property and casualty</option>
-            <option value="HEALTH">Health and group</option>
-          </select>
-        </Field>
-      </div>
+    <Drawer title="Appoint producers" close={close} wide>
+      <Field label="States" hint="Two letters each, such as OH, TX.">
+        <input value={states} onChange={(event) => setStates(event.target.value)} />
+      </Field>
+      <fieldset className="stack tight">
+        <legend>
+          <h3>Product lines</h3>
+        </legend>
+        <div className="row">
+          {Object.entries(LINE_NAMES).map(([key, label]) => (
+            <label key={key} className="check">
+              <input
+                type="checkbox"
+                checked={lines.has(key)}
+                onChange={() => toggle(lines, setLines, key)}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <div className="row between">
         <h3>Producers</h3>
         <button
@@ -353,12 +488,73 @@ export const BulkAppointDrawer = ({
         {active.map((row) => (
           <li key={row.id}>
             <label className="check">
-              <input type="checkbox" checked={chosen.has(row.id)} onChange={() => toggle(row.id)} />
+              <input
+                type="checkbox"
+                checked={chosen.has(row.id)}
+                onChange={() => toggle(chosen, setChosen, row.id)}
+              />
               {row.name}
             </label>
           </li>
         ))}
       </ul>
-    </BulkDrawer>
+      <Problem error={plan.error} />
+      <div>
+        <button
+          type="button"
+          className="button main"
+          disabled={
+            chosen.size === 0 || body.states.length === 0 || lines.size === 0 || plan.isPending
+          }
+          onClick={() => plan.mutate()}
+        >
+          Check first
+        </button>
+      </div>
+    </Drawer>
   );
 };
+
+interface WaitingRow {
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly state: string;
+  readonly productLine: ProductLine;
+  readonly since: string;
+  readonly fee: string | null;
+}
+
+/** Approved producers in states that appoint with the first application. */
+const WaitingList = ({
+  data,
+}: {
+  readonly data: { readonly rows: WaitingRow[]; readonly feesHeld: string };
+}) => (
+  <>
+    <p className="note">
+      These wait for a first application, which the policy system reports. Until then the state fees
+      are not spent: <strong>{formatMoney(data.feesHeld)}</strong> so far.
+    </p>
+    <Table
+      label="Waiting for a first application"
+      empty="Nobody is waiting. Approve someone in a state that appoints with the first application, and they appear here."
+      rows={data.rows}
+      rowKey={(row) => `${row.partyId}${row.state}${row.productLine}`}
+      columns={[
+        {
+          name: 'Producer',
+          show: (row) => (
+            <Link to={`/production/producers/${row.partyId}/compliance`}>{row.partyName}</Link>
+          ),
+        },
+        { name: 'Where', show: (row) => `${LINE_NAMES[row.productLine]} in ${row.state}` },
+        { name: 'Approved on', show: (row) => showDate(row.since) },
+        {
+          name: 'Fee not spent',
+          number: true,
+          show: (row) => (row.fee ? <Money value={row.fee} /> : ''),
+        },
+      ]}
+    />
+  </>
+);

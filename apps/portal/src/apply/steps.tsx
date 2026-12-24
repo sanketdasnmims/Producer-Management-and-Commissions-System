@@ -1,0 +1,716 @@
+import {
+  CheckedForm,
+  Field,
+  FieldProblem,
+  LINE_NAMES,
+  MailingAddress,
+  Problem,
+  api,
+  readUpload,
+  showDate,
+} from '@pmc/ui';
+import type { ProductLine } from '@pmc/domain';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, useState } from 'react';
+import { type Application, type Carrier, LINES_FOR, type Step } from './types.js';
+
+export interface StepProps {
+  readonly slug: string;
+  readonly token: string;
+  readonly carrier: Carrier;
+  readonly view: Application;
+  readonly step: Step;
+  /** The answer is saved. Go to the next page. */
+  readonly next: () => void;
+}
+
+const useApplication = ({ slug, token, next }: Pick<StepProps, 'slug' | 'token' | 'next'>) => {
+  const client = useQueryClient();
+  const headers = { 'x-application-token': token };
+  const keep = (view: Application): void => {
+    client.setQueryData(['application', token], view);
+  };
+  const answer = useMutation({
+    mutationFn: (body: object) =>
+      api<Application>('POST', `/public/${slug}/application`, body, headers),
+    onSuccess: (view) => {
+      keep(view);
+      next();
+    },
+  });
+  const upload = useMutation({
+    mutationFn: async ({ file, kind }: { readonly file: File; readonly kind: string }) =>
+      api<Application>(
+        'POST',
+        `/public/${slug}/application/documents`,
+        { ...(await readUpload(file)), kind },
+        headers,
+      ),
+    onSuccess: keep,
+  });
+  return { answer, upload, headers, refresh: () => client.invalidateQueries() };
+};
+
+const Save = ({
+  busy,
+  error,
+  label = 'Save and continue',
+}: {
+  readonly busy: boolean;
+  readonly error: unknown;
+  readonly label?: string | undefined;
+}) => (
+  <>
+    <Problem error={error} />
+    <button className="button main" disabled={busy}>
+      {label}
+    </button>
+  </>
+);
+
+const FILES = 'image/jpeg,image/png,.pdf,.txt';
+const text = (form: FormData, name: string): string => {
+  const value = form.get(name);
+  return typeof value === 'string' ? value.trim() : '';
+};
+const chosen = (form: FormData, name: string): File | null => {
+  const file = form.get(name);
+  return file instanceof File && file.size > 0 ? file : null;
+};
+
+const Licenses = (props: StepProps) => {
+  const { view, carrier } = props;
+  const { answer } = useApplication(props);
+  const [more, setMore] = useState('');
+  const states = [...new Set([...view.licenses.map((item) => item.state), ...view.states])].sort();
+  const covered = new Set(view.licenses.flatMap((item) => LINES_FOR[item.authority] ?? []));
+  const lines = carrier.lines.filter((line) => covered.has(line) || view.lines.includes(line));
+  if (view.licenses.length === 0)
+    return (
+      <div className="stack">
+        <p className="note hold">
+          We found no active license for NPN {view.npn}. The number may have a typing mistake, your
+          license may be too new to show yet, or it may have ended.
+        </p>
+        <p>
+          Check the number first. If it is right, contact us and we will look again. Your answers so
+          far are saved.
+        </p>
+        <button
+          type="button"
+          className="button main"
+          onClick={() => {
+            window.sessionStorage.clear();
+            window.location.reload();
+          }}
+        >
+          Start with another number
+        </button>
+        <button type="button" className="button" onClick={props.next}>
+          Go on and sort this out later
+        </button>
+      </div>
+    );
+  return (
+    <CheckedForm
+      submit={(form) =>
+        answer.mutate({
+          step: 'request',
+          states: [
+            ...new Set([
+              ...form.getAll('states').map(String),
+              ...more
+                .toUpperCase()
+                .split(/[\s,]+/)
+                .filter(Boolean),
+            ]),
+          ],
+          lines: form.getAll('lines'),
+        })
+      }
+    >
+      <fieldset className="choices">
+        <legend>Where do you want to sell?</legend>
+        {states.map((state) => {
+          const until = view.licenses.find((item) => item.state === state)?.expiresOn;
+          return (
+            <label key={state}>
+              <input
+                type="checkbox"
+                name="states"
+                value={state}
+                defaultChecked={
+                  view.states.length > 0 ? view.states.includes(state) : states.length === 1
+                }
+              />
+              {state}
+              <span className="quiet small">
+                {until ? `licensed until ${showDate(until)}` : 'no license found'}
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      <fieldset className="choices">
+        <legend>What do you want to sell?</legend>
+        {(lines.length > 0 ? lines : carrier.lines).map((line: ProductLine) => (
+          <label key={line}>
+            <input
+              type="checkbox"
+              name="lines"
+              value={line}
+              defaultChecked={view.lines.includes(line) || lines.length === 1}
+            />
+            {LINE_NAMES[line]}
+          </label>
+        ))}
+      </fieldset>
+      <details>
+        <summary>A state is missing</summary>
+        <Field
+          label="Other states"
+          hint="Two letters each, such as TX, OH. You need a license there first."
+        >
+          <input value={more} onChange={(event) => setMore(event.target.value)} />
+        </Field>
+      </details>
+      <Save busy={answer.isPending} error={answer.error} />
+    </CheckedForm>
+  );
+};
+
+const PersonalDetails = (props: StepProps) => {
+  const { view } = props;
+  const { answer } = useApplication(props);
+  const confirmed = view.steps.find((step) => step.key === 'details')?.state === 'DONE';
+  const now = (key: string): string => view.contact[key] || view.found[key] || '';
+  const source = (key: string): string | undefined =>
+    !confirmed && !view.contact[key] && view.found[key] ? 'From your license record' : undefined;
+  const ask = (
+    label: string,
+    name: string,
+    input: Readonly<Record<string, string | number | boolean>> = {},
+  ) => (
+    <Field label={label} name={name} hint={source(name)}>
+      <input name={name} required defaultValue={now(name)} {...input} />
+    </Field>
+  );
+  return (
+    <CheckedForm
+      submit={(form) =>
+        answer.mutate({
+          step: 'details',
+          name: text(form, 'name'),
+          email: text(form, 'email'),
+          phone: text(form, 'phone'),
+          addressLine: text(form, 'addressLine'),
+          city: text(form, 'city'),
+          homeState: text(form, 'homeState').toUpperCase(),
+          postalCode: text(form, 'postalCode'),
+          contactBy: text(form, 'contactBy'),
+          mailingAddress: form.get('sameAddress') ? '' : text(form, 'mailingAddress'),
+        })
+      }
+    >
+      <Field
+        label={view.kind === 'BUSINESS' ? 'Agency’s legal name' : 'Full legal name'}
+        name="name"
+        hint={!confirmed && view.found.name ? 'From your license record' : undefined}
+      >
+        <input name="name" required minLength={2} defaultValue={view.name} autoComplete="name" />
+      </Field>
+      <div className="form-grid">
+        {ask('Email', 'email', {
+          type: 'email',
+          autoComplete: 'email',
+          title: 'Enter a full email address.',
+        })}
+        {ask('Phone', 'phone', {
+          type: 'tel',
+          autoComplete: 'tel',
+          minLength: 7,
+          title: 'Enter a full phone number.',
+        })}
+      </div>
+      {ask('Street address', 'addressLine', { autoComplete: 'address-line1' })}
+      <div className="form-grid">
+        {ask('City', 'city', { autoComplete: 'address-level2' })}
+        {ask('State', 'homeState', {
+          pattern: '[A-Za-z]{2}',
+          maxLength: 2,
+          title: 'Use two letters, such as OH.',
+        })}
+        {ask('ZIP code', 'postalCode', {
+          minLength: 5,
+          autoComplete: 'postal-code',
+          title: 'Use at least 5 digits.',
+        })}
+      </div>
+      <MailingAddress now={view.contact.mailingAddress} />
+      <Field label="Best way to reach you">
+        <select name="contactBy" defaultValue={now('contactBy') || 'EMAIL'}>
+          <option value="EMAIL">Email</option>
+          <option value="TEXT">Text message</option>
+          <option value="MAIL">Post</option>
+        </select>
+      </Field>
+      <Save busy={answer.isPending} error={answer.error} />
+    </CheckedForm>
+  );
+};
+
+const Question = ({
+  question,
+  saved,
+  states,
+}: {
+  readonly question: Application['questions'][number];
+  readonly saved: Application['disclosures'][number] | undefined;
+  readonly states: readonly string[];
+}) => {
+  const [yes, setYes] = useState<boolean | null>(saved?.answer ?? null);
+  const { key } = question;
+  return (
+    <fieldset className="choices question">
+      <legend>{question.text}</legend>
+      {(
+        [
+          [true, 'Yes'],
+          [false, 'No'],
+        ] as const
+      ).map(([value, label]) => (
+        <label key={label}>
+          <input
+            type="radio"
+            name={key}
+            value={label}
+            required
+            checked={yes === value}
+            title="Choose yes or no."
+            onChange={() => setYes(value)}
+          />
+          {label}
+        </label>
+      ))}
+      <FieldProblem name={key} />
+      {yes ? (
+        <div className="stack follow-up">
+          {question.followUp ? (
+            <div className="form-grid">
+              <Field label="When was it?" name={`${key}.on`}>
+                <input type="date" name={`${key}.on`} required defaultValue={saved?.details.on} />
+              </Field>
+              <Field label="In which state?" name={`${key}.state`}>
+                <input
+                  name={`${key}.state`}
+                  required
+                  pattern="[A-Za-z]{2}"
+                  maxLength={2}
+                  title="Use two letters, such as OH."
+                  defaultValue={saved?.details.state}
+                  list="known-states"
+                />
+              </Field>
+              <Field label="How did it end?" name={`${key}.outcome`}>
+                <input
+                  name={`${key}.outcome`}
+                  required
+                  maxLength={200}
+                  placeholder="Paid, dismissed, still open"
+                  defaultValue={saved?.details.outcome}
+                />
+              </Field>
+            </div>
+          ) : null}
+          <Field
+            label="What happened?"
+            name={`${key}.why`}
+            hint="A person reads this. A yes does not end your application."
+          >
+            <textarea
+              name={`${key}.why`}
+              rows={3}
+              required
+              minLength={10}
+              title="A sentence or two is enough."
+              defaultValue={saved?.explanation}
+            />
+          </Field>
+          <Field label="Papers that help, such as a court letter" hint="You can leave this empty.">
+            <input type="file" name={`${key}.file`} accept={FILES} />
+          </Field>
+        </div>
+      ) : null}
+      <datalist id="known-states">
+        {states.map((state) => (
+          <option key={state}>{state}</option>
+        ))}
+      </datalist>
+    </fieldset>
+  );
+};
+
+const Background = (props: StepProps) => {
+  const { view } = props;
+  const { answer, upload } = useApplication(props);
+  return (
+    <CheckedForm
+      submit={(form) => {
+        const files = view.questions.flatMap(({ key }) => chosen(form, `${key}.file`) ?? []);
+        void (async () => {
+          for (const file of files) await upload.mutateAsync({ file, kind: 'BACKGROUND' });
+          answer.mutate({
+            step: 'background',
+            answers: view.questions.map(({ key, followUp }) => {
+              const yes = text(form, key) === 'Yes';
+              return {
+                key,
+                yes,
+                explanation: yes ? text(form, `${key}.why`) : '',
+                ...(yes && followUp
+                  ? {
+                      details: {
+                        on: text(form, `${key}.on`),
+                        state: text(form, `${key}.state`).toUpperCase(),
+                        outcome: text(form, `${key}.outcome`),
+                      },
+                    }
+                  : {}),
+              };
+            }),
+          });
+        })().catch(() => undefined);
+      }}
+    >
+      {view.questions.map((question) => (
+        <Question
+          key={question.key}
+          question={question}
+          saved={view.disclosures.find((item) => item.key === question.key)}
+          states={view.licenses.map((item) => item.state)}
+        />
+      ))}
+      <Save busy={answer.isPending || upload.isPending} error={upload.error ?? answer.error} />
+    </CheckedForm>
+  );
+};
+
+const Consent = (props: StepProps) => {
+  const { answer } = useApplication(props);
+  return (
+    <CheckedForm submit={() => answer.mutate({ step: 'consent', agreed: true })}>
+      <p>
+        We will ask a screening company for a report about you, including criminal and regulatory
+        records. You can ask for a copy, and you can dispute anything that is wrong.
+      </p>
+      <div>
+        <label className="check">
+          <input type="checkbox" name="agreed" required />
+          <span>I agree to the background check.</span>
+        </label>
+        <FieldProblem name="agreed" />
+      </div>
+      <Save busy={answer.isPending} error={answer.error} />
+    </CheckedForm>
+  );
+};
+
+interface Reading {
+  readonly read: boolean;
+  readonly result: Record<
+    'carrier' | 'limit' | 'expiresOn',
+    { readonly value: string | null; readonly quote: string }
+  >;
+  readonly confirm: string[];
+  readonly warnings: string[];
+}
+
+const Cover = (props: StepProps) => {
+  const { slug, view } = props;
+  const { answer, headers } = useApplication(props);
+  const read = useMutation({
+    mutationFn: async (file: File) =>
+      api<Reading>(
+        'POST',
+        `/public/${slug}/application/read-certificate`,
+        await readUpload(file),
+        headers,
+      ),
+  });
+  const reading = read.data;
+  const value = (key: keyof Reading['result']): string =>
+    reading ? (reading.result[key].value ?? '') : (view.cover?.[key] ?? '');
+  const hint = (key: keyof Reading['result']): string | undefined =>
+    !reading?.read
+      ? undefined
+      : reading.confirm.includes(key)
+        ? 'Please check this one.'
+        : `Read from: ${reading.result[key].quote}`;
+  return (
+    <div className="stack">
+      <Field
+        label="Your certificate"
+        hint="A PDF or a photo. We read what we can for you to check."
+      >
+        <input
+          type="file"
+          accept={FILES}
+          onChange={(event) => {
+            const [file] = event.target.files ?? [];
+            if (file) read.mutate(file);
+          }}
+        />
+      </Field>
+      {read.isPending ? <p role="status">Reading your certificate</p> : null}
+      <Problem error={read.error} />
+      {reading && !reading.read ? (
+        <p className="note">
+          Your file is saved. We could not read it automatically, so type the details below. A
+          person compares them.
+        </p>
+      ) : null}
+      {reading?.warnings.map((warning) => (
+        <p key={warning} className="note hold">
+          {warning}
+        </p>
+      ))}
+      <CheckedForm
+        key={JSON.stringify(reading ?? null)}
+        submit={(form) =>
+          answer.mutate({
+            step: 'insurance',
+            carrier: text(form, 'carrier'),
+            limit: Number(text(form, 'limit').replace(/[$,\s]/g, '')),
+            expiresOn: text(form, 'expiresOn'),
+          })
+        }
+      >
+        <Field label="Insurer" name="carrier" hint={hint('carrier')}>
+          <input name="carrier" required defaultValue={value('carrier')} />
+        </Field>
+        <div className="form-grid">
+          <Field label="Limit per claim" name="limit" hint={hint('limit')}>
+            <input
+              name="limit"
+              inputMode="numeric"
+              required
+              pattern="[$]?[\d,]+(\.\d+)?"
+              title="Use a dollar amount, such as 1,000,000."
+              defaultValue={value('limit').replace(/\.00$/, '')}
+            />
+          </Field>
+          <Field label="Ends on" name="expiresOn" hint={hint('expiresOn')}>
+            <input name="expiresOn" type="date" required defaultValue={value('expiresOn')} />
+          </Field>
+        </div>
+        {reading ? null : (
+          <p className="quiet small">Without a certificate, a person has to check your cover.</p>
+        )}
+        <Save busy={answer.isPending} error={answer.error} />
+      </CheckedForm>
+    </div>
+  );
+};
+
+const TaxForm = (props: StepProps) => {
+  const { step, next } = props;
+  const { upload } = useApplication(props);
+  const done = step.state === 'DONE';
+  return (
+    <CheckedForm
+      submit={(form) => {
+        const file = chosen(form, 'file');
+        if (file) upload.mutate({ file, kind: 'W9' }, { onSuccess: next });
+        else next();
+      }}
+    >
+      <p>
+        Sign and date the IRS form W-9, then add it here. Your tax number stays inside the file. We
+        never show it on a page.
+      </p>
+      <Field
+        label={done ? 'Replace the W-9 you added' : 'Signed W-9'}
+        name="file"
+        hint="A PDF or a photo."
+      >
+        <input type="file" name="file" accept={FILES} required={!done} title="Choose a file." />
+      </Field>
+      <Save busy={upload.isPending} error={upload.error} label={done ? 'Continue' : undefined} />
+    </CheckedForm>
+  );
+};
+
+const Training = (props: StepProps) => {
+  const { step } = props;
+  const { answer, upload } = useApplication(props);
+  const courses = step.detail.replace(/^Still to do: |\.$/g, '').split(', ');
+  return (
+    <CheckedForm
+      submit={(form) => {
+        const file = chosen(form, 'file');
+        void (async () => {
+          if (file) await upload.mutateAsync({ file, kind: 'TRAINING' });
+          answer.mutate({
+            step: 'training',
+            course: text(form, 'course'),
+            provider: text(form, 'provider'),
+            completedOn: text(form, 'completedOn'),
+          });
+        })().catch(() => undefined);
+      }}
+    >
+      <p>{step.detail} We check it with the provider before it counts.</p>
+      <Field label="Course">
+        <select name="course">
+          {courses.map((course) => (
+            <option key={course}>{course}</option>
+          ))}
+        </select>
+      </Field>
+      <div className="form-grid">
+        <Field label="Provider" name="provider">
+          <input name="provider" required minLength={2} />
+        </Field>
+        <Field label="Completed on" name="completedOn">
+          <input name="completedOn" type="date" required />
+        </Field>
+      </div>
+      <Field label="Certificate" name="file">
+        <input type="file" name="file" accept={FILES} />
+      </Field>
+      <Save busy={answer.isPending || upload.isPending} error={upload.error ?? answer.error} />
+      <button type="button" className="button" onClick={props.next}>
+        I have not done it yet
+      </button>
+    </CheckedForm>
+  );
+};
+
+const Payment = (props: StepProps) => {
+  const { view, step, next, carrier } = props;
+  const { answer } = useApplication(props);
+  return (
+    <CheckedForm submit={(form) => answer.mutate({ step: 'payment', ...Object.fromEntries(form) })}>
+      <p>
+        {step.state === 'DONE'
+          ? `${step.detail} Type a new one only to change it.`
+          : 'We pay commission here. We keep only the last four digits.'}
+      </p>
+      {carrier.tenant.usesSampleData ? (
+        <p className="note hold">This is a demo. Do not enter a real account.</p>
+      ) : null}
+      <Field label="Name on the account" name="holder">
+        <input name="holder" required minLength={2} defaultValue={view.name} />
+      </Field>
+      <div className="form-grid">
+        <Field label="Bank" name="bankName">
+          <input name="bankName" required minLength={2} />
+        </Field>
+        <Field label="Type">
+          <select name="accountType">
+            <option value="CHECKING">Checking</option>
+            <option value="SAVINGS">Savings</option>
+          </select>
+        </Field>
+      </div>
+      <div className="form-grid">
+        <Field label="Routing number" name="routing">
+          <input
+            name="routing"
+            inputMode="numeric"
+            autoComplete="off"
+            pattern="\d{9}"
+            title="A routing number has 9 digits."
+            required
+          />
+        </Field>
+        <Field label="Account number" name="account">
+          <input
+            name="account"
+            inputMode="numeric"
+            autoComplete="off"
+            pattern="\d{4,17}"
+            title="Use 4 to 17 digits."
+            required
+          />
+        </Field>
+      </div>
+      <Save busy={answer.isPending} error={answer.error} />
+      <button type="button" className="button" onClick={next}>
+        {step.state === 'DONE' ? 'Keep it and continue' : 'Add it later'}
+      </button>
+    </CheckedForm>
+  );
+};
+
+const Custom = (props: StepProps) => {
+  const { step, view } = props;
+  const { answer } = useApplication(props);
+  const now = view.answers.find((item) => item.key === step.key)?.answer ?? '';
+  return (
+    <CheckedForm
+      submit={(form) =>
+        answer.mutate({ step: 'question', key: step.key, answer: text(form, 'answer') })
+      }
+    >
+      <Field label={step.label} name="answer">
+        {step.input === 'YES_NO' ? (
+          <select name="answer" required defaultValue={now}>
+            <option value="" disabled>
+              Choose
+            </option>
+            <option>Yes</option>
+            <option>No</option>
+          </select>
+        ) : (
+          <input
+            name="answer"
+            type={step.input === 'DATE' ? 'date' : 'text'}
+            required
+            defaultValue={now}
+          />
+        )}
+      </Field>
+      <Save busy={answer.isPending} error={answer.error} />
+    </CheckedForm>
+  );
+};
+
+const FORMS: Readonly<Record<string, (props: StepProps) => ReactNode>> = {
+  licenses: Licenses,
+  details: PersonalDetails,
+  background: Background,
+  consent: Consent,
+  insurance: Cover,
+  tax: TaxForm,
+  training: Training,
+  payment: Payment,
+};
+
+export const StepForm = (props: StepProps) => {
+  const Form = FORMS[props.step.key] ?? Custom;
+  return <Form {...props} />;
+};
+
+/** Shows the whole contract, which cannot be changed here, and takes the signature. */
+export const Sign = (props: Omit<StepProps, 'step'>) => {
+  const { view } = props;
+  const { answer } = useApplication(props);
+  const file = `data:text/plain;charset=utf-8,${encodeURIComponent(view.contract)}`;
+  return (
+    <CheckedForm
+      submit={(form) => answer.mutate({ step: 'signature', signedName: text(form, 'signedName') })}
+    >
+      <pre className="contract" tabIndex={0} aria-label="Your contract">
+        {view.contract}
+      </pre>
+      <a href={file} download="producer-contract.txt">
+        Download the contract
+      </a>
+      <Field label="Type your full name to sign" name="signedName">
+        <input name="signedName" required minLength={3} title="Type your full name." />
+      </Field>
+      <Save busy={answer.isPending} error={answer.error} label="Sign and send" />
+    </CheckedForm>
+  );
+};

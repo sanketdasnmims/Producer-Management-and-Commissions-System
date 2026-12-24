@@ -31,12 +31,16 @@ export interface EligibilityInput {
   readonly state: string;
   readonly date: IsoDate;
   readonly lineOfAuthority: string;
+  /** Whether the carrier approved this producer for this state and line. */
+  readonly authority: 'APPROVED' | 'REQUESTED' | 'DECLINED' | 'ENDED' | null;
   readonly licenses: readonly LicenseFact[];
   readonly appointments: readonly AppointmentFact[];
   readonly training: readonly TrainingFact[];
   readonly requiredCourses: readonly string[];
   readonly background: CheckResult;
   readonly sanctions: CheckResult;
+  /** Cover someone typed in, or a certificate that did not match, waits for a person. */
+  readonly insuranceUnderReview: boolean;
   readonly insuranceLimit: Numeric | null;
   readonly insuranceExpiresOn: IsoDate | null;
   readonly minimumInsurance: Numeric;
@@ -45,7 +49,14 @@ export interface EligibilityInput {
 }
 
 export type RequirementCode =
-  'LICENSE' | 'APPOINTMENT' | 'TRAINING' | 'BACKGROUND' | 'SANCTIONS' | 'INSURANCE' | 'CONTRACT';
+  | 'AUTHORITY'
+  | 'LICENSE'
+  | 'APPOINTMENT'
+  | 'TRAINING'
+  | 'BACKGROUND'
+  | 'SANCTIONS'
+  | 'INSURANCE'
+  | 'CONTRACT';
 
 export interface RequirementResult {
   readonly code: RequirementCode;
@@ -168,6 +179,9 @@ const checkPassed = (
 
 const insuranceValid = (input: EligibilityInput): RequirementResult => {
   const minimum: Decimal = dec(input.minimumInsurance);
+  if (input.insuranceUnderReview) {
+    return result('INSURANCE', false, 'Errors and omissions cover is waiting for the carrier.');
+  }
   if (input.insuranceLimit === null || input.insuranceExpiresOn === null) {
     return result(
       'INSURANCE',
@@ -191,9 +205,23 @@ const insuranceValid = (input: EligibilityInput): RequirementResult => {
       );
 };
 
+/** A license shows what a state allows. Only the carrier's own approval lets someone sell for it. */
+const authorityGiven = (input: EligibilityInput): RequirementResult => {
+  const where = `this line in ${input.state}`;
+  const reasons: Record<NonNullable<EligibilityInput['authority']> | 'NONE', string> = {
+    APPROVED: `The carrier approved ${where}.`,
+    REQUESTED: `The request for ${where} is waiting for the carrier.`,
+    DECLINED: `The carrier did not approve ${where}.`,
+    ENDED: `Approval for ${where} has ended.`,
+    NONE: `Not approved for ${where}. Ask the carrier to add it.`,
+  };
+  return result('AUTHORITY', input.authority === 'APPROVED', reasons[input.authority ?? 'NONE']);
+};
+
 /** BR-1: may this producer sell this product in this state on this date? Every rule is reported. */
 export const checkEligibility = (input: EligibilityInput): EligibilityResult => {
   const requirements = [
+    authorityGiven(input),
     licenseHeld(input),
     appointmentSatisfied(input),
     trainingComplete(input),

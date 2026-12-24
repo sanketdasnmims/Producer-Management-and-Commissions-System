@@ -21,6 +21,7 @@ export interface HierarchyNode {
   readonly id: string;
   readonly name: string;
   readonly kind: string;
+  readonly status: string;
   readonly level: string | null;
   readonly upperId: string | null;
   readonly premium: string;
@@ -45,17 +46,27 @@ export const hierarchyOn = async (
       uppers.set(link.lowerId, link.upperId);
   }
   const parties = await ctx.tx.query<Omit<HierarchyNode, 'upperId'>>(
-    `SELECT p.id, p.name, p.kind,
+    `SELECT p.id, p.name, p.kind, p.status,
             (SELECT level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $1
                AND (c.effective_to IS NULL OR c.effective_to >= $1) LIMIT 1) AS level,
             (SELECT coalesce(sum(y.annual_premium * s.premium_pct / 100), 0)::numeric(14,2)
-             FROM policy_seller s JOIN policy y ON y.id = s.policy_id
+             FROM policy_holder s JOIN policy y ON y.id = s.policy_id
              WHERE s.party_id = p.id AND y.status = 'IN_FORCE') AS premium
      FROM party p WHERE p.status <> 'PROSPECT' ORDER BY p.name`,
     [date],
   );
   return parties.map((party) => ({ ...party, upperId: uppers.get(party.id) ?? null }));
 };
+
+/** Moves that are live but have not started, each with the change that can still be undone. */
+export const scheduledMoves = (ctx: Ctx) =>
+  ctx.tx.query(
+    `SELECT h.id, p.name, u.name AS upline, h.product_line AS "productLine", h.effective_from AS "startsOn",
+            (SELECT c.id FROM change_set c WHERE c.status = 'LIVE' AND c.undo::text LIKE '%' || h.id || '%' LIMIT 1) AS "changeSetId"
+     FROM hierarchy_link h JOIN party p ON p.id = h.lower_id JOIN party u ON u.id = h.upper_id
+     WHERE h.kind = 'COMPENSATION' AND h.effective_from > $1 ORDER BY h.effective_from, p.name`,
+    [ctx.today],
+  );
 
 export interface MoveRequest {
   readonly partyId: string;
@@ -98,7 +109,18 @@ const planMove = async (ctx: Ctx, request: MoveRequest) => {
     effectiveFrom: request.effectiveFrom,
     effectiveTo: null,
   });
-  return { links, current, problems };
+  const [upline] = await ctx.tx.query<{ name: string; kind: string; status: string }>(
+    'SELECT name, kind, status FROM party WHERE id = $1',
+    [request.uplineId],
+  );
+  const own = !upline
+    ? []
+    : upline.status !== 'ACTIVE'
+      ? [{ message: `${upline.name} is not active.` }]
+      : upline.kind !== 'BUSINESS'
+        ? [{ message: `${upline.name} is a person. Only an agency can be an upline.` }]
+        : [];
+  return { links, current, problems: [...problems, ...own] };
 };
 
 /** P4: shows who and what moves before anything is saved (HIE-12). */
@@ -118,7 +140,7 @@ export const previewMove = async (ctx: Ctx, request: MoveRequest): Promise<MoveP
   ];
   const [premium] = await ctx.tx.query<{ total: string }>(
     `SELECT coalesce(sum(y.annual_premium * s.premium_pct / 100), 0)::numeric(14,2) AS total
-     FROM policy_seller s JOIN policy y ON y.id = s.policy_id
+     FROM policy_holder s JOIN policy y ON y.id = s.policy_id
      WHERE s.party_id = ANY($1) AND y.status = 'IN_FORCE'`,
     [moved],
   );

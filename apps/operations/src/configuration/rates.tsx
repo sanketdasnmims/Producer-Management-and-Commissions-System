@@ -6,6 +6,7 @@ import {
   post,
   readUpload,
   showDate,
+  useLevelName,
   useSession,
   type Change,
   type Configuration,
@@ -32,6 +33,7 @@ export const RateGrid = ({
 }) => {
   const { edit, set } = useDraft();
   const { today } = useSession();
+  const levelName = useLevelName();
   const next = useNextMonth();
   const plan = config.plans.find((item) => item.code === planCode);
   if (!plan) return null;
@@ -72,13 +74,17 @@ export const RateGrid = ({
     ...new Map(current.map((rate) => [`${rate.yearFrom}-${rate.yearTo}`, rate])).values(),
   ].sort((a, b) => a.yearFrom - b.yearFrom);
   const rows = [
-    ...new Map(current.map((rate) => [`${rate.level}|${rate.state ?? ''}`, rate])).values(),
+    ...new Map(
+      current.map((rate) => [`${rate.level}|${rate.state ?? ''}|${rate.productCode ?? ''}`, rate]),
+    ).values(),
   ];
   if (current.length === 0 && coming.length === 0) {
     return (
       <p className="note">No rates yet. Add the first one, or a schedule from a spreadsheet.</p>
     );
   }
+  // The column appears only once a rate is set for one product, so simple plans stay simple.
+  const byProduct = current.some((rate) => rate.productCode !== null);
   const unit = plan.method === 'PEPM' || plan.method === 'FLAT_AMOUNT' ? '$' : '%';
   const pending = (rate: Rate): boolean =>
     set?.changes.some(
@@ -87,6 +93,7 @@ export const RateGrid = ({
         change.planCode === planCode &&
         change.level === rate.level &&
         change.state === rate.state &&
+        (change.productCode ?? null) === rate.productCode &&
         Number(change.yearFrom) === rate.yearFrom,
     ) ?? false;
   return (
@@ -97,6 +104,7 @@ export const RateGrid = ({
             <tr>
               <th scope="col">Level</th>
               <th scope="col">State</th>
+              {byProduct ? <th scope="col">Product</th> : null}
               {columns.map((column) => (
                 <th key={column.id} scope="col" className="number">
                   {yearsOf(column)}
@@ -107,13 +115,21 @@ export const RateGrid = ({
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <th scope="row">{row.level}</th>
+                <th scope="row">{levelName(row.level)}</th>
                 <td>{row.state ?? <span className="quiet">All</span>}</td>
+                {byProduct ? (
+                  <td>
+                    {config.products.find((item) => item.code === row.productCode)?.name ?? (
+                      <span className="quiet">All</span>
+                    )}
+                  </td>
+                ) : null}
                 {columns.map((column) => {
                   const rate = current.find(
                     (item) =>
                       item.level === row.level &&
                       item.state === row.state &&
+                      item.productCode === row.productCode &&
                       item.yearFrom === column.yearFrom &&
                       item.yearTo === column.yearTo,
                   );
@@ -126,11 +142,11 @@ export const RateGrid = ({
                         type="button"
                         className={`cell-button ${pending(rate) ? 'changed' : ''}`}
                         data-agent={
-                          rate.state === null
+                          rate.state === null && rate.productCode === null
                             ? `${planCode}:${rate.level}:${rate.yearFrom}`
                             : undefined
                         }
-                        aria-label={`Change ${rate.level}, ${yearsOf(rate)}, now ${Number(rate.value)}`}
+                        aria-label={`Change ${levelName(rate.level)}, ${yearsOf(rate)}, now ${Number(rate.value)}`}
                         onClick={() =>
                           edit({
                             type: 'SET_RATE',
@@ -161,7 +177,7 @@ export const RateGrid = ({
           {coming
             .map(
               (rate) =>
-                `${rate.level} ${yearsOf(rate).toLowerCase()} becomes ${Number(rate.value)} on ${showDate(rate.effectiveFrom)}`,
+                `${levelName(rate.level)} ${yearsOf(rate).toLowerCase()} becomes ${Number(rate.value)} on ${showDate(rate.effectiveFrom)}`,
             )
             .join('; ')}
           .

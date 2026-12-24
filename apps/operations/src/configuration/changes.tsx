@@ -1,4 +1,14 @@
-import { Load, Page, Problem, Table, Tag, showDate, words, type ChangeSet } from '@pmc/ui';
+import {
+  Load,
+  Page,
+  Problem,
+  Table,
+  Tag,
+  showDate,
+  words,
+  type ChangeSet,
+  useSession,
+} from '@pmc/ui';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { EffectNote, useChangeSetAction } from './draft.js';
@@ -44,6 +54,7 @@ export const ChangesPage = () => {
 export const ChangePage = () => {
   const { id = '' } = useParams();
   const act = useChangeSetAction();
+  const { name } = useSession();
   const button = (label: string, path: string, said: string, main = false) => (
     <button
       className={`button ${main ? 'main' : ''}`}
@@ -65,7 +76,7 @@ export const ChangePage = () => {
               {set.status === 'DRAFT' || set.status === 'TESTED'
                 ? button('Test changes', 'test', 'Test finished', set.status === 'DRAFT')
                 : null}
-              {set.status === 'TESTED'
+              {set.status === 'TESTED' && !(set.needsSecond && set.createdBy === name)
                 ? button('Go live', 'release', 'Changes are live', true)
                 : null}
               {set.status === 'LIVE'
@@ -75,13 +86,18 @@ export const ChangePage = () => {
           }
         >
           <Problem error={act.error} />
+          {set.status === 'TESTED' && set.needsSecond && set.createdBy === name ? (
+            <p className="note hold">
+              This changes who is paid what, so a colleague must put it live. Send them this page.
+            </p>
+          ) : null}
           {set.prompt ? <p className="note accent">Asked: {set.prompt}</p> : null}
           <Table
             label="Steps"
             empty="No steps yet."
             rows={set.descriptions.map((text, index) => ({ text, index }))}
             rowKey={(row) => String(row.index)}
-            columns={[{ name: 'What changes', show: (row) => row.text }]}
+            columns={[{ name: 'What changes', tall: true, show: (row) => row.text }]}
           />
           {set.effect ? <EffectNote effect={set.effect} /> : null}
         </Page>

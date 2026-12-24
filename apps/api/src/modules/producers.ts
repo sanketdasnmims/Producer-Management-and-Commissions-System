@@ -1,9 +1,10 @@
-import { type HierarchyLink, type IsoDate, addDays, isActiveOn } from '@pmc/domain';
+import { type HierarchyLink, type IsoDate, addDays, formatDate, isActiveOn } from '@pmc/domain';
 import { invalid, notFound } from '../http/errors.js';
 import { type ClearanceCell, clearanceMap } from './clearance.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
 import { type EducationStatus, educationFor } from './people.js';
 import { loadLinks } from './hierarchy.js';
+import { levelNames } from './levels.js';
 
 export interface ProducerSummary {
   readonly id: string;
@@ -27,9 +28,9 @@ export const listProducers = (ctx: Ctx, search: string, limit = 200): Promise<Pr
              WHERE h.lower_id = p.id AND h.kind = 'COMPENSATION' AND h.effective_from <= $2
                AND (h.effective_to IS NULL OR h.effective_to >= $2)
              ORDER BY h.product_line NULLS FIRST LIMIT 1) AS upline,
-            (SELECT count(*)::int FROM policy_seller s WHERE s.party_id = p.id) AS policies,
+            (SELECT count(*)::int FROM policy_holder s WHERE s.party_id = p.id) AS policies,
             (SELECT coalesce(sum(y.annual_premium * s.premium_pct / 100), 0)::numeric(14,2)
-             FROM policy_seller s JOIN policy y ON y.id = s.policy_id
+             FROM policy_holder s JOIN policy y ON y.id = s.policy_id
              WHERE s.party_id = p.id AND y.status = 'IN_FORCE') AS premium
      FROM party p
      WHERE $1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.npn LIKE $1 || '%'
@@ -58,6 +59,10 @@ export interface ProducerDetail {
   readonly syncedAt: string | null;
   readonly syncSource: string | null;
   readonly syncProblem: string | null;
+  readonly endedOn: IsoDate | null;
+  readonly endedReason: string | null;
+  readonly renewalsEndOn: IsoDate | null;
+  readonly requests: object[];
   readonly owed: string;
   readonly since: IsoDate | null;
   readonly education: EducationStatus[];
@@ -87,13 +92,14 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
       | 'timeline'
       | 'education'
       | 'courses'
+      | 'requests'
     >
   >(
     `SELECT id, name, kind, npn, email, channel, status, pay_frequency AS "payFrequency",
             bank_last4 AS "bankLast4", phone, address_line AS "addressLine", city, home_state AS "homeState",
-            postal_code AS "postalCode", contact_by AS "contactBy", bank_changed_on AS "bankChangedOn",
+            postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", bank_changed_on AS "bankChangedOn",
             pay_hold_reason AS "payHold", synced_at::text AS "syncedAt", sync_source AS "syncSource",
-            sync_problem AS "syncProblem",
+            sync_problem AS "syncProblem", ended_on AS "endedOn", ended_reason AS "endedReason", renewals_end_on AS "renewalsEndOn",
             (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account
              WHERE party_id = party.id)::text AS owed,
             (SELECT min(effective_from) FROM contract WHERE party_id = party.id) AS since
@@ -113,6 +119,11 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
   return {
     ...party,
     clearance: await clearanceMap(ctx, id),
+    requests: await tx.query(
+      `SELECT id, state, product_line AS "productLine", status, reason, asked_at::text AS "askedAt" FROM selling_authority
+       WHERE party_id = $1 AND status IN ('REQUESTED', 'DECLINED') ORDER BY asked_at DESC`,
+      [id],
+    ),
     licenses: await tx.query(
       `SELECT id, state, number, line_of_authority AS "lineOfAuthority", status,
               expires_on AS "expiresOn" FROM license WHERE party_id = $1 ORDER BY state`,
@@ -132,13 +143,14 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
     checks: await tx.query(
       `SELECT kind, result,
               CASE WHEN $2 OR kind = 'INSURANCE' THEN detail ELSE '' END AS detail,
-              limit_amount AS "limit", expires_on AS "expiresOn"
+              limit_amount AS "limit", expires_on AS "expiresOn", notice_on AS "noticeOn"
        FROM credential_check WHERE party_id = $1 ORDER BY kind`,
       // INB-2 and NFR-6: without access to sensitive records, a person sees that a check is under review, never the finding.
       [id, seesSensitive(ctx)],
     ),
     contracts: await tx.query(
       `SELECT id, level, advance_months AS "advanceMonths", recovery_pct AS "recoveryPct",
+              advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths",
               effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
        FROM contract WHERE party_id = $1 ORDER BY effective_from DESC`,
       [id],
@@ -172,6 +184,8 @@ export const setContract = async (
     readonly level: string;
     readonly advanceMonths: number;
     readonly recoveryPct: number;
+    readonly advanceCap?: string | null | undefined;
+    readonly advanceCapMonths?: number | undefined;
     readonly effectiveFrom: IsoDate;
   },
 ): Promise<void> => {
@@ -182,7 +196,7 @@ export const setContract = async (
   if (current) {
     if (current.effective_from >= terms.effectiveFrom) {
       throw invalid(
-        `The current contract starts on ${current.effective_from}. Choose a later date.`,
+        `The current contract starts on ${formatDate(current.effective_from)}. Choose a later date.`,
       );
     }
     await ctx.tx.query('UPDATE contract SET effective_to = $2 WHERE id = $1', [
@@ -191,14 +205,22 @@ export const setContract = async (
     ]);
   }
   await ctx.tx.query(
-    `INSERT INTO contract (party_id, level, advance_months, recovery_pct, effective_from)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [partyId, terms.level, terms.advanceMonths, terms.recoveryPct, terms.effectiveFrom],
+    `INSERT INTO contract (party_id, level, advance_months, recovery_pct, effective_from, advance_cap, advance_cap_months)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      partyId,
+      terms.level,
+      terms.advanceMonths,
+      terms.recoveryPct,
+      terms.effectiveFrom,
+      terms.advanceCap ?? null,
+      terms.advanceCapMonths ?? 12,
+    ],
   );
   await audit(ctx, {
     action: 'CONTRACT_SET',
     subject: ['party', partyId],
-    summary: `${terms.level} from ${terms.effectiveFrom}`,
+    summary: `${(await levelNames(ctx))[terms.level] ?? terms.level} from ${formatDate(terms.effectiveFrom)}`,
     before: current ?? null,
     after: terms,
   });

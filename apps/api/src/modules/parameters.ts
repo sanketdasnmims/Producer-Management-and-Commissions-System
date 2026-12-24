@@ -26,7 +26,13 @@ export const PARAMETERS = {
   auto_approve_clean_cases: {
     label: 'Approve clean onboarding cases without a person',
     unit: 'yes or no',
-    value: true,
+    value: false,
+  },
+  review_days: { label: 'Working days we take to review an application', unit: 'days', value: 2 },
+  adverse_wait_days: {
+    label: 'Working days between a first notice and turning someone down',
+    unit: 'days',
+    value: 5,
   },
 } as const satisfies Record<
   string,

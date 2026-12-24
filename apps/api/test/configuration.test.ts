@@ -232,7 +232,10 @@ describe('change sets (CFG, RAT-7)', () => {
       },
     ]);
     await admin.post(`/api/change-sets/${id}/test`);
-    await admin.post(`/api/change-sets/${id}/release`);
+    // A move changes who earns overrides, so the person who made it cannot put it live (UI-11).
+    expect((await admin.send('POST', `/api/change-sets/${id}/release`)).status).toBe(403);
+    const other = await world.as(people.second);
+    await other.post(`/api/change-sets/${id}/release`);
     expect(await snapshot()).not.toEqual(before);
     await admin.post(`/api/change-sets/${id}/undo`);
     expect(await snapshot()).toEqual(before);

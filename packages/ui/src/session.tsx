@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, createContext, useContext } from 'react';
 import { ApiError, get } from './api.js';
 import type { Session } from './types.js';
+import { words } from './format.js';
 import { SignIn } from './sign-in.js';
 
 const SessionContext = createContext<Session | null>(null);
@@ -12,12 +13,17 @@ export const useSession = (): Session => {
   return session;
 };
 
+/** What the carrier calls each commission level. */
+export const useLevelName = (): ((code: string | null | undefined) => string) => {
+  const { levels } = useSession();
+  return (code) => (code ? (levels[code] ?? words(code)) : '');
+};
+
 export const SessionGate = ({
-  title,
+  app,
   children,
 }: {
-  /** The name of the app, shown on its own sign-in page. */
-  readonly title: string;
+  readonly app: 'portal' | 'operations';
   readonly children: ReactNode;
 }) => {
   const { data, error } = useQuery({
@@ -33,5 +39,5 @@ export const SessionGate = ({
   });
   if (error) return <main>{error.message}</main>;
   if (data === undefined) return null;
-  return data ? <SessionContext value={data}>{children}</SessionContext> : <SignIn title={title} />;
+  return data ? <SessionContext value={data}>{children}</SessionContext> : <SignIn app={app} />;
 };

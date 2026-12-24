@@ -18,6 +18,12 @@ import {
   openDocument,
   reviewDocument,
 } from '../../modules/documents.js';
+import {
+  applicationArrived,
+  listWaiting,
+  planBatch,
+  sendBatch,
+} from '../../modules/just-in-time.js';
 import { addNote, listMessages, listNotes, sendMessage } from '../../modules/messages.js';
 import {
   assignCase,
@@ -27,6 +33,9 @@ import {
   inviteMany,
   listCases,
   listInvitations,
+  returnCase,
+  setCaseTerms,
+  termChoices,
   withdrawInvitation,
 } from '../../modules/onboarding.js';
 import {
@@ -66,7 +75,18 @@ import { listWorkItems } from '../../modules/work-items.js';
 import { invalid } from '../errors.js';
 import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
-import { bank, contact, date, document, reason, state, upload } from '../schemas.js';
+import {
+  arrival,
+  bank,
+  caseTerms,
+  productLine,
+  contact,
+  date,
+  document,
+  reason,
+  state,
+  upload,
+} from '../schemas.js';
 
 const authority = z.enum(['LIFE', 'HEALTH', 'PROPERTY_CASUALTY']);
 const kinds = Object.keys(DOCUMENT_KINDS) as [DocumentKind, ...DocumentKind[]];
@@ -157,6 +177,27 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     query: z.object({ partyId: z.uuid().optional(), status: z.string().max(20).optional() }),
     handle: (ctx, { query }) => listFilings(ctx, query),
   });
+  route('GET', '/api/appointments/waiting', { for: ops, handle: listWaiting });
+  route('POST', '/api/appointments/arrived', {
+    for: ops,
+    body: arrival,
+    handle: (ctx, { body }) => applicationArrived(ctx, ports, body),
+  });
+  const batch = z.object({
+    partyIds: z.array(z.uuid()).min(1, 'Choose at least one producer.').max(200),
+    states: z.array(state).min(1, 'Choose at least one state.').max(50),
+    lines: z.array(productLine).min(1, 'Choose at least one line.'),
+  });
+  route('POST', '/api/appointments/plan', {
+    for: ops,
+    body: batch,
+    handle: (ctx, { body }) => planBatch(ctx, body),
+  });
+  route('POST', '/api/appointments/send', {
+    for: ops,
+    body: batch,
+    handle: (ctx, { body }) => sendBatch(ctx, ports, body),
+  });
   route('POST', '/api/filings/bulk', {
     for: ops,
     body: bulk,
@@ -198,12 +239,36 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
     body: z.object({ reason }),
     handle: (ctx, { params, body }) => closeCase(ctx, ports, params.id, body.reason),
   });
+  route('POST', '/api/applications/:id/terms', {
+    for: ops,
+    params: byId,
+    body: caseTerms,
+    handle: (ctx, { params, body }) => setCaseTerms(ctx, params.id, body),
+  });
+  route('POST', '/api/applications/:id/return', {
+    for: ops,
+    params: byId,
+    body: z.object({
+      corrections: z
+        .array(
+          z.object({
+            step: z.string().max(60),
+            note: z.string().trim().min(5, 'Say what is needed.').max(400),
+          }),
+        )
+        .min(1, 'Choose what needs a correction.')
+        .max(20),
+    }),
+    handle: (ctx, { params, body }) => returnCase(ctx, ports, params.id, body.corrections),
+  });
+  route('GET', '/api/term-choices', { for: ops, handle: termChoices });
   route('GET', '/api/invitations', { for: ops, handle: listInvitations });
   route('POST', '/api/invitations', {
     for: ops,
     body: z.object({
       email: z.email('Enter a full email address.'),
       name: z.string().trim().max(120).default(''),
+      terms: caseTerms.optional(),
     }),
     handle: (ctx, { body }) => invite(ctx, ports, body),
   });
@@ -383,6 +448,44 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       },
     });
   }
+
+  // Lists people keep
+  route('GET', '/api/views', {
+    for: ops,
+    handle: (ctx) =>
+      ctx.tx.query(
+        `SELECT v.id, v.name, v.path, v.shared, u.name AS owner, v.owner_id = $1 AS own FROM saved_view v
+         JOIN app_user u ON u.id = v.owner_id WHERE v.shared OR v.owner_id = $1 ORDER BY v.name`,
+        [ctx.actor.id],
+      ),
+  });
+  route('POST', '/api/views', {
+    for: ops,
+    body: z.object({
+      name: z.string().trim().min(2, 'Give it a name.').max(60),
+      path: z
+        .string()
+        .regex(/^\/production\/[a-z-]+(\?[\w=&%+.-]*)?$/)
+        .max(500),
+      shared: z.boolean().default(false),
+    }),
+    handle: async (ctx, { body }) => {
+      await ctx.tx.query(
+        'INSERT INTO saved_view (name, path, shared, owner_id) VALUES ($1, $2, $3, $4)',
+        [body.name, body.path, body.shared, ctx.actor.id],
+      );
+    },
+  });
+  route('DELETE', '/api/views/:id', {
+    for: ops,
+    params: byId,
+    handle: async (ctx, { params }) => {
+      await ctx.tx.query('DELETE FROM saved_view WHERE id = $1 AND owner_id = $2', [
+        params.id,
+        ctx.actor.id,
+      ]);
+    },
+  });
 
   // People who work here
   route('GET', '/api/colleagues', { for: ops, handle: listColleagues });

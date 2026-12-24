@@ -16,17 +16,25 @@ export interface ProductTerms {
   readonly productLine: ProductLine;
   readonly lineOfAuthority: string;
   readonly chargebackRule: ChargebackRule;
+  readonly advanceMonths: number | null;
 }
 
 /** Everything the calculator needs besides the event itself. A preview swaps in changed rates. */
 export interface Terms {
   readonly plans: readonly CommissionPlan[];
   readonly rates: readonly RateRow[];
-  readonly contracts: readonly ContractFact[];
+  readonly contracts: readonly (ContractFact & {
+    readonly advanceCap?: string | null;
+    readonly advanceCapMonths?: number;
+  })[];
   readonly links: readonly HierarchyLink[];
   readonly products: ReadonlyMap<string, ProductTerms>;
   /** Keyed by product line and state. */
   readonly limits: ReadonlyMap<string, string>;
+  /** The most one plan pays a producer early in 12 months. */
+  readonly advanceCaps: ReadonlyMap<string, string>;
+  /** The last day someone with an ended contract earns on renewals. */
+  readonly renewalsEnd: ReadonlyMap<string, string>;
 }
 
 export const loadPlans = (ctx: Ctx): Promise<CommissionPlan[]> =>
@@ -47,7 +55,7 @@ export const loadTerms = async (ctx: Ctx): Promise<Terms> => {
   const { tx } = ctx;
   const products = await tx.query<ProductTerms>(
     `SELECT id, code, name, product_line AS "productLine", line_of_authority AS "lineOfAuthority",
-            chargeback_rule AS "chargebackRule" FROM product`,
+            chargeback_rule AS "chargebackRule", advance_months AS "advanceMonths" FROM product`,
   );
   const limits = await tx.query<{ key: string; limit: string }>(
     `SELECT product_line || ':' || state AS key, limit_pct::text AS "limit" FROM compensation_limit`,
@@ -55,9 +63,25 @@ export const loadTerms = async (ctx: Ctx): Promise<Terms> => {
   return {
     plans: await loadPlans(ctx),
     rates: await loadRates(ctx),
-    contracts: await tx.query<ContractFact>(
+    advanceCaps: new Map(
+      (
+        await tx.query<{ code: string; cap: string }>(
+          'SELECT code, advance_cap::text AS cap FROM commission_plan WHERE advance_cap IS NOT NULL',
+        )
+      ).map((row) => [row.code, row.cap]),
+    ),
+    renewalsEnd: new Map(
+      (
+        await tx.query<{ id: string; day: string }>(
+          'SELECT id, renewals_end_on AS day FROM party WHERE renewals_end_on IS NOT NULL',
+        )
+      ).map((row) => [row.id, row.day]),
+    ),
+    contracts: await tx.query<Terms['contracts'][number]>(
       `SELECT party_id AS "partyId", level, advance_months AS "advanceMonths",
-              effective_from AS "effectiveFrom", effective_to AS "effectiveTo" FROM contract`,
+              advance_cap::text AS "advanceCap", advance_cap_months AS "advanceCapMonths",
+              effective_from AS "effectiveFrom", effective_to AS "effectiveTo",
+              coalesce((SELECT name FROM level WHERE code = contract.level), contract.level) AS "levelName" FROM contract`,
     ),
     links: await loadLinks(ctx),
     products: new Map(products.map((product) => [product.id, product])),

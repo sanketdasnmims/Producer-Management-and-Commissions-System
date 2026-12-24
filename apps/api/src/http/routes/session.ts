@@ -1,11 +1,21 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Config } from '../../config.js';
-import { createSession, signIn, signOut } from '../../modules/identity.js';
-import { ROLES } from '../../modules/permissions.js';
+import {
+  type NewSession,
+  createSession,
+  finishReset,
+  signIn,
+  signOut,
+  startReset,
+} from '../../modules/identity.js';
+import { levelNames } from '../../modules/levels.js';
+import { ROLES, type Role } from '../../modules/permissions.js';
+import { livePortal } from '../../modules/portal.js';
 import { DEMO_USERS } from '../../seed/demo.js';
 import { notFound } from '../errors.js';
 import { type Services, requireSignIn } from '../route.js';
+import { newPassword } from '../schemas.js';
 
 /** Each app has its own sign-in, so one browser can hold both without mixing them up. */
 export const cookieFor = (request: FastifyRequest): string =>
@@ -21,24 +31,88 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
   } as const;
   const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
 
-  app.get('/api/session/options', async () => ({
-    demo: config.DEMO_MODE
-      ? DEMO_USERS.map(({ email, name, tenant, role }) => ({
-          email,
-          name,
-          tenant,
-          role,
-          roleLabel: ROLES[role],
-        }))
-      : [],
-  }));
+  /** Operations people work in both apps, so signing in to one signs them in to the other. */
+  const finish = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    { session, role }: { readonly session: NewSession; readonly role: Role },
+  ) => {
+    const names = role === 'OPERATIONS' ? ['pmc_operations', 'pmc_portal'] : ['pmc_portal'];
+    for (const name of names)
+      reply.setCookie(name, session.token, { ...cookie, maxAge: session.maxAge });
+    const asked = request.headers['x-app'] === 'portal' ? 'portal' : 'operations';
+    // The list on the page only says where to land. The account decides what is allowed.
+    return {
+      next: 'DONE',
+      app: role === 'PRODUCER' ? 'portal' : asked,
+      wrongApp: role === 'PRODUCER' && asked === 'operations',
+    };
+  };
+
+  app.get('/api/session/options', async (request) => {
+    const { carrier } = z.object({ carrier: z.string().max(60).optional() }).parse(request.query);
+    const tenants = await services.db.system((tx) =>
+      tx.query<{ id: string; slug: string; name: string }>('SELECT id, slug, name FROM tenant'),
+    );
+    const own =
+      tenants.find((tenant) => tenant.slug === carrier) ??
+      (tenants.length === 1 ? tenants[0] : undefined);
+    const portal =
+      own &&
+      (await services.db.tenant(own.id, (tx) =>
+        livePortal({
+          tx,
+          today: services.today(),
+          via: 'SYSTEM',
+          actor: { id: '', name: '', partyId: null, role: 'PRODUCER' },
+        }),
+      ));
+    return {
+      carrier:
+        own && portal
+          ? { slug: own.slug, name: portal.brand.displayName, color: portal.brand.color }
+          : null,
+      demo: config.DEMO_MODE
+        ? DEMO_USERS.map(({ email, name, tenant, role }) => ({
+            email,
+            name,
+            tenant,
+            role,
+            roleLabel: ROLES[role],
+          }))
+        : [],
+    };
+  });
 
   app.post('/api/session', limited, async (request, reply) => {
-    const { email, password } = z
-      .object({ email: z.string().max(200), password: z.string().max(200) })
+    const input = z
+      .object({
+        email: z.string().max(200),
+        password: z.string().max(200),
+        code: z.string().trim().max(10).optional(),
+      })
       .parse(request.body);
-    const { token, maxAge } = await signIn(services.db, email, password);
-    reply.setCookie(cookieFor(request), token, { ...cookie, maxAge });
+    const result = await signIn(services.db, services.ports.files, input);
+    return result.next === 'DONE' ? finish(request, reply, result) : result;
+  });
+  app.post('/api/session/forgot', limited, async (request) => {
+    const { email } = z
+      .object({ email: z.email('Enter a full email address.') })
+      .parse(request.body);
+    const path = await startReset(
+      services.db,
+      services.ports.mail,
+      email,
+      `${request.protocol}://${request.host}`,
+    );
+    // A demo sends no email, so the link is shown. Never outside a demo, where it would hand over accounts.
+    return { ok: true, demoPath: config.DEMO_MODE && services.ports.mail.simulated ? path : null };
+  });
+  app.post('/api/session/reset', limited, async (request) => {
+    const { token, password } = z
+      .object({ token: z.string().min(20).max(100), password: newPassword })
+      .parse(request.body);
+    await finishReset(services.db, token, password);
     return { ok: true };
   });
 
@@ -46,15 +120,28 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     app.post('/api/session/demo', async (request, reply) => {
       const { email } = z.object({ email: z.string() }).parse(request.body);
       if (!DEMO_USERS.some((user) => user.email === email)) throw notFound('That demo person');
-      const { token, maxAge } = await createSession(services.db, email);
-      reply.setCookie(cookieFor(request), token, { ...cookie, maxAge });
-      return { ok: true };
+      return finish(request, reply, await createSession(services.db, email));
     });
   }
 
   app.get('/api/session', async (request) => {
     const { actor, tenant, email } = requireSignIn(request);
+    const { levels, party } = await services.db.tenant(tenant.id, async (tx) => ({
+      levels: await levelNames({ tx, actor, today: services.today(), via: 'PERSON' }),
+      party: actor.partyId
+        ? (
+            await tx.query<{ status: string; kind: string }>(
+              'SELECT status, kind FROM party WHERE id = $1',
+              [actor.partyId],
+            )
+          )[0]
+        : undefined,
+    }));
     return {
+      id: actor.id,
+      levels,
+      partyStatus: party?.status ?? null,
+      partyKind: party?.kind ?? null,
       name: actor.name,
       email,
       partyId: actor.partyId,
@@ -76,7 +163,7 @@ export const sessionRoutes = (app: FastifyInstance, services: Services, config: 
     const token = request.cookies[cookieFor(request)];
     const unsigned = token ? request.unsignCookie(token) : null;
     if (unsigned?.valid) await signOut(services.db, unsigned.value);
-    reply.clearCookie(cookieFor(request), cookie);
+    for (const name of ['pmc_operations', 'pmc_portal']) reply.clearCookie(name, cookie);
     return { ok: true };
   });
 };

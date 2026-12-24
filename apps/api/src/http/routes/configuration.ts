@@ -26,11 +26,17 @@ import { document, percent, positiveAmount, state } from '../schemas.js';
 
 const readConfiguration = async (ctx: Ctx) => {
   const values = await loadParameters(ctx);
+  const caps = await ctx.tx.query<{ code: string; cap: string | null }>(
+    'SELECT code, advance_cap::text AS cap FROM commission_plan',
+  );
   return {
-    plans: await loadPlans(ctx),
+    plans: (await loadPlans(ctx)).map((plan) => ({
+      ...plan,
+      advanceCap: caps.find((row) => row.code === plan.code)?.cap ?? null,
+    })),
     rates: await loadRates(ctx),
     products: await ctx.tx.query(
-      `SELECT code, name, product_line AS "productLine" FROM product ORDER BY product_line, name`,
+      `SELECT code, name, product_line AS "productLine", advance_months AS "advanceMonths" FROM product ORDER BY product_line, name`,
     ),
     programs: await listPrograms(ctx),
     stateRules: await ctx.tx.query(

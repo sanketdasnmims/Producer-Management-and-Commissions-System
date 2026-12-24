@@ -17,6 +17,7 @@ import {
   showDate,
   useAct,
   useSession,
+  useLevelName,
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -162,7 +163,11 @@ export const ScenariosPage = () => {
   );
 };
 
-const describe = (change: ScenarioChange, config: Configuration): string => {
+const describe = (
+  change: ScenarioChange,
+  config: Configuration,
+  levelName: (code: string) => string,
+): string => {
   if (change.type === 'BONUS') {
     const program = config.programs.find((item) => item.id === change.programId);
     return `${program?.name ?? 'Bonus'}: ${change.levels.map((level) => `${level.name} pays ${level.bonusPct}%`).join(', ')}`;
@@ -170,7 +175,7 @@ const describe = (change: ScenarioChange, config: Configuration): string => {
   const plan = config.plans.find((item) => item.code === change.planCode)?.name ?? change.planCode;
   return change.type === 'TIERS'
     ? `${plan}: ${change.bands.map((band) => `${band.upTo ? `up to ${formatMoney(band.upTo)}` : 'above'} ${band.ratePct}%`).join(', ')}`
-    : `${plan}, ${change.level}${change.state ? ` in ${change.state}` : ''}, ${change.yearFrom === change.yearTo ? `year ${change.yearFrom}` : `years ${change.yearFrom} to ${change.yearTo === 99 ? 'the end' : change.yearTo}`}: ${change.value}`;
+    : `${plan}, ${levelName(change.level)}${change.state ? ` in ${change.state}` : ''}, ${change.yearFrom === change.yearTo ? `year ${change.yearFrom}` : `years ${change.yearFrom} to ${change.yearTo === 99 ? 'the end' : change.yearTo}`}: ${change.value}`;
 };
 
 type Kind = ScenarioChange['type'];
@@ -184,6 +189,7 @@ const ChangeDrawer = ({
   readonly add: (change: ScenarioChange) => Promise<unknown>;
   readonly close: () => void;
 }) => {
+  const levelName = useLevelName();
   const [kind, setKind] = useState<Kind>('RATE');
   const tiered = config.plans.filter((plan) => plan.bands && plan.bands.length > 0);
   const rated = config.plans.filter((plan) => !tiered.includes(plan));
@@ -296,7 +302,7 @@ const ChangeDrawer = ({
             <select name="rate" key={plan?.code}>
               {rates.map((rate) => (
                 <option key={rate.id} value={rate.id}>
-                  {rate.level}
+                  {levelName(rate.level)}
                   {rate.state ? `, ${rate.state}` : ''}
                   {rate.yearFrom === 1 && rate.yearTo === 99
                     ? ''
@@ -345,6 +351,7 @@ const ScenarioView = ({
   readonly scenario: Scenario;
   readonly config: Configuration;
 }) => {
+  const levelName = useLevelName();
   const navigate = useNavigate();
   const client = useQueryClient();
   const act = useAct();
@@ -412,7 +419,7 @@ const ScenarioView = ({
               <ul className="rows">
                 {scenario.changes.map((item, index) => (
                   <li key={index}>
-                    <span className="grow">{describe(item, config)}</span>
+                    <span className="grow">{describe(item, config, levelName)}</span>
                     <button
                       type="button"
                       className="link-button"

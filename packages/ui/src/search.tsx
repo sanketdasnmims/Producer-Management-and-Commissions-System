@@ -20,8 +20,11 @@ const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 /** UX-4: one box for every record and page. Ctrl K, or Command K on a Mac, opens it anywhere. */
 export const SearchBox = ({
   pages,
+  actions = [],
   toPath,
 }: {
+  /** Common things to start, such as inviting a producer. */
+  readonly actions?: readonly SearchPage[];
   readonly pages: readonly SearchPage[];
   readonly toPath: (found: Found) => string;
 }) => {
@@ -55,6 +58,15 @@ export const SearchBox = ({
       detail: item.detail,
       to: toPath(item),
     })),
+    ...actions
+      .filter((item) => item.label.toLowerCase().includes(query.toLowerCase()))
+      .slice(0, query ? 5 : 3)
+      .map((item) => ({
+        key: `do${item.label}`,
+        title: item.label,
+        detail: 'Do this',
+        to: item.to,
+      })),
     ...pages
       .filter((page) => page.label.toLowerCase().includes(query.toLowerCase()))
       .slice(0, query ? 5 : 8)

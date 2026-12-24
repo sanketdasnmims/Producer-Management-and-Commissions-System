@@ -11,7 +11,7 @@ type Phase = 'IDLE' | 'PLANNING' | 'PLANNED' | 'WORKING' | 'PAUSED' | 'TESTED' |
 const MODES: Record<Mode, string> = {
   EACH: 'Ask before every step',
   LIVE: 'Ask before going live',
-  ALL: 'Do everything, including going live',
+  ALL: 'Do everything. Changes to pay still wait for a colleague',
 };
 const IDEAS = [
   'Raise Life level by 1 point for all levels from next month',
@@ -122,7 +122,7 @@ export const Agent = () => {
       await navigate(`/configuration/changes/${id}`);
       let result = await post<ChangeSet>(`/change-sets/${id}/test`);
       setSet(result);
-      if (mode === 'ALL') {
+      if (mode === 'ALL' && !result.needsSecond) {
         await ready();
         result = await post<ChangeSet>(`/change-sets/${id}/release`);
         setSet(result);
@@ -228,6 +228,11 @@ export const Agent = () => {
         {phase === 'STOPPED' ? (
           <p>Stopped. Nothing went live. The steps already done are in your changes.</p>
         ) : null}
+        {phase === 'TESTED' && set?.needsSecond ? (
+          <p className="note hold">
+            This changes pay, so a colleague must put it live. Send them this page.
+          </p>
+        ) : null}
         <Problem error={error} />
         <div className="row">
           {phase === 'PLANNED' && plan && plan.steps.length > 0 ? (
@@ -254,7 +259,7 @@ export const Agent = () => {
               Stop
             </button>
           ) : null}
-          {phase === 'TESTED' ? (
+          {phase === 'TESTED' && !set?.needsSecond ? (
             <button type="button" className="button main" onClick={() => void decide('release')}>
               Go live
             </button>

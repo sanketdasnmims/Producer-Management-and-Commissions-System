@@ -31,6 +31,10 @@ await db.system(async (tx) => {
     [slug, name],
   );
   await tx.query(
+    `INSERT INTO level (tenant_id, code, name) VALUES ($1, 'STREET', 'Producer'), ($1, 'GA', 'General agency')`,
+    [tenant?.id],
+  );
+  await tx.query(
     `INSERT INTO app_user (tenant_id, email, name, role, password_hash, sees_sensitive)
      VALUES ($1, lower($2), $3, 'OPERATIONS', $4, true)`,
     [tenant?.id, email, admin, await hashPassword(password)],

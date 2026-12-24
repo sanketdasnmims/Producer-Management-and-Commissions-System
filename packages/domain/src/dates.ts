@@ -18,6 +18,17 @@ export const isIsoDate = (value: string): boolean =>
 export const addDays = (date: IsoDate, days: number): IsoDate =>
   fromTime(toTime(date) + days * DAY);
 
+/** The day that comes after this many working days. Holidays are not known here, so they count. */
+export const plusWorkingDays = (date: IsoDate, days: number): IsoDate => {
+  let result = date;
+  for (let left = days; left > 0;) {
+    result = addDays(result, 1);
+    const weekday = new Date(`${result}T00:00:00Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) left -= 1;
+  }
+  return result;
+};
+
 export const daysBetween = (from: IsoDate, to: IsoDate): number =>
   Math.round((toTime(to) - toTime(from)) / DAY);
 

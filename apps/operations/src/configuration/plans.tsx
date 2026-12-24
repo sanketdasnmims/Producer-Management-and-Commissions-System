@@ -6,7 +6,8 @@ import {
   Table,
   plural,
   showDate,
-  words,
+  METHODS,
+  PAID_ON,
 } from '@pmc/ui';
 import { useState } from 'react';
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router';
@@ -17,22 +18,6 @@ import { EditButton, Setup, useNextMonth } from './shared.js';
 import { useDraft } from './draft.js';
 
 type Plan = Configuration['plans'][number];
-
-export const PAID_ON: Record<string, string> = {
-  COLLECTED: 'Premium as it is collected',
-  WRITTEN: 'Premium when the policy is issued',
-  LIVES: 'Covered employees each month',
-  ACCOUNT_VALUE: 'Account value',
-};
-export const METHODS: Record<string, string> = {
-  PERCENT: 'Percent by policy year',
-  FLAT_AMOUNT: 'Flat amount',
-  MARGINAL_TIER: 'Tiers, each band at its own rate',
-  WHOLE_TIER: 'Tiers, one rate for everything',
-  PEPM: 'Dollars per employee',
-  TRAIL: 'Trail on account value',
-  TARGET_EXCESS: 'Target and excess premium',
-};
 
 export const onPlan = (config: Configuration, code: string): Assignment[] =>
   config.assignments.filter((item) => item.planCode === code && item.effectiveTo === null);
@@ -61,8 +46,8 @@ export const PlansPage = () => {
           open={(plan) => void navigate(`/configuration/plans/${plan.code}/flow`)}
           columns={[
             { name: 'Plan', show: (plan) => plan.name },
-            { name: 'How it pays', show: (plan) => METHODS[plan.method] ?? words(plan.method) },
-            { name: 'Paid on', show: (plan) => PAID_ON[plan.basis] ?? words(plan.basis) },
+            { name: 'How it pays', show: (plan) => METHODS[plan.method] },
+            { name: 'Paid on', show: (plan) => PAID_ON[plan.basis] },
             {
               name: 'Producers',
               number: true,
@@ -189,6 +174,7 @@ export const PlanPage = () => {
                     planCode: code,
                     name: plan.name,
                     renewalHierarchy: plan.renewalHierarchy,
+                    advanceCap: plan.advanceCap,
                   }}
                 >
                   Plan settings

@@ -29,7 +29,8 @@ import { TAX_QUESTIONS, yearEndTotals } from '../../modules/statements.js';
 import { API_DESCRIPTION } from '../api-description.js';
 import { sendFile } from '../files.js';
 import { type Services, asSystem, byId, parseWith, routesFor } from '../route.js';
-import { date, document, positiveAmount, productLine, reason, state } from '../schemas.js';
+import { arrival, date, document, positiveAmount, productLine, reason, state } from '../schemas.js';
+import { applicationArrived } from '../../modules/just-in-time.js';
 import { eventSchema, policySchema } from './commissions.js';
 
 const filters = z.object({
@@ -227,6 +228,12 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
     asSystem(services, request, async (ctx) => ({
       id: await recordPolicy(ctx, services.ports, parseWith(policySchema, request.body)),
     })),
+  );
+  // An application came in. A held appointment is sent now (APT-4).
+  app.post('/api/v1/applications', (request) =>
+    asSystem(services, request, (ctx) =>
+      applicationArrived(ctx, services.ports, parseWith(arrival, request.body)),
+    ),
   );
   app.post('/api/v1/events', (request) =>
     asSystem(services, request, async (ctx) => ({

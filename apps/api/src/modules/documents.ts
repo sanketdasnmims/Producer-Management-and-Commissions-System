@@ -197,6 +197,15 @@ export const reviewDocument = async (
     ],
   );
   const { label } = DOCUMENT_KINDS[found.kind];
+  if (found.kind === 'INSURANCE' && decision.accept && decision.expiresOn) {
+    // A renewal: the end date a person read from the certificate becomes the cover on file.
+    await ctx.tx.query(
+      `UPDATE credential_check SET result = 'CLEAR', expires_on = $2, decided_by = $3, updated_at = now()
+       WHERE party_id = $1 AND kind = 'INSURANCE' AND limit_amount IS NOT NULL`,
+      [found.partyId, decision.expiresOn, ctx.actor.name],
+    );
+    await closeWorkItem(ctx, 'INSURANCE_REVIEW', found.partyId, 'Certificate accepted');
+  }
   await closeWorkItem(ctx, 'DOCUMENT', id, decision.accept ? 'Accepted' : 'Turned down');
   await audit(ctx, {
     action: 'DOCUMENT_REVIEWED',

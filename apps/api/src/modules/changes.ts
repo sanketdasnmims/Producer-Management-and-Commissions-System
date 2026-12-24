@@ -125,6 +125,15 @@ export const changeSchema = z.discriminatedUnion('type', [
     name: z.string().min(2).max(60),
     /** HIE-10: who earns overrides on renewals after a producer moves. */
     renewalHierarchy: z.enum(['AT_ISSUE', 'CURRENT']),
+    /** The most this plan pays one producer early in 12 months. Null means no limit. */
+    advanceCap: z.coerce.number().min(0).max(100_000_000).nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('SET_PRODUCT'),
+    productCode: z.string().min(1),
+    name: z.string().min(2).max(60),
+    /** Null follows each producer's contract. */
+    advanceMonths: z.coerce.number().int().min(0).max(12).nullable(),
   }),
   z.object({
     type: z.literal('ASSIGN_PLAN'),
@@ -174,10 +183,13 @@ const years = (from: number, to: number): string =>
       : `years ${from} to ${to}`;
 
 /** One line a person can check at a glance. */
-export const describeChange = (change: Change): string => {
+export const describeChange = (
+  change: Change,
+  names: Readonly<Record<string, string>> = {},
+): string => {
   switch (change.type) {
     case 'SET_RATE':
-      return `${change.planCode}, ${change.level}, ${change.state ?? 'all states'}, ${years(change.yearFrom, change.yearTo)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
+      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':
@@ -187,13 +199,15 @@ export const describeChange = (change: Change): string => {
     case 'SET_PARAMETER':
       return `${PARAMETERS[change.key].label}: ${Array.isArray(change.value) ? change.value.join(', ') : String(change.value)}`;
     case 'CREATE_INCENTIVE':
-      return `New bonus program ${change.name}, ${change.periodStart} to ${change.periodEnd}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}`;
+      return `New bonus program ${change.name}, ${formatDate(change.periodStart)} to ${formatDate(change.periodEnd)}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}`;
     case 'CREATE_PRODUCT':
       return `New product ${change.code}, ${change.name}, ${LINE_LABELS[change.productLine]}`;
     case 'SET_PLAN':
-      return `Plan ${change.planCode}: called ${change.name}, renewal overrides go to ${change.renewalHierarchy === 'AT_ISSUE' ? 'the uplines at the time of sale' : "today's uplines"}`;
+      return `Plan ${names[change.planCode] ?? change.planCode}: called ${change.name}, renewal overrides go to ${change.renewalHierarchy === 'AT_ISSUE' ? 'the uplines at the time of sale' : "today's uplines"}${change.advanceCap === undefined ? '' : change.advanceCap === null ? ', no advance limit' : `, at most $${change.advanceCap.toLocaleString('en-US')} early in 12 months`}`;
+    case 'SET_PRODUCT':
+      return `${change.name}: ${change.advanceMonths === null ? "paid early as each producer's contract says" : change.advanceMonths === 0 ? 'never paid early' : `at most ${change.advanceMonths} months paid early`}`;
     case 'ASSIGN_PLAN':
-      return `Pay ${change.partyName} on ${change.planCode} for ${LINE_LABELS[change.productLine]} from ${formatDate(change.effectiveFrom)}`;
+      return `Pay ${change.partyName} on ${names[change.planCode] ?? change.planCode} for ${LINE_LABELS[change.productLine]} from ${formatDate(change.effectiveFrom)}`;
     case 'MOVE_PRODUCER':
       return `Move ${change.partyName} under ${change.uplineName} from ${formatDate(change.effectiveFrom)}`;
   }
@@ -295,7 +309,9 @@ const setRate = async (ctx: Ctx, change: Extract<Change, { type: 'SET_RATE' }>):
   }
   const later = replaced.find((row) => row.effective_from >= change.effectiveFrom);
   if (later) {
-    throw conflict(`A rate already starts on ${later.effective_from}. Choose a later date.`);
+    throw conflict(
+      `A rate already starts on ${formatDate(later.effective_from)}. Choose a later date.`,
+    );
   }
   for (const row of replaced) {
     await ctx.tx.query('UPDATE commission_rate SET effective_to = $2 WHERE id = $1', [
@@ -478,18 +494,41 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
       return { created: [{ table: 'product', id: created.id }], restored: [] };
     }
     case 'SET_PLAN': {
-      const [before] = await tx.query<{ id: string; name: string; renewal_hierarchy: string }>(
-        'SELECT id, name, renewal_hierarchy FROM commission_plan WHERE code = $1',
+      const [before] = await tx.query<{
+        id: string;
+        name: string;
+        renewal_hierarchy: string;
+        advance_cap: string | null;
+      }>(
+        'SELECT id, name, renewal_hierarchy, advance_cap::text FROM commission_plan WHERE code = $1',
         [change.planCode],
       );
       if (!before) throw notFound(`Plan ${change.planCode}`);
-      await tx.query('UPDATE commission_plan SET name = $2, renewal_hierarchy = $3 WHERE id = $1', [
-        before.id,
-        change.name,
-        change.renewalHierarchy,
-      ]);
+      await tx.query(
+        'UPDATE commission_plan SET name = $2, renewal_hierarchy = $3, advance_cap = $4 WHERE id = $1',
+        [
+          before.id,
+          change.name,
+          change.renewalHierarchy,
+          change.advanceCap === undefined ? before.advance_cap : change.advanceCap,
+        ],
+      );
       const { id, ...row } = before;
       return { created: [], restored: [{ table: 'commission_plan', key: { id }, row }] };
+    }
+    case 'SET_PRODUCT': {
+      const [before] = await tx.query<{ id: string; name: string; advance_months: number | null }>(
+        'SELECT id, name, advance_months FROM product WHERE code = $1',
+        [change.productCode],
+      );
+      if (!before) throw notFound(`Product ${change.productCode}`);
+      await tx.query('UPDATE product SET name = $2, advance_months = $3 WHERE id = $1', [
+        before.id,
+        change.name,
+        change.advanceMonths,
+      ]);
+      const { id, ...row } = before;
+      return { created: [], restored: [{ table: 'product', key: { id }, row }] };
     }
     case 'ASSIGN_PLAN': {
       const [plan] = await tx.query('SELECT 1 FROM commission_plan WHERE code = $1', [

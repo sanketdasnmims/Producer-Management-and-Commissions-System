@@ -23,6 +23,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { formatMoney } from '@pmc/domain';
 
 const LineDrawer = ({ line, close }: { readonly line: Line; readonly close: () => void }) => {
   const client = useQueryClient();
@@ -195,9 +196,13 @@ export const PayPage = () => {
                   {
                     name: 'How it is repaid',
                     show: (item) =>
-                      item.policyStatus === 'ENDED'
-                        ? `The policy ended, so up to ${Number(item.recoveryPct)}% of other pay`
-                        : 'From commission on this policy as premium comes in',
+                      item.pausedUntil
+                        ? `Paused until ${showDate(item.pausedUntil)}`
+                        : !item.fromOtherPay
+                          ? 'From commission on this policy as premium comes in'
+                          : item.perRun
+                            ? `The policy ended, so up to ${formatMoney(item.perRun)} from each payment`
+                            : `The policy ended, so up to ${Number(item.recoveryPct)}% of other pay`,
                   },
                   {
                     name: 'Advanced',

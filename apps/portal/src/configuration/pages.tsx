@@ -1,4 +1,15 @@
-import { Field, Page, type PortalState, Problem, Table, api, showDate, useToast } from '@pmc/ui';
+import {
+  Field,
+  LINE_NAMES,
+  Page,
+  type PortalSettings,
+  type PortalState,
+  Problem,
+  Table,
+  api,
+  showDate,
+  useToast,
+} from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -190,6 +201,112 @@ export const HomeLayoutPage = () => {
 
 const LOCKED = new Set(['licenses', 'consent', 'checks']);
 
+type DisclosureRow = PortalSettings['onboarding']['disclosures'][number];
+const codesIn = (text: string): string[] => [
+  ...new Set(
+    text
+      .toUpperCase()
+      .split(/[\s,]+/)
+      .filter((code) => /^[A-Z]{2}$/.test(code)),
+  ),
+];
+
+/** FIX-04: the yes or no questions about the past. A yes always goes to a person. */
+const Disclosures = ({
+  rows,
+  change,
+}: {
+  readonly rows: readonly DisclosureRow[];
+  readonly change: (rows: readonly DisclosureRow[]) => void;
+}) => {
+  const update = (key: string, next: Partial<DisclosureRow>): void =>
+    change(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
+  return (
+    <section className="stack">
+      <h2>Background questions</h2>
+      <p className="note hold">
+        These are sample questions. Your compliance team must approve the wording before real
+        applicants see it.
+      </p>
+      {rows.map((row, index) => (
+        <fieldset key={row.key} className="note stack tight">
+          <Field label={`Question ${index + 1}`}>
+            <textarea
+              rows={2}
+              value={row.text}
+              onChange={(event) => update(row.key, { text: event.target.value })}
+            />
+          </Field>
+          <div className="form-grid">
+            <Field label="Only for these states" hint="Empty means everyone.">
+              <input
+                defaultValue={row.states.join(', ')}
+                onBlur={(event) => update(row.key, { states: codesIn(event.target.value) })}
+              />
+            </Field>
+            <Field label="Only for this line">
+              <select
+                value={row.lines[0] ?? ''}
+                onChange={(event) =>
+                  update(row.key, {
+                    lines: event.target.value
+                      ? [event.target.value as DisclosureRow['lines'][number]]
+                      : [],
+                  })
+                }
+              >
+                <option value="">Every line</option>
+                {Object.entries(LINE_NAMES).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="row between">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={row.followUp}
+                onChange={(event) => update(row.key, { followUp: event.target.checked })}
+              />
+              After a yes, ask when, where and how it ended
+            </label>
+            <button
+              type="button"
+              className="button text"
+              onClick={() => change(rows.filter((other) => other.key !== row.key))}
+            >
+              Remove
+            </button>
+          </div>
+        </fieldset>
+      ))}
+      <div>
+        <button
+          type="button"
+          className="button"
+          onClick={() =>
+            change([
+              ...rows,
+              {
+                key: `ask_${Date.now().toString(36)}`,
+                text: 'New question?',
+                states: [],
+                lines: [],
+                followUp: true,
+              },
+            ])
+          }
+        >
+          Add a background question
+        </button>
+      </div>
+    </section>
+  );
+};
+
 export const OnboardingSettingsPage = () => {
   const { settings, change } = useEditor();
   const { onboarding } = settings;
@@ -210,6 +327,13 @@ export const OnboardingSettingsPage = () => {
           }
         />
       </Field>
+      <Disclosures
+        rows={onboarding.disclosures}
+        change={(disclosures) =>
+          change({ ...settings, onboarding: { ...onboarding, disclosures } })
+        }
+      />
+      <h2>Steps</h2>
       <SortList items={onboarding.steps} nameOf={(step) => step.label} change={setSteps}>
         {(step, update) => (
           <div className="stack tight">

@@ -13,7 +13,11 @@ export type WorkItemType =
   | 'SYNC_FAILED'
   | 'LICENSE_LOST'
   | 'DOCUMENT'
-  | 'EVENT_CONFLICT';
+  | 'EVENT_CONFLICT'
+  | 'AUTHORITY'
+  | 'INSURANCE_REVIEW'
+  | 'SETUP'
+  | 'RECOVERY_APPROVAL';
 
 export interface WorkItem {
   readonly id: string;
@@ -42,12 +46,18 @@ export const openWorkItem = async (
     readonly amount?: string;
     readonly blocksProducer?: boolean;
     readonly dueInDays?: number;
+    /** Someone who may not do this one, such as the person who asked for it. */
+    readonly notFor?: string;
   },
 ): Promise<void> => {
   await ctx.tx.query(
     `INSERT INTO work_item (type, title, detail, subject_type, subject_id, amount,
-                            blocks_producer, due_on)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                            blocks_producer, due_on, assignee_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+       -- Whoever has the least open work gets it, among the people allowed to do it.
+       (SELECT u.id FROM app_user u WHERE u.role = 'OPERATIONS' AND (NOT $9 OR u.sees_sensitive)
+          AND u.id::text IS DISTINCT FROM $10
+        ORDER BY (SELECT count(*) FROM work_item w WHERE w.assignee_id = u.id AND w.status = 'OPEN'), u.name LIMIT 1))
      ON CONFLICT (tenant_id, type, subject_id) WHERE status = 'OPEN'
      DO UPDATE SET detail = EXCLUDED.detail, amount = EXCLUDED.amount`,
     [
@@ -59,6 +69,8 @@ export const openWorkItem = async (
       item.amount ?? '0',
       item.blocksProducer ?? false,
       addDays(ctx.today, item.dueInDays ?? 3),
+      item.type === 'COMPLIANCE_REVIEW',
+      item.notFor ?? null,
     ],
   );
 };
@@ -126,21 +138,30 @@ export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
   }));
 };
 
-export const claimWorkItem = async (ctx: Ctx, id: string): Promise<void> => {
-  const [item] = await ctx.tx.query<{ assignee_id: string | null }>(
-    "SELECT assignee_id FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
+/** Gives a task to a colleague, or to yourself. */
+export const assignWorkItem = async (ctx: Ctx, id: string, userId: string): Promise<void> => {
+  const [item] = await ctx.tx.query<{ type: WorkItemType; title: string }>(
+    "SELECT type, title FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
     [id],
   );
-  if (!item) throw notFound('That work item');
-  if (item.assignee_id && item.assignee_id !== ctx.actor.id) {
-    throw conflict('Someone else is already working on this.');
-  }
-  await ctx.tx.query('UPDATE work_item SET assignee_id = $2 WHERE id = $1', [id, ctx.actor.id]);
-  await audit(ctx, { action: 'WORK_CLAIMED', subject: ['work_item', id], summary: 'Claimed' });
+  if (!item) throw notFound('That task');
+  const [user] = await ctx.tx.query<{ name: string; sees_sensitive: boolean }>(
+    "SELECT name, sees_sensitive FROM app_user WHERE id = $1 AND role = 'OPERATIONS'",
+    [userId],
+  );
+  if (!user) throw notFound('That person');
+  if (item.type === 'COMPLIANCE_REVIEW' && !user.sees_sensitive)
+    throw conflict(`${user.name} may not open sensitive records, so cannot decide this.`);
+  await ctx.tx.query('UPDATE work_item SET assignee_id = $2 WHERE id = $1', [id, userId]);
+  await audit(ctx, {
+    action: 'TASK_ASSIGNED',
+    subject: ['work_item', id],
+    summary: `${item.title}: given to ${user.name}`,
+  });
 };
 
 /** Tasks that only need someone to look. Every other kind closes when its own work is done. */
-const LOOK_ONLY: readonly WorkItemType[] = ['EVENT_CONFLICT', 'LICENSE_LOST'];
+const LOOK_ONLY: readonly WorkItemType[] = ['EVENT_CONFLICT', 'LICENSE_LOST', 'SETUP'];
 
 export const finishWorkItem = async (ctx: Ctx, id: string, reason: string): Promise<void> => {
   const [item] = await ctx.tx.query<ItemRow>(

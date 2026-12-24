@@ -12,6 +12,9 @@ import {
   Section,
   type Standing,
   StandingNote,
+  MEANINGS,
+  Term,
+  Tag,
   kindName,
   plural,
   showDate,
@@ -31,6 +34,8 @@ interface Home {
     readonly detail: string;
     readonly expiresOn: string;
   }[];
+  /** A new producer's first steps. Empty once they are done, or after a month. */
+  readonly checklist: { readonly label: string; readonly done: boolean; readonly to: string }[];
   readonly payments: Payment[];
   readonly production: { readonly month: string; readonly premium: string }[];
 }
@@ -47,7 +52,11 @@ const NextPayment = ({ pay }: { readonly pay: NextPay }) => (
       {pay.parts.map((part) => (
         <div key={part.kind}>
           <dt>
-            {kindName(part.kind)}
+            {MEANINGS[part.kind] ? (
+              <Term means={MEANINGS[part.kind] ?? ''}>{kindName(part.kind)}</Term>
+            ) : (
+              kindName(part.kind)
+            )}
             {part.lines > 0 ? (
               <span className="quiet small"> {plural(part.lines, 'line')}</span>
             ) : null}
@@ -100,7 +109,23 @@ const widgets: Record<string, (home: Home) => ReactNode> = {
         <StandingNote key={standing.program.id} standing={standing} />
       ))
     ),
-  clearance: (home) => <ClearanceMap cells={home.clearance} />,
+  clearance: (home) => (
+    <>
+      <ClearanceMap
+        cells={home.clearance}
+        fix={() => (
+          <Link className="button small" to="/credentials">
+            Fix this
+          </Link>
+        )}
+        ask={() => (
+          <Link className="button small" to="/credentials">
+            Ask to sell here
+          </Link>
+        )}
+      />
+    </>
+  ),
   recentPay: (home) =>
     home.payments.length === 0 ? (
       <p className="quiet">Your payments will show here.</p>
@@ -130,6 +155,23 @@ export const ProducerHome = () => {
     <Load<Home> path="/me/home">
       {(home) => (
         <Page title={`${settings.brand.welcome}, ${home.name.split(' ')[0] ?? ''}`}>
+          {home.checklist.length > 0 ? (
+            <Section
+              title="Your first week"
+              about={`${home.checklist.filter((item) => item.done).length} of ${home.checklist.length} done`}
+            >
+              <ul className="rows">
+                {home.checklist.map((item) => (
+                  <li key={item.label}>
+                    <span className="grow">
+                      {item.done ? item.label : <Link to={item.to}>{item.label}</Link>}
+                    </span>
+                    <Tag tone={item.done ? 'good' : 'plain'}>{item.done ? 'Done' : 'To do'}</Tag>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
           <div className="home-grid">
             {settings.home
               .filter((item) => item.visible)

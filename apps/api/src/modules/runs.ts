@@ -6,13 +6,12 @@ import {
   formatDate,
   formatMoney,
   money,
-  recoverFromOther,
   settle,
   sum,
 } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
 import type { ExportFile, Ports } from '../ports/registry.js';
-import { insertLine, listAdvances } from './commissions.js';
+import { insertLine, type PlannedRecovery, listAdvances, planRecovery } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { loadParameters } from './parameters.js';
 
@@ -115,6 +114,7 @@ interface PayParty {
   bank_changed_on: IsoDate | null;
   pay_hold_reason: string | null;
   sanctions: string | null;
+  bank_last4: string | null;
   opening: string;
   typical: string | null;
 }
@@ -127,18 +127,11 @@ const recoverAdvances = async (
   activity: string,
 ): Promise<string> => {
   let available = dec(activity);
-  const accounts = (await listAdvances(ctx, party.id)).filter(
-    (account) =>
-      account.policyStatus === 'ENDED' &&
-      (account.pausedUntil === null || account.pausedUntil < ctx.today),
-  );
-  for (const account of accounts) {
-    const taken = recoverFromOther(account.balance, available, account.recoveryPct);
-    if (taken.lessThanOrEqualTo(0)) continue;
+  for (const { account, taken, limit } of await planRecovery(ctx, party.id, activity)) {
     available = available.minus(taken);
     await ctx.tx.query('UPDATE advance_account SET recovered = recovered + $2 WHERE id = $1', [
       account.id,
-      money(taken),
+      taken,
     ]);
     const [policy] = await ctx.tx.query<{ id: string }>('SELECT id FROM policy WHERE number = $1', [
       account.policyNumber,
@@ -147,17 +140,17 @@ const recoverAdvances = async (
       partyId: party.id,
       policyId: policy?.id ?? null,
       kind: 'RECOVERY',
-      amount: money(taken.negated()),
+      amount: money(dec(taken).negated()),
       runId,
       trace: [
         {
           label: 'Advance still owed',
-          detail: `${account.policyNumber} ended before it was earned`,
+          detail: `${account.policyNumber} can no longer repay it`,
           value: formatMoney(account.balance),
         },
         {
           label: 'Limit',
-          detail: 'Share of other pay the contract allows',
+          detail: limit,
           value: `${dec(account.recoveryPct).toString()}%`,
         },
         { label: 'Recovered', detail: 'From other business', value: formatMoney(taken) },
@@ -203,7 +196,7 @@ export const prepareRun = async (
     [run.id, input.frequency, input.periodEnd],
   );
   const parties = await tx.query<PayParty>(
-    `SELECT p.id, p.name, p.bank_changed_on, p.pay_hold_reason,
+    `SELECT p.id, p.name, p.bank_last4, p.bank_changed_on, p.pay_hold_reason,
             (SELECT result FROM credential_check c WHERE c.party_id = p.id AND kind = 'SANCTIONS') AS sanctions,
             coalesce(last.closing_balance, 0)::text AS opening,
             (SELECT avg(paid)::numeric(14,2)::text FROM payment h WHERE h.party_id = p.id AND h.paid > 0) AS typical
@@ -224,6 +217,7 @@ export const prepareRun = async (
     const activity = await recoverAdvances(ctx, party, run.id, earned);
     const holds: string[] = [];
     if (party.pay_hold_reason) holds.push(party.pay_hold_reason);
+    if (!party.bank_last4) holds.push('No bank account is on file.');
     if (party.sanctions !== 'CLEAR') holds.push('Sanctions screening is not clear.');
     if (
       party.bank_changed_on &&
@@ -379,6 +373,8 @@ export const nextPay = async (
   readonly held: string;
   readonly date: IsoDate;
   readonly owed: string;
+  /** What will be taken for advances that policies can no longer repay, and why. */
+  readonly recovery: PlannedRecovery[];
   /** What the amount is made of, by kind of line, plus any balance carried in. */
   readonly parts: { readonly kind: string; readonly lines: number; readonly amount: string }[];
 }> => {
@@ -412,6 +408,16 @@ export const nextPay = async (
   if (!dec(row.opening).isZero()) {
     parts.unshift({ kind: 'CARRIED', lines: 0, amount: row.opening });
   }
+  const [prepared] = await ctx.tx.query(
+    `SELECT 1 FROM commission_line l JOIN commission_run r ON r.id = l.run_id
+     WHERE l.party_id = $1 AND l.kind = 'RECOVERY' AND l.event_id IS NULL AND r.status <> 'PAID'`,
+    [partyId],
+  );
+  // A run being prepared has already taken its share, so it is not counted twice.
+  const recovery = prepared ? [] : await planRecovery(ctx, partyId, row.ready);
+  const taken = recovery.reduce((total, item) => total.plus(item.taken), ZERO);
+  if (!taken.isZero())
+    parts.push({ kind: 'RECOVERY', lines: recovery.length, amount: money(taken.negated()) });
   const owed = (await listAdvances(ctx, partyId)).reduce(
     (total, account) => total.plus(account.balance),
     ZERO,
@@ -419,10 +425,11 @@ export const nextPay = async (
   const days: Record<Frequency, number> = { WEEKLY: 7, BIWEEKLY: 14, MONTHLY: 31, QUARTERLY: 92 };
   const due = row.last_end ? addDays(row.last_end, days[row.frequency]) : ctx.today;
   return {
-    amount: money(dec(row.ready).plus(row.opening)),
+    amount: money(dec(row.ready).plus(row.opening).minus(taken)),
     held: row.held,
     date: due < ctx.today ? ctx.today : due,
     owed: money(owed),
+    recovery: recovery.map(({ account: _account, ...item }) => item),
     parts,
   };
 };

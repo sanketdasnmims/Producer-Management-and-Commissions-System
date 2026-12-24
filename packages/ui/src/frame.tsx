@@ -114,6 +114,7 @@ export const Frame = ({
   views = [],
   groups,
   search,
+  way,
   tools,
   panel,
   full = false,
@@ -127,6 +128,13 @@ export const Frame = ({
   readonly views?: readonly View[];
   readonly groups: readonly NavGroup[];
   readonly search?: ReactNode;
+  /** The way between daily work and setup. It sits at the bottom, or on top as the way back. */
+  readonly way?: {
+    readonly to: string;
+    readonly label: string;
+    readonly icon: IconName;
+    readonly first: boolean;
+  };
   readonly tools?: ReactNode;
   readonly panel?: ReactNode;
   readonly full?: boolean;
@@ -193,11 +201,22 @@ export const Frame = ({
           {search}
         </div>
         <nav className="side-links" aria-label="Pages">
+          {way?.first ? (
+            <ul>
+              <NavItem link={way} />
+            </ul>
+          ) : null}
           {groups.map((group, index) => (
             <Group key={group.title ?? index} group={group} />
           ))}
         </nav>
         <div className="side-foot">
+          {way && !way.first ? (
+            <NavLink className="setup" to={way.to}>
+              <Icon name={way.icon} />
+              {way.label}
+            </NavLink>
+          ) : null}
           {tools}
           {bare ? null : <AccountMenu />}
         </div>

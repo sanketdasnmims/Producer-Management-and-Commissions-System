@@ -25,6 +25,14 @@ export interface RegistryRecord {
     readonly status: 'ACTIVE' | 'TERMINATED';
   }[];
   readonly regulatoryActions: readonly string[];
+  /** Business contact details, when the service gives them. Offered to the applicant to confirm. */
+  readonly contact?: {
+    readonly phone: string;
+    readonly addressLine: string;
+    readonly city: string;
+    readonly homeState: string;
+    readonly postalCode: string;
+  };
 }
 
 export interface LicenseRegistry {

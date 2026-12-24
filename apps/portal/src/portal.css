@@ -93,3 +93,132 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The application: one topic on one card */
+.application {
+  justify-items: center;
+  gap: 1rem;
+  padding-top: clamp(1rem, 6vh, 4rem);
+}
+.application .door-card {
+  width: min(38rem, 100%);
+}
+.application input:not([type='checkbox'], [type='radio']),
+.application select,
+.application textarea {
+  font-size: 1rem;
+}
+.application .row > .button.text {
+  padding-inline: 0;
+}
+.application h1:focus {
+  outline: none;
+}
+.apply-foot {
+  text-align: center;
+}
+.progress {
+  display: grid;
+  gap: 0.35rem;
+}
+.progress progress {
+  width: 100%;
+  height: 0.4rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--accent);
+}
+.progress progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.progress progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.progress progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.bullets {
+  padding-left: 1.1rem;
+  list-style: disc;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.choices legend {
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+}
+.choices > label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--control);
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--corner);
+  cursor: pointer;
+}
+.choices > label:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+.choices input {
+  accent-color: var(--accent);
+}
+.question + .question {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.follow-up {
+  flex-basis: 100%;
+  margin-top: 0.5rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--line-strong);
+}
+.review > div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
+  gap: 0.25rem 1rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.review dt {
+  color: var(--soft);
+}
+.review dd {
+  overflow-wrap: anywhere;
+}
+.contract {
+  max-height: 18rem;
+  margin: 0;
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  font: inherit;
+  white-space: pre-wrap;
+}
+.journey li + li {
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 560px) {
+  .application .door-card {
+    padding: 1.1rem;
+  }
+  .application .button:not(.text) {
+    width: 100%;
+  }
+  .review > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .review dd {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}

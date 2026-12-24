@@ -44,9 +44,17 @@ export interface SeedParty {
   readonly frequency?: string;
   readonly states: readonly string[];
   readonly authorities: readonly string[];
+  /** Approved for annuities without having done the course yet. */
+  readonly sellsAnnuities?: boolean;
   readonly courses?: readonly string[];
   readonly licenseEnds?: IsoDate;
 }
+
+const LINES_FOR: Record<string, readonly string[]> = {
+  LIFE: ['LIFE', 'ANNUITY'],
+  HEALTH: ['GROUP'],
+  PROPERTY_CASUALTY: ['PC'],
+};
 
 /** A producer with a full, valid file: licenses, appointments, checks, training and contract. */
 export const addParty = async (
@@ -88,6 +96,21 @@ export const addParty = async (
       });
     }
   }
+  for (const state of party.states) {
+    for (const line of party.authorities.flatMap((authority) => LINES_FOR[authority] ?? [])) {
+      // Annuities only for those who sell them. Everyone else is licensed, but never asked.
+      if (line === 'ANNUITY' && !party.sellsAnnuities && !party.courses) continue;
+      await insert(tx, 'selling_authority', {
+        party_id: id,
+        state,
+        product_line: line,
+        status: 'APPROVED',
+        asked_by: 'Opening records',
+        decided_by: 'Opening records',
+        decided_at: dates.start,
+      });
+    }
+  }
   // The simulator starts out knowing what is on file, so the first sync changes nothing.
   await tx.query(
     `INSERT INTO simulated_registry (npn, record)
@@ -116,6 +139,7 @@ export const addParty = async (
       kind,
       result: 'CLEAR',
       detail: 'No records found.',
+      updated_at: dates.start,
     });
   }
   await insert(tx, 'credential_check', {

@@ -1,5 +1,5 @@
 import { type IsoDate, ZERO, addMonths, dec, formatMoney, money } from '@pmc/domain';
-import { conflict, notFound } from '../http/errors.js';
+import { conflict, forbidden, notFound } from '../http/errors.js';
 import {
   type Change,
   type Undo,
@@ -11,6 +11,7 @@ import {
   revertChange,
 } from './changes.js';
 import { previewTerms, recalculate } from './commissions.js';
+import { namesByCode } from './levels.js';
 import { type Ctx, audit } from './context.js';
 import { loadTerms } from './terms.js';
 
@@ -35,6 +36,8 @@ export interface ChangeSet {
   readonly descriptions: string[];
   readonly effect: Effect | null;
   readonly byAgent: boolean;
+  /** True when the agent changed pay, so whoever asked it cannot put it live. */
+  readonly needsSecond: boolean;
   readonly prompt: string | null;
   readonly createdBy: string;
   readonly releasedBy: string | null;
@@ -42,7 +45,7 @@ export interface ChangeSet {
   readonly releasedAt: string | null;
 }
 
-interface SetRow extends Omit<ChangeSet, 'descriptions'> {
+interface SetRow extends Omit<ChangeSet, 'descriptions' | 'needsSecond'> {
   readonly undo: Undo[] | null;
 }
 
@@ -51,10 +54,13 @@ const SET = `SELECT c.id, c.number::int, c.title, c.status, c.changes, c.effect,
     c.created_at::text AS "createdAt", c.released_at::text AS "releasedAt"
   FROM change_set c JOIN app_user a ON a.id = c.created_by LEFT JOIN app_user b ON b.id = c.released_by`;
 
-const present = ({ undo: _undo, ...row }: SetRow): ChangeSet => ({
-  ...row,
-  descriptions: row.changes.map(describeChange),
-});
+const present =
+  (names: Readonly<Record<string, string>>) =>
+  ({ undo: _undo, ...row }: SetRow): ChangeSet => ({
+    ...row,
+    needsSecond: secondNeeded(row),
+    descriptions: row.changes.map((change) => describeChange(change, names)),
+  });
 
 const load = async (ctx: Ctx, id: string): Promise<SetRow> => {
   const [row] = await ctx.tx.query<SetRow>(`${SET} WHERE c.id = $1 FOR UPDATE OF c`, [id]);
@@ -67,10 +73,10 @@ export const listChangeSets = async (ctx: Ctx): Promise<ChangeSet[]> =>
     await ctx.tx.query<SetRow>(
       `${SET} WHERE c.status <> 'DISCARDED' ORDER BY c.number DESC LIMIT 100`,
     )
-  ).map(present);
+  ).map(present(await namesByCode(ctx)));
 
 export const getChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet> =>
-  present(await load(ctx, id));
+  present(await namesByCode(ctx))(await load(ctx, id));
 
 export const createChangeSet = async (
   ctx: Ctx,
@@ -120,7 +126,7 @@ export const addChange = async (ctx: Ctx, id: string, change: Change): Promise<C
   await audit(ctx, {
     action: 'CHANGE_ADDED',
     subject: ['change_set', id],
-    summary: describeChange(change),
+    summary: describeChange(change, await namesByCode(ctx)),
   });
   return getChangeSet(ctx, id);
 };
@@ -215,10 +221,33 @@ const measureEffect = async (
   };
 };
 
+/** Steps that can change what someone is paid. Pay changes the agent made always need a second person. */
+const TOUCHES_PAY: ReadonlySet<Change['type']> = new Set([
+  'SET_RATE',
+  'CREATE_PLAN',
+  'SET_PLAN',
+  'SET_PRODUCT',
+  'ASSIGN_PLAN',
+  'MOVE_PRODUCER',
+  'CREATE_INCENTIVE',
+  'SET_PARAMETER',
+]);
+
+/**
+ * FIX-38: the agent acts for the person who asked it, so that person cannot also be the check.
+ * UI-11: a move changes who earns overrides, so it always needs two people.
+ */
+const secondNeeded = (row: Pick<SetRow, 'changes' | 'byAgent'>): boolean =>
+  row.changes.some(
+    (change) => change.type === 'MOVE_PRODUCER' || (row.byAgent && TOUCHES_PAY.has(change.type)),
+  );
+
 /** AGT-10: puts tested changes live for anyone with the right, and corrects past pay if needed. */
 export const releaseChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet> => {
   const row = await load(ctx, id);
   if (row.status !== 'TESTED') throw conflict('Test these changes before they go live.');
+  if (secondNeeded(row) && (ctx.via === 'AGENT' || row.createdBy === ctx.actor.name))
+    throw forbidden('This changes pay, so someone else must put it live.');
   const undo: Undo[] = [];
   const changes = row.changes.map((change) => changeSchema.parse(change));
   const before = await loadTerms(ctx);

@@ -12,6 +12,12 @@ import {
   showMeasure,
   type Program,
   type Standing,
+  plural,
+  useSession,
+  Page,
+  FormDrawer,
+  api,
+  Field,
 } from '@pmc/ui';
 import { useState } from 'react';
 import { useDraft } from './draft.js';
@@ -40,6 +46,31 @@ export const ProductsPage = () => (
           { name: 'Product', show: (product) => product.name },
           { name: 'Code', show: (product) => product.code },
           { name: 'Line', show: (product) => LINE_NAMES[product.productLine] },
+          {
+            name: 'Paid early',
+            show: (product) =>
+              product.advanceMonths === null
+                ? 'As in each contract'
+                : product.advanceMonths === 0
+                  ? 'Never'
+                  : plural(product.advanceMonths, 'month'),
+          },
+          {
+            name: 'Action',
+            show: (product) => (
+              <EditButton
+                anchor={`product:${product.code}`}
+                change={{
+                  type: 'SET_PRODUCT',
+                  productCode: product.code,
+                  name: product.name,
+                  advanceMonths: product.advanceMonths,
+                }}
+              >
+                Change
+              </EditButton>
+            ),
+          },
         ]}
       />
     )}
@@ -315,5 +346,42 @@ export const ProgramsPage = () => {
         </Load>
       )}
     </Setup>
+  );
+};
+
+/** UX-06: the carrier's own words for each level. Codes stay the same underneath. */
+export const LevelsPage = () => {
+  const { levels } = useSession();
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <Page title="Commission levels" lead="What each level is called on every page.">
+      <Table
+        label="Commission levels"
+        empty="Levels appear here once a contract or rate uses them."
+        rows={Object.entries(levels).map(([code, name]) => ({ code, name }))}
+        rowKey={(row) => row.code}
+        open={(row) => setOpen(row.code)}
+        columns={[
+          { name: 'Name', show: (row) => row.name },
+          { name: 'Code in files', show: (row) => row.code },
+        ]}
+      />
+      {open ? (
+        <FormDrawer
+          title="Rename this level"
+          button="Save name"
+          close={() => setOpen(null)}
+          save={async (form) => {
+            await api('PUT', `/levels/${open}`, { name: form.text('name') });
+            return 'Level renamed everywhere';
+          }}
+        >
+          <p>Only the name changes. Rates and pay stay as they are.</p>
+          <Field label="Name">
+            <input name="name" required minLength={2} maxLength={40} defaultValue={levels[open]} />
+          </Field>
+        </FormDrawer>
+      ) : null}
+    </Page>
   );
 };

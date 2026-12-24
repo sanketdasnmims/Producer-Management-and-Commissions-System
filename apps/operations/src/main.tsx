@@ -23,7 +23,13 @@ import { AccessPage, ConnectionsPage } from './configuration/access.js';
 import { ChangePage, ChangesPage, HistoryPage } from './configuration/changes.js';
 import { DraftProvider } from './configuration/draft.js';
 import { PlanPage, PlansPage } from './configuration/plans.js';
-import { LimitsPage, ProductsPage, ProgramsPage, RulesPage } from './configuration/rules.js';
+import {
+  LevelsPage,
+  LimitsPage,
+  ProductsPage,
+  ProgramsPage,
+  RulesPage,
+} from './configuration/rules.js';
 import './operations.css';
 import { DebtPage, HeldPage, PayeesPage } from './preview/balances.js';
 import { DocumentsPage, EducationPage, ExpiringPage } from './preview/credentials.js';
@@ -62,6 +68,7 @@ const CONFIGURATION: readonly NavGroup[] = [
       { to: '/configuration/plans', label: 'Commission plans' },
       { to: '/configuration/programs', label: 'Bonus programs' },
       { to: '/configuration/products', label: 'Products' },
+      { to: '/configuration/levels', label: 'Levels' },
     ],
   },
   {
@@ -74,7 +81,7 @@ const CONFIGURATION: readonly NavGroup[] = [
   },
   {
     title: 'Control',
-    icon: 'gear',
+    icon: 'data',
     links: [
       { to: '/configuration/changes', label: 'Changes' },
       { to: '/configuration/history', label: 'History' },
@@ -139,6 +146,14 @@ const production = (tasks: number): readonly NavGroup[] => [
 
 /** Search offers every page of both views, whichever one you are in. */
 const PAGES = [...production(0), ...CONFIGURATION].flatMap((group) => group.links);
+/** Things to start straight from search. */
+const DO = [
+  { to: '/production/onboarding?invite=1', label: 'Invite a producer' },
+  { to: '/production/policies?new=1', label: 'Record a sale' },
+  { to: '/production/runs?new=1', label: 'Prepare a payment run' },
+  { to: '/production/hierarchy', label: 'Move a producer' },
+  { to: '/production/import', label: 'Import policies or payments' },
+];
 const FOUND: Record<string, (id: string) => string> = {
   PRODUCER: (id) => `/production/producers/${id}`,
   POLICY: (id) => `/production/policies/${id}`,
@@ -166,19 +181,21 @@ const Operations = () => {
         search={
           <SearchBox
             pages={PAGES}
+            actions={DO}
             toPath={(found) => FOUND[found.kind]?.(found.id) ?? '/production/home'}
           />
         }
-        views={[
-          { label: 'Configuration', to: '/configuration' },
-          { label: 'Production preview', to: '/production' },
-        ]}
         groups={configuring ? CONFIGURATION : production(tasks?.length ?? 0)}
+        way={
+          configuring
+            ? { to: '/production/home', label: 'Back to daily work', icon: 'back', first: true }
+            : { to: '/configuration', label: 'Setup', icon: 'gear', first: false }
+        }
         tools={
           <>
             <button
               type="button"
-              className="button"
+              className="button text"
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
@@ -186,7 +203,8 @@ const Operations = () => {
               Ask AI
             </button>
             <a className="button text" href="/portal/">
-              Open portal
+              <Icon name="people" />
+              Producer portal
             </a>
           </>
         }
@@ -220,6 +238,7 @@ const Operations = () => {
             <Route path="plans/:code/:tab?" element={<PlanPage />} />
             <Route path="programs" element={<ProgramsPage />} />
             <Route path="products" element={<ProductsPage />} />
+            <Route path="levels" element={<LevelsPage />} />
             <Route path="rules" element={<RulesPage />} />
             <Route path="limits" element={<LimitsPage />} />
             <Route path="changes" element={<ChangesPage />} />
@@ -260,7 +279,7 @@ const Operations = () => {
             <Route path="unmatched" element={<UnmatchedPage />} />
             <Route path="daily" element={<DailyPage />} />
           </Route>
-          <Route path="*" element={<Navigate to="/configuration" replace />} />
+          <Route path="*" element={<Navigate to="/production/home" replace />} />
         </Routes>
       </Frame>
     </DraftProvider>
@@ -274,7 +293,7 @@ createRoot(root).render(
     <QueryClientProvider client={client}>
       <BrowserRouter basename="/operations">
         <ToastProvider>
-          <SessionGate title="Operations">
+          <SessionGate app="operations">
             <Operations />
           </SessionGate>
         </ToastProvider>

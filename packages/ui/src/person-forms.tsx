@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { api } from './api.js';
 import { FormDrawer } from './forms.js';
 import type { Producer } from './types.js';
@@ -5,7 +6,15 @@ import { Field } from './ui.js';
 
 type Person = Pick<
   Producer,
-  'email' | 'phone' | 'addressLine' | 'city' | 'homeState' | 'postalCode' | 'contactBy' | 'name'
+  | 'email'
+  | 'phone'
+  | 'addressLine'
+  | 'city'
+  | 'homeState'
+  | 'postalCode'
+  | 'contactBy'
+  | 'mailingAddress'
+  | 'name'
 >;
 
 /** `path` is the producer the change is for: /producers/ID for operations, /me for themselves. */
@@ -14,6 +23,29 @@ interface Props {
   readonly person: Person;
   readonly close: () => void;
 }
+
+/** Most people get mail where they live, so the second address stays out of the way. */
+export const MailingAddress = ({ now }: { readonly now?: string | null | undefined }) => {
+  const [same, setSame] = useState(!now);
+  return (
+    <>
+      <label className="check">
+        <input
+          name="sameAddress"
+          type="checkbox"
+          checked={same}
+          onChange={(event) => setSame(event.target.checked)}
+        />
+        Send mail to the same address
+      </label>
+      {same ? null : (
+        <Field label="Mailing address">
+          <input name="mailingAddress" required maxLength={200} defaultValue={now ?? ''} />
+        </Field>
+      )}
+    </>
+  );
+};
 
 export const ContactDrawer = ({ path, person, close }: Props) => (
   <FormDrawer
@@ -29,6 +61,7 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
         homeState: form.state('homeState'),
         postalCode: form.text('postalCode'),
         contactBy: form.text('contactBy'),
+        mailingAddress: form.checked('sameAddress') ? '' : form.text('mailingAddress'),
       });
       return 'Contact details saved';
     }}
@@ -53,6 +86,7 @@ export const ContactDrawer = ({ path, person, close }: Props) => (
         <input name="postalCode" defaultValue={person.postalCode ?? ''} />
       </Field>
     </div>
+    <MailingAddress now={person.mailingAddress} />
     <Field label="Best way to reach them">
       <select name="contactBy" defaultValue={person.contactBy}>
         <option value="EMAIL">Email</option>

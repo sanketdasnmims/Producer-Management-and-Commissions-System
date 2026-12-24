@@ -286,6 +286,7 @@ const NodeDetail = ({
                 planCode: plan.code,
                 name: plan.name,
                 renewalHierarchy: plan.renewalHierarchy,
+                advanceCap: plan.advanceCap,
               })
             }
           >

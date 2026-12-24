@@ -1,18 +1,22 @@
 import { downline } from '@pmc/domain';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { ownContract } from '../../modules/own-contract.js';
+import { requestAuthority } from '../../modules/authority.js';
 import { clearanceMap } from '../../modules/clearance.js';
 import { getLine, listAdvances, listLines } from '../../modules/commissions.js';
 import type { Ctx } from '../../modules/context.js';
 import { getDispute, listDisputes, raiseDispute, replyAsProducer } from '../../modules/disputes.js';
 import { loadLinks } from '../../modules/hierarchy.js';
 import { openStandings } from '../../modules/incentives.js';
+import { invite, listTeamInvitations } from '../../modules/onboarding.js';
 import { getProducer } from '../../modules/producers.js';
 import { listPayments, nextPay } from '../../modules/runs.js';
 import { listExpiries } from '../../modules/sync.js';
 import { listPolicies } from '../../modules/sales.js';
 import { forbidden, notFound } from '../errors.js';
 import { type Services, byId, routesFor } from '../route.js';
+import { productLine, state } from '../schemas.js';
 
 const selfOf = (ctx: Ctx): string => {
   if (!ctx.actor.partyId) throw forbidden('This sign-in is not linked to a producer.');
@@ -23,6 +27,36 @@ const selfOf = (ctx: Ctx): string => {
 const teamOf = async (ctx: Ctx): Promise<string[]> => [
   ...downline(await loadLinks(ctx), selfOf(ctx), 'COMPENSATION', ctx.today),
 ];
+
+/** What a new producer does first. It leaves the page once it is done, or after a month. */
+const firstWeek = async (
+  ctx: Ctx,
+  id: string,
+): Promise<{ label: string; done: boolean; to: string }[]> => {
+  const [row] = await ctx.tx.query<{
+    fresh: boolean;
+    bank: boolean;
+    tax: boolean;
+    phone: boolean;
+    sold: boolean;
+  }>(
+    `SELECT EXISTS (SELECT 1 FROM onboarding_case WHERE party_id = p.id AND status = 'APPROVED' AND decided_at > now() - interval '30 days') AS fresh,
+            p.bank_last4 IS NOT NULL AS bank, coalesce(p.phone, '') <> '' AS phone,
+            EXISTS (SELECT 1 FROM document WHERE party_id = p.id AND kind = 'W9' AND status = 'ACCEPTED') AS tax,
+            EXISTS (SELECT 1 FROM policy_seller WHERE party_id = p.id) AS sold
+     FROM party p WHERE p.id = $1`,
+    [id],
+  );
+  if (!row?.fresh) return [];
+  const items = [
+    { label: 'Check your contact details', done: row.phone, to: '/details' },
+    { label: 'Add your bank account, so we can pay you', done: row.bank, to: '/details' },
+    { label: 'We check your W-9', done: row.tax, to: '/documents' },
+    { label: 'See where you can sell', done: row.sold, to: '/credentials' },
+    { label: 'Make your first sale', done: row.sold, to: '/business' },
+  ];
+  return items.every((item) => item.done) ? [] : items;
+};
 
 export const meRoutes = (app: FastifyInstance, services: Services): void => {
   const route = routesFor(app, services);
@@ -47,6 +81,7 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
         clearance: await clearanceMap(ctx, id),
         standings: await openStandings(ctx, { id, name: party.name }),
         expiring,
+        checklist: await firstWeek(ctx, id),
         payments: (await listPayments(ctx, { partyId: id }))
           .slice(0, 5)
           .map(({ unusual: _, ...row }) => row),
@@ -64,8 +99,38 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
   route('GET', '/api/me/profile', {
     for: 'PRODUCER',
     handle: async (ctx) => {
-      const { timeline: _, ...profile } = await getProducer(ctx, selfOf(ctx));
+      const { timeline: _, endedReason: _why, ...profile } = await getProducer(ctx, selfOf(ctx));
       return profile;
+    },
+  });
+  route('GET', '/api/me/contract', {
+    for: 'PRODUCER',
+    handle: (ctx) => ownContract(ctx, selfOf(ctx)),
+  });
+  route('POST', '/api/me/authority', {
+    for: 'PRODUCER',
+    body: z.object({ state, productLine }),
+    handle: (ctx, { body }) => requestAuthority(ctx, selfOf(ctx), body),
+  });
+  route('GET', '/api/me/invitations', {
+    for: 'PRODUCER',
+    handle: (ctx) => listTeamInvitations(ctx, selfOf(ctx)),
+  });
+  route('POST', '/api/me/invitations', {
+    for: 'PRODUCER',
+    body: z.object({
+      email: z.email('Enter a full email address.'),
+      name: z.string().trim().max(120).default(''),
+    }),
+    handle: async (ctx, { body }) => {
+      const id = selfOf(ctx);
+      const [party] = await ctx.tx.query<{ kind: string; status: string }>(
+        'SELECT kind, status FROM party WHERE id = $1',
+        [id],
+      );
+      if (party?.kind !== 'BUSINESS' || party.status !== 'ACTIVE')
+        throw forbidden('Only an active agency can invite producers.');
+      return invite(ctx, services.ports, { ...body, terms: { uplineId: id }, agencyId: id });
     },
   });
   route('GET', '/api/me/lines', {

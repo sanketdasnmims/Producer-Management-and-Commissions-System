@@ -22,12 +22,15 @@ import {
   post,
   showDate,
   useAct,
+  useLevelName,
   useToast,
 } from '@pmc/ui';
+import type { ProductLine } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { DocumentTable } from './credentials.js';
+import { SavedViews, useFilter } from '../lists.js';
 import { Find, Notes, Sim } from './parts.js';
 
 interface Funnel {
@@ -58,7 +61,11 @@ const CaseTag = ({ row }: { readonly row: OnboardingView }) =>
     <Tag tone="bad">Closed</Tag>
   ) : (
     <Tag tone={row.waitingOn === 'CARRIER' ? 'wait' : 'plain'}>
-      {row.waitingOn === 'CARRIER' ? 'With us' : 'With the producer'}
+      {row.corrections.length > 0
+        ? 'Needs a correction'
+        : row.waitingOn === 'CARRIER'
+          ? 'With us'
+          : 'With the producer'}
     </Tag>
   );
 
@@ -90,6 +97,93 @@ const LinkNote = ({ path }: { readonly path: string }) => {
     </div>
   );
 };
+
+interface Terms {
+  readonly level?: string;
+  readonly uplineId?: string;
+  readonly plans?: Partial<Record<ProductLine, string>>;
+}
+interface Choices {
+  readonly levels: Record<string, string>;
+  readonly uplines: { readonly id: string; readonly name: string }[];
+  readonly plans: { readonly code: string; readonly name: string }[];
+  readonly usual: Partial<Record<ProductLine, string>>;
+}
+
+const termsOf = (form: FormData): Terms => {
+  const read = (name: string): string => {
+    const value = form.get(name);
+    return typeof value === 'string' ? value : '';
+  };
+  const plans = Object.fromEntries(
+    Object.keys(LINE_NAMES).flatMap((line) => {
+      const code = read(`plan.${line}`);
+      return code ? [[line, code]] : [];
+    }),
+  );
+  return {
+    ...(read('level') ? { level: read('level') } : {}),
+    ...(read('uplineId') ? { uplineId: read('uplineId') } : {}),
+    ...(Object.keys(plans).length > 0 ? { plans } : {}),
+  };
+};
+const inviteBody = (form: FormData): object => ({
+  name: form.get('name'),
+  email: form.get('email'),
+  terms: termsOf(form),
+});
+
+/** Who they work under and what they are paid, set once, up front. Only the lines they apply for count. */
+const TermFields = ({ now }: { readonly now?: Terms }) => (
+  <Load<Choices> path="/term-choices">
+    {(choices) => (
+      <>
+        <div className="form-grid">
+          <Field label="Upline">
+            <select name="uplineId" defaultValue={now?.uplineId ?? ''}>
+              <option value="">None, or decide later</option>
+              {choices.uplines.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Commission level">
+            <select name="level" defaultValue={now?.level ?? ''}>
+              <option value="">Usual starting level</option>
+              {Object.entries(choices.levels).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <details>
+          <summary>Commission plans, set to the usual one for each line</summary>
+          <div className="form-grid" style={{ marginTop: '0.75rem' }}>
+            {(Object.entries(LINE_NAMES) as [ProductLine, string][]).map(([line, label]) => (
+              <Field key={line} label={label}>
+                <select
+                  name={`plan.${line}`}
+                  defaultValue={now?.plans?.[line] ?? choices.usual[line] ?? ''}
+                >
+                  <option value="">Decide later</option>
+                  {choices.plans.map((plan) => (
+                    <option key={plan.code} value={plan.code}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ))}
+          </div>
+        </details>
+      </>
+    )}
+  </Load>
+);
 
 const InviteDrawer = ({ close }: { readonly close: () => void }) => {
   const client = useQueryClient();
@@ -156,7 +250,7 @@ const InviteDrawer = ({ close }: { readonly close: () => void }) => {
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
-            one.mutate(Object.fromEntries(new FormData(event.currentTarget)));
+            one.mutate(inviteBody(new FormData(event.currentTarget)));
           }}
         >
           <Field label="Name">
@@ -165,6 +259,7 @@ const InviteDrawer = ({ close }: { readonly close: () => void }) => {
           <Field label="Email">
             <input name="email" type="email" required />
           </Field>
+          <TermFields />
           <p className="quiet">
             They get a private link. It fills in their name and email and works for 30 days.
           </p>
@@ -183,6 +278,7 @@ const InviteDrawer = ({ close }: { readonly close: () => void }) => {
   );
 };
 
+const SHOWS: readonly Show[] = ['OPEN', 'PRODUCER', 'CARRIER', 'APPROVED', 'DECLINED', 'INVITED'];
 type Show = 'OPEN' | 'PRODUCER' | 'CARRIER' | 'APPROVED' | 'DECLINED' | 'INVITED';
 const matches = (row: OnboardingView, show: Show): boolean =>
   show === 'OPEN'
@@ -268,8 +364,8 @@ const Invitations = ({ rows }: { readonly rows: Invitation[] }) => {
 };
 
 export const OnboardingPage = () => {
-  const [show, setShow] = useState<Show>('OPEN');
-  const [search, setSearch] = useState('');
+  const [show, setShow] = useFilter<Show>('show', 'OPEN', SHOWS);
+  const [search, setSearch] = useFilter<string>('find', '');
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const inviting = params.has('invite');
@@ -278,13 +374,9 @@ export const OnboardingPage = () => {
       title="Onboarding"
       lead="From invitation to ready to sell."
       actions={
-        <>
-          <Find label="Find an applicant" hint="Name or NPN" value={search} change={setSearch} />
-          <ExportLink href="/export/applications" />
-          <button type="button" className="button main" onClick={() => setParams({ invite: '1' })}>
-            Invite a producer
-          </button>
-        </>
+        <button type="button" className="button main" onClick={() => setParams({ invite: '1' })}>
+          Invite a producer
+        </button>
       }
     >
       <Load<Funnel> path="/onboarding/funnel">
@@ -315,27 +407,39 @@ export const OnboardingPage = () => {
           <Load<Invitation[]> path="/invitations">
             {(invitations) => (
               <>
-                <Pills
-                  label="Status"
-                  value={show}
-                  choose={setShow}
-                  options={[
-                    ...(
-                      [
-                        ['OPEN', 'All open'],
-                        ['PRODUCER', 'With the producer'],
-                        ['CARRIER', 'With us'],
-                        ['APPROVED', 'Approved'],
-                        ['DECLINED', 'Closed'],
-                      ] as const
-                    ).map(([key, label]) => ({
-                      key,
-                      label,
-                      count: cases.filter((row) => matches(row, key)).length,
-                    })),
-                    { key: 'INVITED', label: 'Invitations', count: invitations.length },
-                  ]}
-                />
+                <div className="toolbar">
+                  <Find
+                    label="Find an applicant"
+                    hint="Name or NPN"
+                    value={search}
+                    change={setSearch}
+                  />
+                  <Pills
+                    label="Status"
+                    value={show}
+                    choose={setShow}
+                    options={[
+                      ...(
+                        [
+                          ['OPEN', 'All open'],
+                          ['PRODUCER', 'With the producer'],
+                          ['CARRIER', 'With us'],
+                          ['APPROVED', 'Approved'],
+                          ['DECLINED', 'Closed'],
+                        ] as const
+                      ).map(([key, label]) => ({
+                        key,
+                        label,
+                        count: cases.filter((row) => matches(row, key)).length,
+                      })),
+                      { key: 'INVITED', label: 'Invitations', count: invitations.length },
+                    ]}
+                  />
+                  <span className="push row">
+                    <SavedViews />
+                    <ExportLink href="/export/applications" />
+                  </span>
+                </div>
                 {show === 'INVITED' ? (
                   <Invitations rows={invitations} />
                 ) : (
@@ -386,7 +490,18 @@ export const OnboardingPage = () => {
 interface CaseDetail extends OnboardingView {
   readonly stages: Parameters<typeof Stages>[0]['stages'];
   readonly answers: { readonly question: string; readonly answer: string }[];
+  readonly terms: Terms;
+  /** Why this one needs a person, whatever the setting for automatic approval. */
+  readonly needsPerson: string[];
+  readonly disclosures: {
+    readonly question: string;
+    readonly answer: boolean;
+    readonly explanation: string;
+    readonly details: { readonly on?: string; readonly state?: string; readonly outcome?: string };
+  }[];
 }
+/** What an applicant can put right. The rest is the carrier's own work. */
+const RETURNABLE = new Set(['licenses', 'details', 'background', 'tax', 'payment', 'insurance']);
 const tone = { DONE: 'good', WAITING: 'wait', TODO: 'plain' } as const;
 const state = { DONE: 'Done', WAITING: 'With us', TODO: 'With the producer' } as const;
 
@@ -423,15 +538,58 @@ const Owner = ({ row }: { readonly row: CaseDetail }) => {
   );
 };
 
+/** FIX-39: asks for one or more sections again. Everything else stays as it is. */
+const ReturnDrawer = ({ row, close }: { readonly row: CaseDetail; readonly close: () => void }) => {
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const sections = row.steps.filter((step) => RETURNABLE.has(step.key) || step.input !== null);
+  return (
+    <FormDrawer
+      title="Send it back for a correction"
+      button="Send back and tell them"
+      close={close}
+      save={async (form) => {
+        await post(`/applications/${row.id}/return`, {
+          corrections: [...chosen].map((step) => ({ step, note: form.text(`note.${step}`) })),
+        });
+        return 'Sent back. They see only what needs fixing.';
+      }}
+    >
+      <p>Choose what needs fixing. They keep every other answer.</p>
+      {sections.map((step) => (
+        <div key={step.key} className="stack tight">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={chosen.has(step.key)}
+              onChange={() => {
+                const next = new Set(chosen);
+                if (!next.delete(step.key)) next.add(step.key);
+                setChosen(next);
+              }}
+            />
+            {step.label}
+          </label>
+          {chosen.has(step.key) ? (
+            <Field label="What is needed" hint="They see these words.">
+              <input name={`note.${step.key}`} required minLength={5} maxLength={400} />
+            </Field>
+          ) : null}
+        </div>
+      ))}
+    </FormDrawer>
+  );
+};
+
 /** ONB-15: one application on one page, with where it stands and what is still open. */
 export const ApplicationPage = () => {
   const { id = '' } = useParams();
   const act = useAct();
-  const [closing, setClosing] = useState(false);
+  const [closing, setClosing] = useState<'CLOSE' | 'RETURN' | 'TERMS' | null>(null);
+  const levelName = useLevelName();
   return (
     <Load<CaseDetail> path={`/applications/${id}`}>
       {(row) => {
-        const done = row.steps.filter((step) => step.state === 'DONE').length;
+        const done = row.steps.filter((step) => step.state === 'DONE' || step.optional).length;
         return (
           <Page
             title={row.name}
@@ -446,9 +604,14 @@ export const ApplicationPage = () => {
             actions={
               isOpen(row) ? (
                 <>
-                  <button type="button" className="button" onClick={() => setClosing(true)}>
+                  <button type="button" className="button" onClick={() => setClosing('CLOSE')}>
                     Close application
                   </button>
+                  {row.submittedAt ? (
+                    <button type="button" className="button" onClick={() => setClosing('RETURN')}>
+                      Send back
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="button main"
@@ -458,7 +621,7 @@ export const ApplicationPage = () => {
                       act.mutate({ path: `/onboarding/${id}/approve`, said: 'Approved' })
                     }
                   >
-                    Approve and appoint
+                    Approve
                   </button>
                 </>
               ) : (
@@ -474,6 +637,9 @@ export const ApplicationPage = () => {
               {isOpen(row) ? (
                 <p className="note accent">
                   <strong>Next:</strong> {row.nextAction}
+                  {row.needsPerson.length > 0 && row.submittedAt
+                    ? `. A person decides because: ${row.needsPerson.join(' ')}`
+                    : ''}
                 </p>
               ) : row.decisionReason ? (
                 <p className="note hold">{row.decisionReason}</p>
@@ -498,6 +664,34 @@ export const ApplicationPage = () => {
                     ))}
                   </ul>
                 </Section>
+                {row.disclosures.length > 0 ? (
+                  <Section title="Background answers" icon="shield">
+                    <ul className="rows">
+                      {row.disclosures.map((item) => (
+                        <li key={item.question}>
+                          <div className="grow">
+                            {item.question}
+                            {item.explanation ? (
+                              <p className="quiet">
+                                {[
+                                  showDate(item.details.on),
+                                  item.details.state,
+                                  item.details.outcome,
+                                ]
+                                  .filter(Boolean)
+                                  .join(', ')}
+                                . {item.explanation}
+                              </p>
+                            ) : null}
+                          </div>
+                          <Tag tone={item.answer ? 'wait' : 'plain'}>
+                            {item.answer ? 'Yes' : 'No'}
+                          </Tag>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                ) : null}
                 <Section title="Documents" icon="file">
                   <Load<StoredDocument[]> path={`/documents?partyId=${row.partyId}`}>
                     {(documents) => <DocumentTable documents={documents} />}
@@ -517,21 +711,74 @@ export const ApplicationPage = () => {
                       ['In', row.states.join(', ')],
                       ['Sent to us', showDate(row.submittedAt)],
                       ['Decided', showDate(row.decidedAt)],
+                      ['Applies as', row.kind === 'PERSON' ? 'A person' : 'An agency'],
+                      ...(row.principal ? [['Principal', row.principal] as const] : []),
                       ...row.answers.map((item) => [item.question, item.answer] as const),
                     ]}
                   />
                   <Link to={`/production/producers/${row.partyId}`}>Open producer record</Link>
+                </Section>
+                <Section
+                  title="Contract terms"
+                  icon="money"
+                  actions={
+                    isOpen(row) ? (
+                      <button type="button" className="button" onClick={() => setClosing('TERMS')}>
+                        Change
+                      </button>
+                    ) : null
+                  }
+                >
+                  <Load<Choices> path="/term-choices">
+                    {(choices) => (
+                      <Details
+                        rows={[
+                          [
+                            'Upline',
+                            choices.uplines.find((item) => item.id === row.terms.uplineId)?.name ??
+                              'None set',
+                          ],
+                          ['Level', levelName(row.terms.level) || 'Usual starting level'],
+                          ...row.lines.map(
+                            (line) =>
+                              [
+                                `${LINE_NAMES[line]} plan`,
+                                choices.plans.find((plan) => plan.code === row.terms.plans?.[line])
+                                  ?.name ?? 'None set',
+                              ] as const,
+                          ),
+                        ]}
+                      />
+                    )}
+                  </Load>
                 </Section>
                 <Section title="Notes" icon="note">
                   <Notes type="onboarding_case" id={id} />
                 </Section>
               </div>
             </div>
-            {closing ? (
+            {closing === 'RETURN' ? (
+              <ReturnDrawer row={row} close={() => setClosing(null)} />
+            ) : null}
+            {closing === 'TERMS' ? (
+              <FormDrawer
+                title="Level, upline and plans"
+                button="Save terms"
+                close={() => setClosing(null)}
+                save={async (form) => {
+                  await post(`/applications/${id}/terms`, termsOf(form.data));
+                  return 'Terms saved';
+                }}
+              >
+                <p>They are put in place when the application is approved.</p>
+                <TermFields now={row.terms} />
+              </FormDrawer>
+            ) : null}
+            {closing === 'CLOSE' ? (
               <FormDrawer
                 title="Close this application"
                 button="Close and tell them"
-                close={() => setClosing(false)}
+                close={() => setClosing(null)}
                 save={async (form) => {
                   await post(`/applications/${id}/close`, { reason: form.text('reason') });
                   return 'Application closed';

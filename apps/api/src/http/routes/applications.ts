@@ -4,28 +4,79 @@ import { readInsurance } from '../../ai/documents.js';
 import type { Ctx } from '../../modules/context.js';
 import {
   answerStep,
+  approvedApplicant,
   attachCertificate,
+  keepReading,
   readInvitation,
+  resumeApplication,
   startOnboarding,
   viewByToken,
 } from '../../modules/onboarding.js';
+import { addProducerSignIn } from '../../modules/identity.js';
 import { loadParameters } from '../../modules/parameters.js';
 import { livePortal } from '../../modules/portal.js';
 import { notFound } from '../errors.js';
 import type { Services } from '../route.js';
-import { date, document, productLine, state } from '../schemas.js';
+import { bank, contact, date, newPassword, productLine, state, upload } from '../schemas.js';
 
-const application = z.object({
-  npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
-  name: z.string().trim().min(2).max(120),
-  email: z.email('Enter a full email address.'),
-  states: z.array(state).min(1, 'Choose at least one state.').max(50),
-  lines: z.array(productLine).min(1, 'Choose at least one product line.'),
-  invitation: z.string().min(20).max(100).optional(),
-});
+const application = z
+  .object({
+    npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
+    name: z.string().trim().min(2).max(120).optional(),
+    email: z.email('Enter a full email address.'),
+    kind: z.enum(['PERSON', 'BUSINESS']).default('PERSON'),
+    principal: z
+      .object({
+        name: z.string().trim().min(2, "Enter the principal's name.").max(120),
+        npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
+      })
+      .optional(),
+    // Both can be chosen after the lookup, when the licenses are known.
+    states: z.array(state).max(50).default([]),
+    lines: z.array(productLine).default([]),
+    invitation: z.string().min(20).max(100).optional(),
+  })
+  .refine(
+    (input) => input.kind === 'PERSON' || input.principal,
+    'Name the principal of the agency.',
+  );
 
 const answer = z.discriminatedUnion('step', [
   z.object({ step: z.literal('consent'), agreed: z.literal(true) }),
+  z.object({
+    step: z.literal('request'),
+    states: z.array(state).min(1, 'Choose at least one state.').max(50),
+    lines: z.array(productLine).min(1, 'Choose at least one product line.'),
+  }),
+  contact.extend({
+    step: z.literal('details'),
+    name: z.string().trim().min(2, 'Enter your full name.').max(120),
+    phone: contact.shape.phone.unwrap().min(7, 'Enter a phone number.'),
+    addressLine: z.string().trim().min(3, 'Enter your address.').max(120),
+    city: z.string().trim().min(2, 'Enter your city.').max(60),
+    homeState: state,
+    postalCode: z.string().trim().min(5, 'Enter your ZIP code.').max(12),
+  }),
+  z.object({
+    step: z.literal('background'),
+    answers: z
+      .array(
+        z.object({
+          key: z.string().max(60),
+          yes: z.boolean(),
+          explanation: z.string().max(2000).default(''),
+          details: z
+            .object({
+              on: z.union([z.literal(''), date]),
+              state: z.union([z.literal(''), state]),
+              outcome: z.string().trim().max(200),
+            })
+            .optional(),
+        }),
+      )
+      .max(20),
+  }),
+  bank.extend({ step: z.literal('payment') }),
   z.object({
     step: z.literal('insurance'),
     carrier: z.string().trim().min(2).max(120),
@@ -46,9 +97,22 @@ const answer = z.discriminatedUnion('step', [
   z.object({ step: z.literal('signature'), signedName: z.string().trim().min(3).max(120) }),
 ]);
 
+const nothing = { value: null, confidence: 0, quote: '' };
+/** The file is kept and a person checks it. The applicant types what it says. */
+const UNREAD = {
+  read: false,
+  result: { carrier: nothing, limit: nothing, expiresOn: nothing },
+  confirm: ['carrier', 'limit', 'expiresOn'],
+  warnings: [],
+} as const;
+
 /** For applicants, who have no account yet. A secret in a header stands in for signing in. */
-export const applicationRoutes = (app: FastifyInstance, services: Services): void => {
-  const limited = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
+export const applicationRoutes = (
+  app: FastifyInstance,
+  services: Services,
+  publicLimit = 60,
+): void => {
+  const limited = { config: { rateLimit: { max: publicLimit, timeWindow: '1 minute' } } };
 
   const forCarrier = async <T>(
     request: FastifyRequest,
@@ -81,6 +145,7 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
         tenant,
         brand,
         intro: onboarding.intro,
+        disclosures: onboarding.disclosures,
         support,
         lines: (
           await ctx.tx.query<{ line: string }>(
@@ -106,21 +171,51 @@ export const applicationRoutes = (app: FastifyInstance, services: Services): voi
     const input = answer.parse(request.body);
     return forCarrier(request, (ctx) => answerStep(ctx, services.ports, tokenOf(request), input));
   });
+  app.post('/api/public/:slug/resume', limited, (request) => {
+    const input = z
+      .object({
+        npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
+        email: z.email('Enter a full email address.'),
+      })
+      .parse(request.body);
+    return forCarrier(request, async (ctx) => ({
+      ok: true,
+      demoPath: (await resumeApplication(ctx, services.ports, input)).path,
+    }));
+  });
+  app.post('/api/public/:slug/application/sign-in', limited, async (request) => {
+    const { password } = z.object({ password: newPassword }).parse(request.body);
+    const { tenantId, person } = await forCarrier(request, async (ctx) => ({
+      tenantId: (await ctx.tx.query<{ id: string }>('SELECT id FROM tenant'))[0]?.id ?? '',
+      person: await approvedApplicant(ctx, tokenOf(request)),
+    }));
+    await addProducerSignIn(services.db, tenantId, person, password);
+    return { ok: true, email: person.email };
+  });
+  app.post('/api/public/:slug/application/documents', limited, (request) => {
+    const { kind, ...file } = upload
+      .extend({ kind: z.enum(['W9', 'VOIDED_CHECK', 'TRAINING', 'BACKGROUND', 'OTHER']) })
+      .parse(request.body);
+    return forCarrier(request, async (ctx) => {
+      await attachCertificate(ctx, services.ports, tokenOf(request), file, kind);
+      return viewByToken(ctx, tokenOf(request));
+    });
+  });
   /** Reads a certificate and offers the values. The applicant confirms them before they count. */
-  app.post(
-    '/api/public/:slug/application/read-certificate',
-    { ...limited, bodyLimit: 8_000_000 },
-    async (request) => {
-      const upload = document.parse(request.body);
-      const minimumConfidence = await forCarrier(request, async (ctx) => {
-        await attachCertificate(ctx, services.ports, tokenOf(request), upload);
-        return (await loadParameters(ctx)).ai_confidence_min;
-      });
-      return readInsurance(upload, {
-        model: services.model,
-        today: services.today(),
-        minimumConfidence,
-      });
-    },
-  );
+  app.post('/api/public/:slug/application/read-certificate', limited, async (request) => {
+    const file = upload.parse(request.body);
+    const { id, minimumConfidence } = await forCarrier(request, async (ctx) => ({
+      id: await attachCertificate(ctx, services.ports, tokenOf(request), file),
+      minimumConfidence: (await loadParameters(ctx)).ai_confidence_min,
+    }));
+    const { mediaType } = file;
+    if (mediaType === 'image/png' || mediaType === 'image/jpeg') return { ...UNREAD };
+    if (mediaType === 'application/pdf' && !services.model) return { ...UNREAD };
+    const reading = await readInsurance(
+      { ...file, mediaType },
+      { model: services.model, today: services.today(), minimumConfidence },
+    );
+    await forCarrier(request, (ctx) => keepReading(ctx, id, reading));
+    return { ...reading, read: true };
+  });
 };

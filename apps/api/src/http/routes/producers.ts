@@ -2,8 +2,15 @@ import type { HierarchyKind } from '@pmc/domain';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { terminateAppointment, requestAppointment } from '../../modules/appointments.js';
-import { hierarchyOn, moveProducer, previewMove } from '../../modules/hierarchy.js';
+import { addAuthority, decideAuthority } from '../../modules/authority.js';
+import { cancelEnding, endContract, previewEnding } from '../../modules/ending.js';
+import { evidenceFor } from '../../modules/evidence.js';
+import { hierarchyOn, previewMove, scheduledMoves } from '../../modules/hierarchy.js';
+import { decideCover } from '../../modules/insurance.js';
+import { renameLevel } from '../../modules/levels.js';
 import {
+  addTraining,
+  sendFirstNotice,
   approveCase,
   decideCheck,
   listCases,
@@ -11,9 +18,9 @@ import {
   verifyTraining,
 } from '../../modules/onboarding.js';
 import { getProducer, listProducers, setContract } from '../../modules/producers.js';
-import { claimWorkItem, finishWorkItem, listWorkItems } from '../../modules/work-items.js';
+import { assignWorkItem, finishWorkItem, listWorkItems } from '../../modules/work-items.js';
 import { type Services, byId, routesFor } from '../route.js';
-import { date, productLine, reason, state } from '../schemas.js';
+import { date, positiveAmount, productLine, reason, state } from '../schemas.js';
 
 const KINDS = [
   'COMPENSATION',
@@ -53,9 +60,78 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
       level: z.string().min(1).max(30),
       advanceMonths: z.number().int().min(0).max(12),
       recoveryPct: z.number().min(0).max(100),
+      advanceCap: positiveAmount.nullable().optional(),
+      advanceCapMonths: z.number().int().min(1).max(60).optional(),
       effectiveFrom: date,
     }),
     handle: (ctx, { params, body }) => setContract(ctx, params.id, body),
+  });
+  const place = z.object({ state, productLine });
+  route('POST', '/api/producers/:id/authority', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: place,
+    handle: (ctx, { params, body }) => addAuthority(ctx, services.ports, params.id, body),
+  });
+  route('POST', '/api/authority/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ approve: z.boolean(), reason: reason.optional() }),
+    handle: (ctx, { params, body }) => decideAuthority(ctx, services.ports, params.id, body),
+  });
+  route('POST', '/api/producers/:id/insurance', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      accept: z.boolean(),
+      reason: reason.optional(),
+      limit: z.number().positive().optional(),
+      expiresOn: date.optional(),
+    }),
+    handle: (ctx, { params, body }) => decideCover(ctx, services.ports, params.id, body),
+  });
+  route('POST', '/api/producers/:id/first-notice', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ kind: z.enum(['BACKGROUND', 'SANCTIONS']) }),
+    handle: (ctx, { params, body }) => sendFirstNotice(ctx, services.ports, params.id, body.kind),
+  });
+  route('POST', '/api/producers/:id/training', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      course: z.string().trim().min(2).max(120),
+      provider: z.string().trim().min(2).max(120),
+      completedOn: date,
+    }),
+    handle: (ctx, { params, body }) => addTraining(ctx, services.ports, params.id, body),
+  });
+  route('GET', '/api/producers/:id/ending', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => previewEnding(ctx, params.id),
+  });
+  route('POST', '/api/producers/:id/ending', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      endsOn: date,
+      reason,
+      forCause: z.boolean().default(false),
+      renewals: z.enum(['KEEP', 'STOP']),
+    }),
+    handle: (ctx, { params, body }) => endContract(ctx, services.ports, params.id, body),
+  });
+  route('DELETE', '/api/producers/:id/ending', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => cancelEnding(ctx, params.id),
+  });
+  route('PUT', '/api/levels/:code', {
+    for: 'OPERATIONS',
+    params: z.object({ code: z.string().min(1).max(30) }),
+    body: z.object({ name: z.string().trim().min(2, 'Give it a name.').max(40) }),
+    handle: (ctx, { params, body }) => renameLevel(ctx, params.code, body.name),
   });
   route('POST', '/api/producers/:id/checks', {
     for: 'OPERATIONS',
@@ -112,17 +188,19 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     body: move,
     handle: (ctx, { body }) => previewMove(ctx, body),
   });
-  route('POST', '/api/hierarchy/move', {
-    for: 'OPERATIONS',
-    body: move.extend({ reason }),
-    handle: (ctx, { body }) => moveProducer(ctx, body),
-  });
+  route('GET', '/api/hierarchy/scheduled', { for: 'OPERATIONS', handle: scheduledMoves });
 
   route('GET', '/api/work-items', { for: 'OPERATIONS', handle: listWorkItems });
-  route('POST', '/api/work-items/:id/claim', {
+  route('GET', '/api/work-items/:id/evidence', {
     for: 'OPERATIONS',
     params: byId,
-    handle: (ctx, { params }) => claimWorkItem(ctx, params.id),
+    handle: (ctx, { params }) => evidenceFor(ctx, params.id),
+  });
+  route('POST', '/api/work-items/:id/assign', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ userId: z.uuid() }),
+    handle: (ctx, { params, body }) => assignWorkItem(ctx, params.id, body.userId),
   });
   route('POST', '/api/work-items/:id/done', {
     for: 'OPERATIONS',

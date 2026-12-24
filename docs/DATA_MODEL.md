@@ -14,13 +14,14 @@ That server listens on your computer only. The user owns the tables, so it sees 
 
 ## Changing it, and going back
 
-Each migration runs once, when the app starts. `008_record_workspace` can be taken back with [`undo/008_record_workspace.sql`](../apps/api/src/db/migrations/undo/008_record_workspace.sql). Stop the app, make a backup, then run:
+Each migration runs once, when the app starts. The last two can be taken back, newest first, with the files in [`undo`](../apps/api/src/db/migrations/undo). Stop the app, make a backup, then run:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/008_record_workspace.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/009_safe_approval_and_changes.sql
 ```
 
-It removes the new tables and what is in them, so documents, notes and messages are lost. It refuses if an event was repaired or an advance was written off since, because going back would lose real money history.
+- **009** removes selling approvals, background answers, level names, saved lists and second-step sign-in. It refuses once a policy was moved or a contract ended, because going back would change who is paid.
+- **008** removes documents, notes and messages. It refuses once an event was repaired or an advance was written off.
 
 After a new migration, start the demo and run `npm run docs:data-model` to update this page.
 
@@ -30,6 +31,7 @@ After a new migration, start the demo and run `npm run docs:data-model` to updat
 - **Paid amounts never change.** A trigger refuses to alter the amount on a commission line. A correction is a new line.
 - **History cannot be edited or deleted**, by anyone.
 - **Two people per payment run.** The person who approves cannot be the person who prepared.
+- **Two people per change to a debt.** Whoever asks to change a recovery cannot approve it.
 - **Statements add up.** Carried in, plus activity, less paid, must equal carried forward.
 - **A producer sign-in belongs to one producer or agency.** An operations sign-in belongs to none.
 
@@ -67,12 +69,13 @@ erDiagram
 
 Carriers and the people who sign in.
 
-| Table      | What it holds                                                                |
-| ---------- | ---------------------------------------------------------------------------- |
-| `api_key`  | A key another system uses to send policies and premium. Only a hash is kept. |
-| `app_user` | Someone who signs in: a producer or agency, or an operations person.         |
-| `session`  | Open sign-ins. Only a hash of each token is kept.                            |
-| `tenant`   | An insurance carrier. Every other business row belongs to one.               |
+| Table            | What it holds                                                                |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `api_key`        | A key another system uses to send policies and premium. Only a hash is kept. |
+| `app_user`       | Someone who signs in: a producer or agency, or an operations person.         |
+| `password_reset` | Links to choose a new password. Each works once and only a hash is kept.     |
+| `session`        | Open sign-ins. Only a hash of each token is kept.                            |
+| `tenant`         | An insurance carrier. Every other business row belongs to one.               |
 
 ```mermaid
 erDiagram
@@ -94,6 +97,16 @@ erDiagram
     text role
     uuid party_id
     boolean sees_sensitive
+    integer failed_tries
+    timestamptz locked_until
+    bytea second_step
+    boolean second_step_on
+    bigint second_step_last
+  }
+  password_reset {
+    text token_hash PK
+    uuid user_id
+    timestamptz expires_at
   }
   session {
     text token_hash PK
@@ -107,6 +120,7 @@ erDiagram
     text brand_color
     boolean uses_sample_data
   }
+  app_user ||--o{ password_reset : "user_id"
   app_user ||--o{ session : "user_id"
 ```
 
@@ -114,23 +128,25 @@ erDiagram
 
 Who sells, and everything that clears them to sell.
 
-| Table                | What it holds                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `appointment`        | The carrier appointing a producer in a state. Ending one never deletes it.                  |
-| `appointment_filing` | One request to a state: appoint, renew or end. Each keeps its status, fee and tries.        |
-| `contract`           | Commission level and advance terms, by date. A change adds a row.                           |
-| `credential_check`   | Latest background, sanctions and errors and omissions result per producer.                  |
-| `document`           | A file about a producer, encrypted. Its kind decides who may open it.                       |
-| `education_credit`   | Continuing education hours, by state.                                                       |
-| `hierarchy_link`     | Who is above whom, by date and product line. A move adds a row.                             |
-| `invitation`         | A private link that starts an application. Only a hash of it is kept.                       |
-| `license`            | A state license and the line of authority it covers, as last seen at NIPR.                  |
-| `onboarding_answer`  | Answers to the questions the carrier added to its own application.                          |
-| `onboarding_case`    | One application, from NPN to approval.                                                      |
-| `party`              | A producer, agency or marketing organization. A person or a business, with one NPN.         |
-| `payment_method`     | A bank account by its last four digits and the bank's own reference. Never the full number. |
-| `simulated_registry` | What the license and state simulator answers for one NPN. Demo only.                        |
-| `training_record`    | Courses completed. Counts only once verified.                                               |
+| Table                   | What it holds                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `appointment`           | The carrier appointing a producer in a state. Ending one never deletes it.                     |
+| `appointment_filing`    | One request to a state: appoint, renew or end. Each keeps its status, fee and tries.           |
+| `contract`              | Commission level and advance terms, by date. A change adds a row.                              |
+| `credential_check`      | Latest background, sanctions and errors and omissions result per producer.                     |
+| `document`              | A file about a producer, encrypted. Its kind decides who may open it.                          |
+| `education_credit`      | Continuing education hours, by state.                                                          |
+| `hierarchy_link`        | Who is above whom, by date and product line. A move adds a row.                                |
+| `invitation`            | A private link that starts an application. Only a hash of it is kept.                          |
+| `license`               | A state license and the line of authority it covers, as last seen at NIPR.                     |
+| `onboarding_answer`     | Answers to the questions the carrier added to its own application.                             |
+| `onboarding_case`       | One application, from NPN to approval.                                                         |
+| `onboarding_disclosure` | Yes or no answers to the background questions, with what the applicant explained.              |
+| `party`                 | A producer, agency or marketing organization. A person or a business, with one NPN.            |
+| `payment_method`        | A bank account by its last four digits and the bank's own reference. Never the full number.    |
+| `selling_authority`     | The states and lines the carrier approved a producer to sell. A license alone is never enough. |
+| `simulated_registry`    | What the license and state simulator answers for one NPN. Demo only.                           |
+| `training_record`       | Courses completed. Counts only once verified.                                                  |
 
 ```mermaid
 erDiagram
@@ -176,6 +192,8 @@ erDiagram
     numeric recovery_pct
     date effective_from
     date effective_to
+    numeric advance_cap
+    integer advance_cap_months
   }
   credential_check {
     uuid id PK
@@ -187,6 +205,7 @@ erDiagram
     date expires_on
     text decided_by
     timestamptz updated_at
+    date notice_on
   }
   document {
     uuid id PK
@@ -204,6 +223,7 @@ erDiagram
     timestamptz uploaded_at
     text reviewed_by
     timestamptz reviewed_at
+    jsonb reading
   }
   education_credit {
     uuid id PK
@@ -234,6 +254,8 @@ erDiagram
     date expires_on
     uuid case_id
     timestamptz withdrawn_at
+    jsonb terms
+    uuid agency_id
   }
   license {
     uuid id PK
@@ -269,6 +291,21 @@ erDiagram
     timestamptz submitted_at
     timestamptz decided_at
     text decision_reason
+    text principal_name
+    text principal_npn
+    jsonb found
+    timestamptz details_at
+    jsonb terms
+    text resume_hash
+    jsonb corrections
+  }
+  onboarding_disclosure {
+    uuid case_id PK
+    text question_key PK
+    text question
+    boolean answer
+    text explanation
+    jsonb details
   }
   party {
     uuid id PK
@@ -292,6 +329,11 @@ erDiagram
     text sync_source
     text sync_problem
     text pay_hold_reason
+    date ended_on
+    text ended_reason
+    boolean ended_for_cause
+    date renewals_end_on
+    text mailing_address
   }
   payment_method {
     uuid id PK
@@ -304,6 +346,18 @@ erDiagram
     text added_by
     timestamptz added_at
     timestamptz ended_at
+  }
+  selling_authority {
+    uuid id PK
+    uuid party_id
+    text state
+    text product_line
+    text status
+    text reason
+    text asked_by
+    timestamptz asked_at
+    text decided_by
+    timestamptz decided_at
   }
   simulated_registry {
     text npn PK
@@ -328,11 +382,14 @@ erDiagram
   party ||--o{ education_credit : "party_id"
   party ||--o{ hierarchy_link : "lower_id"
   party ||--o{ hierarchy_link : "upper_id"
+  party ||--o{ invitation : "agency_id"
   onboarding_case ||--o{ invitation : "case_id"
   party ||--o{ license : "party_id"
   onboarding_case ||--o{ onboarding_answer : "case_id"
   party ||--o{ onboarding_case : "party_id"
+  onboarding_case ||--o{ onboarding_disclosure : "case_id"
   party ||--o{ payment_method : "party_id"
+  party ||--o{ selling_authority : "party_id"
   party ||--o{ training_record : "party_id"
 ```
 
@@ -362,6 +419,7 @@ erDiagram
     text line_of_authority
     integer term_months
     jsonb chargeback_rule
+    integer advance_months
   }
   state_rule {
     text state PK
@@ -391,7 +449,9 @@ Plans, rates, bonuses, and the commission ledger.
 | `commission_plan`   | How a commission is worked out: the method, what it is paid on, and any tiers.                              |
 | `commission_rate`   | Rates by plan, level, state, product and policy year, with start and end dates.                             |
 | `incentive_program` | Bonus programs with levels and the targets for each.                                                        |
+| `level`             | The name each commission level is shown under. The carrier can rename them.                                 |
 | `plan_assignment`   | The plan that pays a producer for a product line, by date. A sale can name another.                         |
+| `recovery_request`  | A change to how an advance is recovered. A second person approves it before it counts.                      |
 | `scenario`          | A past period worked out again under other terms, with its result. Live plans are untouched.                |
 
 ```mermaid
@@ -407,6 +467,7 @@ erDiagram
     numeric recovery_pct
     date paused_until
     date opened_on
+    numeric per_run
   }
   commission_line {
     uuid id PK
@@ -436,6 +497,7 @@ erDiagram
     jsonb bands
     numeric excess_rate_pct
     text renewal_hierarchy
+    numeric advance_cap
   }
   commission_rate {
     uuid id PK
@@ -458,6 +520,10 @@ erDiagram
     jsonb levels
     date finalized_on
   }
+  level {
+    text code PK
+    text name
+  }
   plan_assignment {
     uuid id PK
     uuid party_id
@@ -465,6 +531,17 @@ erDiagram
     text plan_code
     date effective_from
     date effective_to
+  }
+  recovery_request {
+    uuid id PK
+    uuid account_id
+    jsonb change
+    text reason
+    uuid asked_by
+    timestamptz asked_at
+    text status
+    uuid decided_by
+    timestamptz decided_at
   }
   scenario {
     uuid id PK
@@ -480,17 +557,19 @@ erDiagram
   commission_line ||--o{ commission_line : "corrects_id"
   commission_plan ||--o{ commission_rate : "plan_code"
   commission_plan ||--o{ plan_assignment : "plan_code"
+  advance_account ||--o{ recovery_request : "account_id"
 ```
 
 ## Sales: `sales`
 
 Policies and the events that earn commission.
 
-| Table           | What it holds                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| `policy`        | A policy sold, with its premium and dates.                                                      |
-| `policy_seller` | Who sold it, their share, and the plan that pays them. Shares total 100.                        |
-| `premium_event` | Something that can pay: issued, premium collected, employees enrolled, account value, or ended. |
+| Table             | What it holds                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `policy`          | A policy sold, with its premium and dates.                                                      |
+| `policy_seller`   | Who sold it, their share, and the plan that pays them. Shares total 100.                        |
+| `policy_transfer` | A policy moved to another producer from a date. Commission before that date stays where it was. |
+| `premium_event`   | Something that can pay: issued, premium collected, employees enrolled, account value, or ended. |
 
 ```mermaid
 erDiagram
@@ -518,6 +597,18 @@ erDiagram
     numeric credit_pct
     text_list ineligible_because
   }
+  policy_transfer {
+    uuid id PK
+    uuid policy_id
+    uuid seller_id
+    uuid from_id
+    uuid to_id
+    date effective_from
+    text_list ineligible_because
+    text reason
+    text moved_by
+    timestamptz moved_at
+  }
   premium_event {
     uuid id PK
     bigint seq
@@ -535,6 +626,7 @@ erDiagram
     uuid corrects_event_id
   }
   policy ||--o{ policy_seller : "policy_id"
+  policy ||--o{ policy_transfer : "policy_id"
   premium_event ||--o{ premium_event : "corrects_event_id"
   policy ||--o{ premium_event : "policy_id"
 ```
@@ -669,6 +761,7 @@ Limits, change sets and the portal.
 | `portal_draft`   | Portal changes not published yet. Producers never see these.                      |
 | `portal_version` | Every published version of the producer portal. The highest number is live.       |
 | `saved_report`   | A report with its filters, under a name.                                          |
+| `saved_view`     | A list with its filters, under a name, for one person or everyone.                |
 
 ```mermaid
 erDiagram
@@ -716,6 +809,13 @@ erDiagram
     jsonb filters
     text created_by
     timestamptz created_at
+  }
+  saved_view {
+    uuid id PK
+    text name
+    text path
+    uuid owner_id
+    boolean shared
   }
 ```
 

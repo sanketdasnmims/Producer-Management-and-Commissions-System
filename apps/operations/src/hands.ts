@@ -34,7 +34,9 @@ const PATHS: Record<string, (change: Change) => string> = {
       ? '/configuration/plans'
       : planPath(change, change.type === 'ASSIGN_PLAN' ? 'producers' : 'flow'),
   rules: (change) =>
-    change.type === 'CREATE_PRODUCT' ? '/configuration/products' : '/configuration/rules',
+    change.type === 'CREATE_PRODUCT' || change.type === 'SET_PRODUCT'
+      ? '/configuration/products'
+      : '/configuration/rules',
   parameters: () => '/configuration/limits',
   incentives: () => '/configuration/programs',
   hierarchy: () => '/production/hierarchy',

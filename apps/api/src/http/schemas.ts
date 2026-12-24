@@ -22,6 +22,17 @@ export const upload = z.object({
   mediaType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'text/plain', 'text/csv']),
   base64: z.string().min(1, 'That file is empty.').max(7_000_000, 'Use a file under 5 MB.'),
 });
+export const newPassword = z.string().min(12, 'Use at least 12 characters.').max(200);
+export const arrival = z.object({
+  npn: z.string().regex(/^\d{5,10}$/, 'An NPN has 5 to 10 digits.'),
+  state,
+  productLine,
+});
+export const caseTerms = z.object({
+  level: z.string().min(1).max(30).optional(),
+  uplineId: z.uuid().optional(),
+  plans: z.partialRecord(productLine, z.string().min(1).max(40)).optional(),
+});
 export const contact = z.object({
   email: z.email('Enter a full email address.'),
   phone: z
@@ -34,6 +45,7 @@ export const contact = z.object({
   city: z.string().trim().max(60).default(''),
   homeState: z.union([z.literal(''), state]).default(''),
   postalCode: z.string().trim().max(12).default(''),
+  mailingAddress: z.string().trim().max(200).optional(),
   contactBy: z.enum(['EMAIL', 'TEXT', 'MAIL']).default('EMAIL'),
 });
 /** These numbers go to the payment provider only. Nothing here writes them to a log or a table. */

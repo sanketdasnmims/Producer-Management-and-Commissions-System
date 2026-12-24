@@ -13,6 +13,7 @@ export * from './statement.js';
 export * from './documents.js';
 export * from './policies.js';
 export * from './session.js';
+export * from './sign-in.js';
 export * from './standing.js';
 export type * from './types.js';
 export * from './ui.js';

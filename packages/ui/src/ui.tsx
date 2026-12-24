@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link, NavLink } from 'react-router';
+import { Link, NavLink, useLocation } from 'react-router';
 import { get } from './api.js';
 import { showDate } from './format.js';
 import { Icon, type IconName } from './icons.js';
@@ -24,6 +24,9 @@ type Tone = 'good' | 'wait' | 'bad' | 'plain';
 export const Tag = ({ tone, children }: { readonly tone: Tone; readonly children: ReactNode }) => (
   <span className={`tag ${tone}`}>{children}</span>
 );
+
+/** The filters each list had when it was last seen, so going back finds it as it was left. */
+const lists = new Map<string, string>();
 
 /** The top of every page: where you are, what it is, and what you can do about it. */
 export const Page = ({
@@ -47,15 +50,23 @@ export const Page = ({
   readonly actions?: ReactNode;
   readonly children: ReactNode;
 }) => {
+  const { pathname, search } = useLocation();
   useEffect(() => {
     document.title = title;
   }, [title]);
+  useEffect(() => {
+    if (!back) lists.set(pathname, search);
+  }, [back, pathname, search]);
   return (
     <div className="page">
       <header className={tabs ? 'page-head has-tabs' : 'page-head'}>
         <div className="page-title">
           {back ? (
-            <Link to={back.to} className="back" aria-label={`Back to ${back.label}`}>
+            <Link
+              to={`${back.to}${lists.get(back.to) ?? ''}`}
+              className="back"
+              aria-label={`Back to ${back.label}`}
+            >
               <Icon name="back" />
             </Link>
           ) : null}
@@ -311,8 +322,21 @@ export const ExportLink = ({
 export interface Column<T> {
   readonly name: string;
   readonly number?: boolean;
+  /** For words that need more than one line. */
+  readonly tall?: boolean;
+  /** Takes the room the other columns leave, and is cut there. */
+  readonly fill?: boolean;
   readonly show: (row: T) => ReactNode;
 }
+
+/** An empty cell shows a dash, so nothing looks forgotten. */
+const cell = (value: ReactNode): ReactNode =>
+  value === null || value === undefined || value === '' ? <span className="quiet">–</span> : value;
+/** A value cut short shows in full when pointed at. */
+const showWhole = (event: { readonly currentTarget: HTMLElement }): void => {
+  const { currentTarget: target } = event;
+  target.title = target.scrollWidth > target.clientWidth ? (target.textContent ?? '') : '';
+};
 
 /** The first column names the row for screen readers. */
 export const Table = <T,>({
@@ -329,11 +353,11 @@ export const Table = <T,>({
   readonly rows: readonly T[];
   readonly rowKey: (row: T) => string;
   readonly open?: (row: T) => void;
-  readonly empty: string;
+  readonly empty: ReactNode;
   readonly foot?: ReactNode;
 }) =>
   rows.length === 0 ? (
-    <p className="note quiet">{empty}</p>
+    <div className="empty">{empty}</div>
   ) : (
     <div className="table-wrap" tabIndex={0} role="region" aria-label={label}>
       <table className="table">
@@ -355,7 +379,7 @@ export const Table = <T,>({
             >
               {columns.map((column, index) =>
                 index === 0 ? (
-                  <th key={column.name} scope="row">
+                  <th key={column.name} scope="row" onPointerEnter={showWhole}>
                     {open ? (
                       <button
                         type="button"
@@ -365,15 +389,27 @@ export const Table = <T,>({
                           open(row);
                         }}
                       >
-                        {column.show(row)}
+                        {cell(column.show(row))}
                       </button>
                     ) : (
-                      column.show(row)
+                      cell(column.show(row))
                     )}
                   </th>
                 ) : (
-                  <td key={column.name} className={column.number ? 'number' : undefined}>
-                    {column.show(row)}
+                  <td
+                    key={column.name}
+                    className={
+                      column.number
+                        ? 'number'
+                        : column.tall
+                          ? 'tall'
+                          : column.fill
+                            ? 'fill'
+                            : undefined
+                    }
+                    onPointerEnter={showWhole}
+                  >
+                    {cell(column.show(row))}
                   </td>
                 ),
               )}
@@ -397,11 +433,80 @@ export const Trace = ({ steps }: { readonly steps: readonly TraceStep[] }) => (
   </ol>
 );
 
+/** What is wrong with each named field, set by a CheckedForm. */
+const FieldProblems = createContext<Readonly<Record<string, string>>>({});
+
+type Checked = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/**
+ * Says what is wrong beside each field, in words, and moves to the first one. Nothing typed is lost.
+ * A field's own `title` is used as its message, so the rule and its explanation stay together.
+ */
+export const CheckedForm = ({
+  submit,
+  children,
+}: {
+  readonly submit: (form: FormData) => void;
+  readonly children: ReactNode;
+}) => {
+  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({});
+  return (
+    <FieldProblems value={problems}>
+      <form
+        className="stack"
+        noValidate
+        onChange={({ target }) => {
+          const name = (target as unknown as Checked).name;
+          if (!problems[name]) return;
+          const { [name]: _fixed, ...rest } = problems;
+          setProblems(rest);
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const wrong = [...form.elements].filter(
+            (item): item is Checked => 'validity' in item && !(item as Checked).validity.valid,
+          );
+          setProblems(
+            Object.fromEntries(
+              wrong.map((item) => [
+                item.name,
+                item.validity.valueMissing
+                  ? item.type === 'radio'
+                    ? item.title
+                    : item.type === 'checkbox'
+                      ? 'Tick this to go on.'
+                      : 'Fill this in.'
+                  : item.title || item.validationMessage,
+              ]),
+            ),
+          );
+          wrong[0]?.focus();
+          if (wrong.length === 0) submit(new FormData(form));
+        }}
+      >
+        {children}
+      </form>
+    </FieldProblems>
+  );
+};
+export const FieldProblem = ({ name }: { readonly name: string }) => {
+  const text = useContext(FieldProblems)[name];
+  return text ? (
+    <small className="debit" id={`${name}-problem`} role="alert">
+      {text}
+    </small>
+  ) : null;
+};
+
 export const Field = ({
   label,
   hint,
+  name,
   children,
 }: {
+  /** In a CheckedForm, the name of the input inside, so its problem shows here. */
+  readonly name?: string;
   readonly label: string;
   readonly hint?: string | undefined;
   readonly children: ReactNode;
@@ -409,6 +514,7 @@ export const Field = ({
   <label className="field">
     {label}
     {children}
+    {name ? <FieldProblem name={name} /> : null}
     {hint ? <small>{hint}</small> : null}
   </label>
 );
@@ -460,6 +566,20 @@ export const Drawer = ({
   );
 };
 
+/** An insurance word with a short meaning. */
+export const Term = ({
+  children,
+  means,
+}: {
+  readonly children: ReactNode;
+  readonly means: string;
+}) => (
+  <button type="button" className="term">
+    {children}
+    <span role="tooltip">{means}</span>
+  </button>
+);
+
 const ToastContext = createContext<(message: string) => void>(() => undefined);
 export const useToast = (): ((message: string) => void) => useContext(ToastContext);
 
@@ -496,6 +616,13 @@ export const Load = <T,>({
 }) => {
   const { data, error } = useQuery({ queryKey: [path], queryFn: () => get<T>(path) });
   if (error) return <Problem error={error} />;
-  if (data === undefined) return <p className="quiet">Loading</p>;
+  if (data === undefined)
+    return (
+      <div className="skeleton" role="status" aria-label="Loading">
+        <i />
+        <i />
+        <i />
+      </div>
+    );
   return <>{children(data)}</>;
 };

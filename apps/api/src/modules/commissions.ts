@@ -3,18 +3,22 @@ import {
   type EndReason,
   type IsoDate,
   type PremiumEventKind,
+  type SellerFact,
   type TraceStep,
   ZERO,
   applyEarned,
   calculateEvent,
   chargebackShare,
   dec,
+  formatDate,
   formatMoney,
+  isActiveOn,
   money,
   percentOf,
+  recoverFromOther,
   toCents,
 } from '@pmc/domain';
-import { invalid, notFound } from '../http/errors.js';
+import { conflict, forbidden, invalid, notFound } from '../http/errors.js';
 import { eligibilityFor } from './clearance.js';
 import { type Ctx, audit } from './context.js';
 import { type Terms, loadTerms } from './terms.js';
@@ -42,6 +46,11 @@ interface PolicyRow {
   target_premium: string | null;
 }
 
+/** The producer a policy belongs to on the day of an event, after any move of the book. */
+const HOLDER = `LEFT JOIN LATERAL (SELECT to_id, effective_from, ineligible_because FROM policy_transfer t
+    WHERE t.policy_id = s.policy_id AND t.seller_id = s.party_id AND t.effective_from <= $5::date
+    ORDER BY t.effective_from DESC LIMIT 1) t ON true`;
+
 /** Calculates an event with the given terms. Nothing is saved, so previews and replays are safe. */
 export const calculate = async (
   ctx: Ctx,
@@ -60,9 +69,10 @@ export const calculate = async (
     premiumPct: string;
     ineligibleBecause: string[];
     yearToDatePremium: string;
+    sellerSince: IsoDate | null;
   }>(
-    `SELECT s.party_id AS "partyId", s.plan_code AS "planCode", s.premium_pct::text AS "premiumPct",
-            s.ineligible_because AS "ineligibleBecause",
+    `SELECT coalesce(t.to_id, s.party_id) AS "partyId", t.effective_from AS "sellerSince", s.plan_code AS "planCode", s.premium_pct::text AS "premiumPct",
+            CASE WHEN t.to_id IS NULL THEN s.ineligible_because ELSE t.ineligible_because END AS "ineligibleBecause",
             (SELECT coalesce(sum(e.amount * o.premium_pct / 100), 0)::numeric(14,2)::text
              FROM premium_event e
              JOIN policy_seller o ON o.policy_id = e.policy_id AND o.party_id = s.party_id
@@ -73,10 +83,10 @@ export const calculate = async (
                             + (extract(year FROM age($5::date, y.effective_on)) || ' years')::interval
                         ELSE date_trunc('year', e.event_date) = date_trunc('year', $5::date) END
             ) AS "yearToDatePremium"
-     FROM policy_seller s WHERE s.policy_id = $1 ORDER BY s.premium_pct DESC, s.party_id`,
+     FROM policy_seller s ${HOLDER} WHERE s.policy_id = $1 ORDER BY s.premium_pct DESC, s.party_id`,
     [policy.id, event.kind, event.seq, product.productLine === 'GROUP', event.event_date],
   );
-  return calculateEvent({
+  const lines = calculateEvent({
     event: { kind: event.kind, amount: event.amount, date: event.event_date },
     policy: {
       productCode: product.code,
@@ -86,14 +96,81 @@ export const calculate = async (
       effectiveOn: policy.effective_on,
       monthlyPremium: policy.monthly_premium,
       targetPremium: policy.target_premium,
+      advanceMonths: product.advanceMonths,
     },
-    sellers,
+    sellers: await withAdvanceRoom(ctx, event, sellers, terms),
     plans: terms.plans,
     rates: terms.rates,
     contracts: terms.contracts,
     links: terms.links,
     limitPct: terms.limits.get(`${product.productLine}:${policy.state}`) ?? null,
   });
+  // Someone whose renewals stopped when their contract ended earns nothing on later premium.
+  return lines.filter((line) => {
+    const stopped = terms.renewalsEnd.get(line.partyId);
+    return stopped === undefined || event.event_date <= stopped;
+  });
+};
+
+/** FIX-11: how much may still be paid early, from the producer's own limit and the plan's. */
+const withAdvanceRoom = async <T extends { partyId: string; planCode: string }>(
+  ctx: Ctx,
+  event: EventRow,
+  sellers: readonly T[],
+  terms: Terms,
+): Promise<(T & Pick<SellerFact, 'advanceRoom'>)[]> => {
+  if (event.kind !== 'ISSUED') return [...sellers];
+  const result = [];
+  for (const seller of sellers) {
+    const contract = terms.contracts.find(
+      (item) => item.partyId === seller.partyId && isActiveOn(item, event.event_date),
+    );
+    const planCap = terms.advanceCaps.get(seller.planCode) ?? null;
+    const own = contract?.advanceCap ?? null;
+    if (own === null && planCap === null) {
+      result.push(seller);
+      continue;
+    }
+    const [paid] = await ctx.tx.query<{ own: string; plan: string }>(
+      `SELECT coalesce(sum(l.amount) FILTER (WHERE l.earned_on > $3::date - make_interval(months => $4)), 0)::text AS own,
+              coalesce(sum(l.amount) FILTER (WHERE l.plan_code = $5 AND l.earned_on > $3::date - interval '12 months'), 0)::text AS plan
+       FROM commission_line l JOIN premium_event e ON e.id = l.event_id
+       WHERE l.party_id = $1 AND l.kind = 'ADVANCE' AND l.status = 'READY' AND e.seq < $2`,
+      [
+        seller.partyId,
+        event.seq,
+        event.event_date,
+        contract?.advanceCapMonths ?? 12,
+        seller.planCode,
+      ],
+    );
+    const rooms = [
+      ...(own === null
+        ? []
+        : [
+            {
+              amount: dec(own).minus(paid?.own ?? 0),
+              reason: `Your contract allows ${formatMoney(own)} early in ${contract?.advanceCapMonths ?? 12} months`,
+            },
+          ]),
+      ...(planCap === null
+        ? []
+        : [
+            {
+              amount: dec(planCap).minus(paid?.plan ?? 0),
+              reason: `This plan allows ${formatMoney(planCap)} early in 12 months`,
+            },
+          ]),
+    ].sort((a, b) => a.amount.comparedTo(b.amount));
+    const [least] = rooms;
+    result.push({
+      ...seller,
+      advanceRoom: least
+        ? { amount: money(least.amount.lessThan(0) ? 0 : least.amount), reason: least.reason }
+        : null,
+    });
+  }
+  return result;
 };
 
 interface NewLine {
@@ -242,6 +319,22 @@ export const retryHeld = async (ctx: Ctx, policyId: string): Promise<{ released:
       ],
     );
   }
+  const moves = await tx.query<{ id: string; to_id: string; effective_from: IsoDate }>(
+    'SELECT id, to_id, effective_from FROM policy_transfer WHERE policy_id = $1',
+    [policyId],
+  );
+  for (const move of moves) {
+    const eligibility = await eligibilityFor(ctx, move.to_id, {
+      productLine: product.productLine,
+      lineOfAuthority: product.lineOfAuthority,
+      state: policy.state,
+      date: move.effective_from,
+    });
+    await tx.query('UPDATE policy_transfer SET ineligible_because = $2 WHERE id = $1', [
+      move.id,
+      eligibility.requirements.filter((rule) => !rule.met).map((rule) => rule.reason),
+    ]);
+  }
   const events = await tx.query<EventRow>(
     `SELECT * FROM premium_event e WHERE policy_id = $1 AND status = 'POSTED' AND EXISTS
        (SELECT 1 FROM commission_line l WHERE l.event_id = e.id AND l.status = 'HELD')
@@ -272,6 +365,16 @@ export const retryHeld = async (ctx: Ctx, policyId: string): Promise<{ released:
     summary: `${released} line${released === 1 ? '' : 's'} released`,
   });
   return { released };
+};
+
+/** Fixing what blocked one producer releases everything that waited for it, with no one pressing retry. */
+export const retryHeldFor = async (ctx: Ctx, partyId: string): Promise<void> => {
+  const policies = await ctx.tx.query<{ id: string }>(
+    `SELECT DISTINCT policy_id AS id FROM commission_line
+     WHERE status = 'HELD' AND policy_id IS NOT NULL AND (seller_id = $1 OR party_id = $1)`,
+    [partyId],
+  );
+  for (const { id } of policies) await retryHeld(ctx, id);
 };
 
 /** What each party has earned on an event so far, corrections included. */
@@ -578,6 +681,15 @@ export interface AdvanceAccount {
   readonly recoveryPct: string;
   readonly pausedUntil: IsoDate | null;
   readonly openedOn: IsoDate;
+  /** The most taken from one payment run, when someone set it. */
+  readonly perRun: string | null;
+  /** True when the policy cannot repay it any more, because it ended or moved to someone else. */
+  readonly fromOtherPay: boolean;
+  readonly waiting: {
+    readonly id: string;
+    readonly asked: string;
+    readonly askedBy: string;
+  } | null;
 }
 
 export const listAdvances = (ctx: Ctx, partyId: string | null): Promise<AdvanceAccount[]> =>
@@ -587,7 +699,11 @@ export const listAdvances = (ctx: Ctx, partyId: string | null): Promise<AdvanceA
             (a.advanced - a.repaid - a.recovered - a.written_off)::text AS balance,
             coalesce(a.recovery_pct, (SELECT c.recovery_pct FROM contract c WHERE c.party_id = a.party_id
                ORDER BY c.effective_from DESC LIMIT 1), 0)::text AS "recoveryPct",
-            a.paused_until AS "pausedUntil", a.opened_on AS "openedOn"
+            a.paused_until AS "pausedUntil", a.opened_on AS "openedOn", a.per_run::text AS "perRun",
+            (y.status = 'ENDED' OR EXISTS (SELECT 1 FROM policy_transfer t WHERE t.policy_id = y.id AND t.from_id = a.party_id
+               AND t.effective_from <= current_date)) AS "fromOtherPay",
+            (SELECT jsonb_build_object('id', q.id, 'asked', q.change->>'action', 'askedBy', u.name)
+             FROM recovery_request q JOIN app_user u ON u.id = q.asked_by WHERE q.account_id = a.id AND q.status = 'WAITING') AS waiting
      FROM advance_account a JOIN party p ON p.id = a.party_id JOIN policy y ON y.id = a.policy_id
      WHERE ($1::uuid IS NULL OR a.party_id = $1)
        AND a.advanced - a.repaid - a.recovered - a.written_off > 0
@@ -596,21 +712,114 @@ export const listAdvances = (ctx: Ctx, partyId: string | null): Promise<AdvanceA
   );
 
 export type RecoveryChange =
+  /** At most this much from each payment run, which spreads the debt out. */
+  | { readonly action: 'SPREAD'; readonly perRun: string; readonly reason: string }
   | { readonly action: 'PAUSE'; readonly until: IsoDate; readonly reason: string }
   | { readonly action: 'SET_PERCENT'; readonly percent: number; readonly reason: string }
   | { readonly action: 'WRITE_OFF'; readonly amount: string; readonly reason: string };
 
-/** ADV-5: a person decides what is recovered. The reason goes into history. */
-export const changeRecovery = async (
+const openAccount = async (ctx: Ctx, accountId: string): Promise<AdvanceAccount> => {
+  const account = (await listAdvances(ctx, null)).find((item) => item.id === accountId);
+  if (!account) throw notFound('An open advance account');
+  return account;
+};
+
+const checkRecovery = (ctx: Ctx, account: AdvanceAccount, change: RecoveryChange): void => {
+  if (change.action === 'PAUSE' && change.until <= ctx.today)
+    throw invalid('Choose a date in the future.');
+  if (
+    change.action === 'WRITE_OFF' &&
+    (dec(change.amount).lessThanOrEqualTo(0) || dec(change.amount).greaterThan(account.balance))
+  ) {
+    throw invalid(`Enter an amount up to ${formatMoney(account.balance)}.`);
+  }
+};
+
+const inWords = (change: RecoveryChange): string => {
+  switch (change.action) {
+    case 'PAUSE':
+      return `pause recovery until ${formatDate(change.until)}`;
+    case 'SET_PERCENT':
+      return `take ${change.percent}% of other pay`;
+    case 'SPREAD':
+      return `take at most ${formatMoney(change.perRun)} from each run`;
+    case 'WRITE_OFF':
+      return `write off ${formatMoney(change.amount)}`;
+  }
+};
+
+/** FIX-34: one person asks, with a reason, and a second one approves. */
+export const askRecovery = async (
   ctx: Ctx,
   accountId: string,
   change: RecoveryChange,
 ): Promise<void> => {
-  const [account] = (await listAdvances(ctx, null)).filter((item) => item.id === accountId);
-  if (!account) throw notFound('An open advance account');
+  if (ctx.via === 'AGENT') throw forbidden('The agent never changes what someone owes.');
+  const account = await openAccount(ctx, accountId);
+  if (account.waiting) throw conflict('Another change to this advance is waiting for approval.');
+  checkRecovery(ctx, account, change);
+  const [row] = await ctx.tx.query<{ id: string }>(
+    'INSERT INTO recovery_request (account_id, change, reason, asked_by) VALUES ($1, $2, $3, $4) RETURNING id',
+    [accountId, JSON.stringify(change), change.reason, ctx.actor.id],
+  );
+  await openWorkItem(ctx, {
+    type: 'RECOVERY_APPROVAL',
+    title: `Approve for ${account.partyName}: ${inWords(change)}`,
+    detail: `${account.policyNumber}, ${formatMoney(account.balance)} owed. ${change.reason}`,
+    subject: ['recovery_request', row?.id ?? ''],
+    amount: account.balance,
+    notFor: ctx.actor.id,
+  });
+  await audit(ctx, {
+    action: 'RECOVERY_ASKED',
+    subject: ['party', account.partyId],
+    summary: `${account.policyNumber}: asked to ${inWords(change)}. ${change.reason}`,
+  });
+};
+
+export const decideRecovery = async (ctx: Ctx, id: string, approve: boolean): Promise<void> => {
+  const [request] = await ctx.tx.query<{
+    account_id: string;
+    change: RecoveryChange;
+    asked_by: string;
+    status: string;
+  }>('SELECT * FROM recovery_request WHERE id = $1 FOR UPDATE', [id]);
+  if (!request) throw notFound('That request');
+  if (request.status !== 'WAITING') throw conflict('This has already been decided.');
+  if (approve && request.asked_by === ctx.actor.id)
+    throw forbidden('You asked for this, so someone else must approve it.');
+  await ctx.tx.query(
+    'UPDATE recovery_request SET status = $2, decided_by = $3, decided_at = now() WHERE id = $1',
+    [id, approve ? 'APPROVED' : 'DECLINED', ctx.actor.id],
+  );
+  await closeWorkItem(ctx, 'RECOVERY_APPROVAL', id, approve ? 'Approved' : 'Declined');
+  if (approve) await changeRecovery(ctx, request.account_id, request.change);
+  else {
+    const account = await openAccount(ctx, request.account_id);
+    await audit(ctx, {
+      action: 'RECOVERY_DECLINED',
+      subject: ['party', account.partyId],
+      summary: `${account.policyNumber}: did not agree to ${inWords(request.change)}`,
+    });
+  }
+};
+
+/** ADV-5: puts an approved change in place. The reason goes into history. */
+const changeRecovery = async (
+  ctx: Ctx,
+  accountId: string,
+  change: RecoveryChange,
+): Promise<void> => {
+  const account = await openAccount(ctx, accountId);
+  checkRecovery(ctx, account, change);
   switch (change.action) {
+    case 'SPREAD':
+      await ctx.tx.query('UPDATE advance_account SET per_run = $2 WHERE id = $1', [
+        accountId,
+        change.perRun,
+      ]);
+      break;
     case 'PAUSE':
-      if (change.until <= ctx.today) throw invalid('Choose a date in the future.');
       await ctx.tx.query('UPDATE advance_account SET paused_until = $2 WHERE id = $1', [
         accountId,
         change.until,
@@ -623,12 +832,6 @@ export const changeRecovery = async (
       ]);
       break;
     case 'WRITE_OFF':
-      if (
-        dec(change.amount).lessThanOrEqualTo(0) ||
-        dec(change.amount).greaterThan(account.balance)
-      ) {
-        throw invalid(`Enter an amount up to ${formatMoney(account.balance)}.`);
-      }
       await ctx.tx.query(
         'UPDATE advance_account SET written_off = written_off + $2 WHERE id = $1',
         [accountId, change.amount],
@@ -644,7 +847,7 @@ export const changeRecovery = async (
   await audit(ctx, {
     action: 'RECOVERY_CHANGED',
     subject: ['party', account.partyId],
-    summary: `${account.policyNumber}: ${change.action.toLowerCase().replace('_', ' ')}. ${change.reason}`,
+    summary: `${account.policyNumber}: ${inWords(change)}. ${change.reason}`,
     before: account,
     after: change,
   });
@@ -678,4 +881,38 @@ export const postAdjustment = async (
     summary: `${formatMoney(input.amount)}: ${input.reason}`,
   });
   return id;
+};
+
+export interface PlannedRecovery {
+  readonly policyNumber: string;
+  readonly owed: string;
+  readonly taken: string;
+  readonly limit: string;
+}
+
+/** ADV-4: what the next run would take from other pay, oldest advance first. Nothing is saved. */
+export const planRecovery = async (
+  ctx: Ctx,
+  partyId: string,
+  activity: string,
+): Promise<(PlannedRecovery & { readonly account: AdvanceAccount })[]> => {
+  let available = dec(activity);
+  const planned = [];
+  for (const account of await listAdvances(ctx, partyId)) {
+    if (!account.fromOtherPay || (account.pausedUntil && account.pausedUntil >= ctx.today))
+      continue;
+    const taken = recoverFromOther(account.balance, available, account.recoveryPct, account.perRun);
+    if (taken.lessThanOrEqualTo(0)) continue;
+    available = available.minus(taken);
+    planned.push({
+      account,
+      policyNumber: account.policyNumber,
+      owed: account.balance,
+      taken: money(taken),
+      limit: account.perRun
+        ? `At most ${formatMoney(account.perRun)} from each run`
+        : `At most ${dec(account.recoveryPct).toString()}% of other pay`,
+    });
+  }
+  return planned;
 };

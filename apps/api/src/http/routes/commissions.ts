@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  changeRecovery,
+  askRecovery,
+  decideRecovery,
   listAdvances,
   listLines,
   postAdjustment,
@@ -21,6 +22,7 @@ import {
   prepareRun,
 } from '../../modules/runs.js';
 import { listPolicies, recordEvent, recordPolicy } from '../../modules/sales.js';
+import { previewTransfer, transferBook } from '../../modules/transfers.js';
 import { sendFile } from '../files.js';
 import { type Services, byId, routesFor } from '../route.js';
 import {
@@ -87,6 +89,7 @@ export const policySchema = z.object({
 const recovery = z.discriminatedUnion('action', [
   z.object({ action: z.literal('PAUSE'), until: date, reason }),
   z.object({ action: z.literal('SET_PERCENT'), percent: z.number().min(0).max(100), reason }),
+  z.object({ action: z.literal('SPREAD'), perRun: positiveAmount, reason }),
   z.object({ action: z.literal('WRITE_OFF'), amount: positiveAmount, reason }),
 ]);
 
@@ -153,7 +156,30 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
     for: 'OPERATIONS',
     params: byId,
     body: recovery,
-    handle: (ctx, { params, body }) => changeRecovery(ctx, params.id, body),
+    handle: (ctx, { params, body }) => askRecovery(ctx, params.id, body),
+  });
+  route('POST', '/api/recovery/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ approve: z.boolean() }),
+    handle: (ctx, { params, body }) => decideRecovery(ctx, params.id, body.approve),
+  });
+  const transfer = z.object({
+    fromId: z.uuid(),
+    toId: z.uuid(),
+    policyIds: z.array(z.uuid()).min(1).max(5000).nullable().default(null),
+    effectiveFrom: date,
+    reason: reason.default('Preview'),
+  });
+  route('POST', '/api/transfers/preview', {
+    for: 'OPERATIONS',
+    body: transfer,
+    handle: (ctx, { body }) => previewTransfer(ctx, body),
+  });
+  route('POST', '/api/transfers', {
+    for: 'OPERATIONS',
+    body: transfer.extend({ reason }),
+    handle: async (ctx, { body }) => ({ moved: await transferBook(ctx, body) }),
   });
 
   route('GET', '/api/runs', { for: 'OPERATIONS', handle: listRuns });

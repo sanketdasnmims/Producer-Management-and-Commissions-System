@@ -2,6 +2,7 @@ import {
   type AppointmentFact,
   type AppointmentRule,
   type CheckResult,
+  type EligibilityInput,
   type EligibilityResult,
   type IsoDate,
   type LicenseFact,
@@ -24,6 +25,7 @@ interface Facts {
   readonly stateRules: Map<string, { rule: AppointmentRule; filingDays: number }>;
   readonly trainingRules: { productLine: string; state: string | null; course: string }[];
   readonly minimumInsurance: number;
+  readonly authority: Map<string, NonNullable<EligibilityInput['authority']>>;
 }
 
 const DEFAULT_STATE_RULE = { rule: 'BEFORE_SALE' as AppointmentRule, filingDays: 15 };
@@ -77,7 +79,15 @@ const loadFacts = async (ctx: Ctx, partyId: string): Promise<Facts> => {
   const trainingRules = await tx.query<Facts['trainingRules'][number]>(
     'SELECT product_line AS "productLine", state, course FROM training_rule',
   );
+  const authority = await tx.query<{
+    key: string;
+    status: NonNullable<EligibilityInput['authority']>;
+  }>(
+    `SELECT state || ':' || product_line AS key, status FROM selling_authority WHERE party_id = $1`,
+    [partyId],
+  );
   return {
+    authority: new Map(authority.map((row) => [row.key, row.status])),
     licenses,
     appointments,
     training,
@@ -96,6 +106,7 @@ const decide = (
   const insurance = facts.checks.get('INSURANCE');
   return checkEligibility({
     ...key,
+    authority: facts.authority.get(`${key.state}:${key.productLine}`) ?? null,
     licenses: facts.licenses,
     appointments: facts.appointments,
     training: facts.training,
@@ -107,6 +118,7 @@ const decide = (
       .map((rule) => rule.course),
     background: facts.checks.get('BACKGROUND')?.result ?? 'PENDING',
     sanctions: facts.checks.get('SANCTIONS')?.result ?? 'PENDING',
+    insuranceUnderReview: insurance?.result === 'REVIEW',
     insuranceLimit: insurance?.limit ?? null,
     insuranceExpiresOn: insurance?.expiresOn ?? null,
     minimumInsurance: facts.minimumInsurance,
@@ -129,6 +141,8 @@ export const eligibilityFor = async (
 export interface ClearanceCell extends EligibilityResult {
   readonly state: string;
   readonly productLine: ProductLine;
+  /** Null when nobody has asked for it, so it is shown as held and never as work to do. */
+  readonly authority: EligibilityInput['authority'];
 }
 
 export const LINE_LABELS: Record<ProductLine, string> = {
@@ -152,11 +166,17 @@ export const clearanceMap = async (ctx: Ctx, partyId: string): Promise<Clearance
   const lines = await ctx.tx.query<{ product_line: ProductLine }>(
     'SELECT DISTINCT product_line FROM product ORDER BY product_line',
   );
-  const states = [...new Set(facts.licenses.map((license) => license.state))].sort();
+  const states = [
+    ...new Set([
+      ...facts.licenses.map((license) => license.state),
+      ...[...facts.authority.keys()].map((key) => key.slice(0, 2)),
+    ]),
+  ].sort();
   return states.flatMap((state) =>
     lines.map(({ product_line: productLine }) => ({
       state,
       productLine,
+      authority: facts.authority.get(`${state}:${productLine}`) ?? null,
       ...decide(facts, {
         productLine,
         lineOfAuthority: AUTHORITY[productLine],

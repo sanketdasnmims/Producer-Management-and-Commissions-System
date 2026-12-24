@@ -1,4 +1,15 @@
-import { Drawer, Field, LINE_NAMES, Problem, words, type Change } from '@pmc/ui';
+import {
+  Drawer,
+  Field,
+  LINE_NAMES,
+  Problem,
+  type Change,
+  type Configuration,
+  Load,
+  METHODS,
+  PAID_ON,
+  useSession,
+} from '@pmc/ui';
 import type { ProgramLevel } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
@@ -9,6 +20,7 @@ const TITLES: Record<string, string> = {
   CREATE_PLAN: 'New commission plan',
   CREATE_PRODUCT: 'New product',
   SET_PLAN: 'Plan settings',
+  SET_PRODUCT: 'Product settings',
   ASSIGN_PLAN: 'Put a producer on a plan',
   SET_STATE_RULE: 'Appointment rule',
   SET_TRAINING_RULE: 'Training rule',
@@ -31,8 +43,6 @@ const options = (values: Record<string, string>): ReactNode =>
       {label}
     </option>
   ));
-const codes = (...values: string[]): Record<string, string> =>
-  Object.fromEntries(values.map((value) => [value, words(value)]));
 
 const bandsText = (bands: unknown): string =>
   Array.isArray(bands)
@@ -42,15 +52,6 @@ const bandsText = (bands: unknown): string =>
     : '';
 
 const LINES = { '': 'Every line', ...LINE_NAMES };
-const METHODS = codes(
-  'PERCENT',
-  'FLAT_AMOUNT',
-  'MARGINAL_TIER',
-  'WHOLE_TIER',
-  'PEPM',
-  'TRAIL',
-  'TARGET_EXCESS',
-);
 
 /** Turns the form back into a change. Fields it does not show, such as record IDs, are kept. */
 const collect = (change: Change, form: FormData): Change => {
@@ -64,7 +65,8 @@ const collect = (change: Change, form: FormData): Change => {
     case 'SET_RATE':
       return {
         ...change,
-        level: read('level').toUpperCase(),
+        level: read('level'),
+        productCode: optional('productCode'),
         state: optional('state')?.toUpperCase() ?? null,
         yearFrom: Number(read('yearFrom')),
         yearTo: Number(read('yearTo')),
@@ -89,7 +91,14 @@ const collect = (change: Change, form: FormData): Change => {
           }),
       };
     case 'SET_PLAN':
-      return { ...change, name: read('name'), renewalHierarchy: read('renewalHierarchy') };
+      return {
+        ...change,
+        name: read('name'),
+        renewalHierarchy: read('renewalHierarchy'),
+        advanceCap: number('advanceCap'),
+      };
+    case 'SET_PRODUCT':
+      return { ...change, name: read('name'), advanceMonths: number('advanceMonths') };
     case 'ASSIGN_PLAN':
       return {
         type: change.type,
@@ -169,7 +178,24 @@ const LevelFields = ({ start }: { readonly start: ProgramLevel[] | undefined }) 
   );
 };
 
+/** A rate for one product goes before the plan's rate for every product. */
+const ProductSelect = ({ now }: { readonly now: string }) => (
+  <Load<Configuration> path="/configuration">
+    {({ products }) => (
+      <Field label="Product">
+        <select name="productCode" defaultValue={now}>
+          {options({
+            '': 'Every product',
+            ...Object.fromEntries(products.map((product) => [product.code, product.name])),
+          })}
+        </select>
+      </Field>
+    )}
+  </Load>
+);
+
 const Fields = ({ change }: { readonly change: Change }) => {
+  const { levels } = useSession();
   const input = (
     name: string,
     label: string,
@@ -197,8 +223,9 @@ const Fields = ({ change }: { readonly change: Change }) => {
           <div className="form-grid">
             {input('value', 'New rate', { inputMode: 'decimal' })}
             {input('effectiveFrom', 'Starts', day, 'For policies sold from this day.')}
-            {input('level', 'Level')}
+            {select('level', 'Level', levels)}
             {input('state', 'State', state)}
+            <ProductSelect now={text(change, 'productCode')} />
             {input('yearFrom', 'From policy year', { type: 'number', min: 1, max: 99 })}
             {input(
               'yearTo',
@@ -215,7 +242,7 @@ const Fields = ({ change }: { readonly change: Change }) => {
           {input('name', 'Name')}
           {input('code', 'Code', {}, 'Capital letters, numbers and underscores.')}
           {select('method', 'How it pays', METHODS)}
-          {select('basis', 'Paid on', codes('COLLECTED', 'WRITTEN', 'LIVES', 'ACCOUNT_VALUE'))}
+          {select('basis', 'Paid on', PAID_ON)}
           <Field
             label="Tiers"
             hint="For tiered plans, one per line, such as 10000: 10%. Last line: above: 2%."
@@ -233,6 +260,25 @@ const Fields = ({ change }: { readonly change: Change }) => {
             AT_ISSUE: 'The uplines when it was sold',
             CURRENT: 'The uplines today',
           })}
+          {input(
+            'advanceCap',
+            'Most to pay one producer early in 12 months, dollars',
+            { inputMode: 'decimal', required: false },
+            'Leave empty for no limit. An advance over it is made smaller, and they see why.',
+          )}
+        </>
+      );
+    case 'SET_PRODUCT':
+      return (
+        <>
+          <p>{String(change.productCode)}</p>
+          {input('name', 'Name')}
+          {input(
+            'advanceMonths',
+            'Months of commission paid early',
+            { type: 'number', min: 0, max: 12, required: false },
+            'For example 6 for auto. Leave empty to follow each producer’s contract.',
+          )}
         </>
       );
     case 'ASSIGN_PLAN':

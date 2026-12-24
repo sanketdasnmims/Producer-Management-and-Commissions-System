@@ -27,12 +27,14 @@ import {
   plural,
   showDate,
   useAct,
+  useLevelName,
   useSession,
   words,
+  authorityName,
 } from '@pmc/ui';
 import { type ProductLine, formatMoney } from '@pmc/domain';
 import { type ReactNode, useState } from 'react';
-import { Link, NavLink, Navigate, useNavigate, useParams } from 'react-router';
+import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Tray } from '../configuration/draft.js';
 import { EditButton, useNextMonth } from '../configuration/shared.js';
 import { DebtDrawer } from './balances.js';
@@ -64,23 +66,27 @@ interface Hierarchy {
 }
 
 /** From the top down to this producer, one step under the other. */
-export const Ladder = ({ chain }: { readonly chain: readonly ChainStep[] }) => (
-  <ol className="ladder">
-    {chain.map((step, index) => (
-      <li key={step.id}>
-        {index === chain.length - 1 ? (
-          <strong>{step.name}</strong>
-        ) : (
-          <Link to={`/production/producers/${step.id}`}>{step.name}</Link>
-        )}
-        <span className="quiet small">{step.level ?? 'No level'}</span>
-      </li>
-    ))}
-  </ol>
-);
+export const Ladder = ({ chain }: { readonly chain: readonly ChainStep[] }) => {
+  const levelName = useLevelName();
+  return (
+    <ol className="ladder">
+      {chain.map((step, index) => (
+        <li key={step.id}>
+          {index === chain.length - 1 ? (
+            <strong>{step.name}</strong>
+          ) : (
+            <Link to={`/production/producers/${step.id}`}>{step.name}</Link>
+          )}
+          <span className="quiet small">{levelName(step.level) || 'No level'}</span>
+        </li>
+      ))}
+    </ol>
+  );
+};
 
 const Profile = ({ producer, open }: TabProps) => {
   const [contract] = producer.contracts;
+  const levelName = useLevelName();
   const next = useNextMonth();
   const hold = useAct();
   return (
@@ -120,6 +126,30 @@ const Profile = ({ producer, open }: TabProps) => {
             ]}
           />
         </Section>
+        {producer.endedOn ? (
+          <div className="note hold row between">
+            <span>
+              {producer.status === 'TERMINATED' ? 'Contract ended' : 'Contract ends'}{' '}
+              {showDate(producer.endedOn)}: {producer.endedReason}.{' '}
+              {producer.renewalsEndOn ? 'Renewals stop that day.' : 'Renewals are still paid.'}
+            </span>
+            {producer.status === 'ACTIVE' ? (
+              <button
+                type="button"
+                className="button"
+                onClick={() =>
+                  hold.mutate({
+                    method: 'DELETE',
+                    path: `/producers/${producer.id}/ending`,
+                    said: 'The contract no longer ends',
+                  })
+                }
+              >
+                Cancel the ending
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <Section
           title="Contract"
           icon="file"
@@ -132,11 +162,18 @@ const Profile = ({ producer, open }: TabProps) => {
           {contract ? (
             <Details
               rows={[
-                ['Level', contract.level],
+                ['Level', levelName(contract.level)],
                 ['Since', showDate(contract.effectiveFrom)],
+                ['Ends', showDate(contract.effectiveTo)],
                 [
                   'Commission paid early',
                   contract.advanceMonths > 0 ? plural(contract.advanceMonths, 'month') : 'None',
+                ],
+                [
+                  'Most paid early',
+                  contract.advanceCap
+                    ? `${formatMoney(contract.advanceCap)} in ${plural(contract.advanceCapMonths, 'month')}`
+                    : 'No limit',
                 ],
                 ['Most recovered from other pay', `${Number(contract.recoveryPct)}%`],
               ]}
@@ -243,7 +280,29 @@ const Profile = ({ producer, open }: TabProps) => {
   );
 };
 
+const CHECKED: Record<string, string> = {
+  CLEAR: 'Clear',
+  REVIEW: 'In review',
+  FAILED: 'Not clear',
+  PENDING: 'Not done',
+};
 const RESULT: Record<string, 'good' | 'wait' | 'bad'> = { CLEAR: 'good', FAILED: 'bad' };
+
+const FIX: Partial<Record<string, 'authority' | 'appoint' | 'training' | 'document' | 'contract'>> =
+  {
+    AUTHORITY: 'authority',
+    APPOINTMENT: 'appoint',
+    TRAINING: 'training',
+    INSURANCE: 'document',
+    CONTRACT: 'contract',
+  };
+const FIX_LABELS = {
+  authority: 'Approve',
+  appoint: 'Appoint',
+  training: 'Add the training',
+  document: 'Add the certificate',
+  contract: 'Set the contract',
+} as const;
 
 const Compliance = ({ producer, open }: TabProps) => {
   const sync = useAct();
@@ -281,7 +340,30 @@ const Compliance = ({ producer, open }: TabProps) => {
       </div>
       <Problem error={sync.error} />
       <Section title="Where they can sell" icon="shield">
-        <ClearanceMap cells={producer.clearance} />
+        <ClearanceMap
+          cells={producer.clearance}
+          fix={(cell, code) => {
+            const kind = FIX[code];
+            return kind ? (
+              <button
+                type="button"
+                className="button small"
+                onClick={() => open({ kind, state: cell.state, line: cell.productLine })}
+              >
+                {FIX_LABELS[kind]}
+              </button>
+            ) : null;
+          }}
+          ask={(cell) => (
+            <button
+              type="button"
+              className="button small"
+              onClick={() => open({ kind: 'authority', state: cell.state, line: cell.productLine })}
+            >
+              Approve
+            </button>
+          )}
+        />
       </Section>
       <Section
         title="Appointments"
@@ -299,7 +381,7 @@ const Compliance = ({ producer, open }: TabProps) => {
           rowKey={(row) => row.id}
           columns={[
             { name: 'State', show: (row) => row.state },
-            { name: 'For', show: (row) => words(row.lineOfAuthority) },
+            { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
             {
               name: 'Status',
               show: (row) => (
@@ -333,7 +415,7 @@ const Compliance = ({ producer, open }: TabProps) => {
             rowKey={(row) => row.id}
             columns={[
               { name: 'State', show: (row) => row.state },
-              { name: 'For', show: (row) => words(row.lineOfAuthority) },
+              { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
               {
                 name: 'Status',
                 show: (row) =>
@@ -347,7 +429,15 @@ const Compliance = ({ producer, open }: TabProps) => {
             ]}
           />
         </Section>
-        <Section title="Checks and training" icon="tasks">
+        <Section
+          title="Checks and training"
+          icon="tasks"
+          actions={
+            <button type="button" className="button" onClick={() => open({ kind: 'training' })}>
+              Add training
+            </button>
+          }
+        >
           <Table
             label="Checks and training"
             empty="Nothing on file."
@@ -358,7 +448,7 @@ const Compliance = ({ producer, open }: TabProps) => {
                   check.kind
                 ],
                 tone: RESULT[check.result] ?? 'wait',
-                status: words(check.result),
+                status: CHECKED[check.result] ?? words(check.result),
                 detail: check.expiresOn ? `Until ${showDate(check.expiresOn)}` : check.detail,
               })),
               ...producer.training.map((course) => ({
@@ -433,6 +523,7 @@ const Compliance = ({ producer, open }: TabProps) => {
 
 const Hierarchies = ({ producer }: TabProps) => {
   const { today } = useSession();
+  const levelName = useLevelName();
   const [date, setDate] = useState(today);
   return (
     <>
@@ -459,7 +550,7 @@ const Hierarchies = ({ producer }: TabProps) => {
                   rows={[
                     ['Commission plan', card.plan],
                     ['On this plan since', showDate(card.from)],
-                    ['Level', card.level],
+                    ['Level', levelName(card.level)],
                     [
                       'Paid early',
                       card.advanceMonths > 0 ? plural(card.advanceMonths, 'month') : 'No',
@@ -731,6 +822,7 @@ const Activity = ({ producer }: TabProps) => (
     columns={[
       {
         name: 'What',
+        tall: true,
         show: (event) => (
           <>
             {event.summary}
@@ -795,6 +887,40 @@ const Messages = ({ producer, open }: TabProps) => (
   </Section>
 );
 
+const Talk = (props: TabProps) => (
+  <>
+    <div className="even">
+      <Section title="Notes" icon="note" about="Only colleagues see these.">
+        <Notes type="party" id={props.producer.id} />
+      </Section>
+      <Messages {...props} />
+    </div>
+    <Section title="History" icon="data" about="Nobody can edit or delete this.">
+      <Activity {...props} />
+    </Section>
+  </>
+);
+
+type Tab = readonly [label: string, show: (props: TabProps) => ReactNode];
+const DOCUMENTS_TAB: Tab = [
+  'Documents',
+  ({ producer, open }) => (
+    <Section
+      title="Documents"
+      icon="file"
+      actions={
+        <button type="button" className="button" onClick={() => open({ kind: 'document' })}>
+          Add a document
+        </button>
+      }
+    >
+      <Load<StoredDocument[]> path={`/documents?partyId=${producer.id}`}>
+        {(documents) => <DocumentTable documents={documents} />}
+      </Load>
+    </Section>
+  ),
+];
+
 const TABS: Record<string, readonly [label: string, show: (props: TabProps) => ReactNode]> = {
   overview: ['Profile', Profile],
   compliance: ['Compliance', Compliance],
@@ -802,39 +928,22 @@ const TABS: Record<string, readonly [label: string, show: (props: TabProps) => R
   policies: ['Policies', Policies],
   pay: ['Compensation', Compensation],
   insights: ['Insights', Insights],
-  activity: ['Activity', Activity],
-  messages: ['Emails', Messages],
-  notes: [
-    'Notes',
-    ({ producer }) => (
-      <Section title="Notes" icon="note" about="Only colleagues see these.">
-        <Notes type="party" id={producer.id} />
-      </Section>
-    ),
-  ],
-  documents: [
-    'Documents',
-    ({ producer, open }) => (
-      <Section
-        title="Documents"
-        icon="file"
-        actions={
-          <button type="button" className="button" onClick={() => open({ kind: 'document' })}>
-            Add a document
-          </button>
-        }
-      >
-        <Load<StoredDocument[]> path={`/documents?partyId=${producer.id}`}>
-          {(documents) => <DocumentTable documents={documents} />}
-        </Load>
-      </Section>
-    ),
-  ],
+  documents: DOCUMENTS_TAB,
+  activity: ['Notes and history', Talk],
 };
 
 export const ProducerPage = () => {
   const { id = '', tab } = useParams();
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const [chosen, setOpened] = useState<Opened | null>(null);
+  const levelName = useLevelName();
+  // A task can link straight to the form that fixes it.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('do');
+  const opened = chosen ?? (asked ? ({ kind: asked } as Opened) : null);
+  const close = (): void => {
+    setOpened(null);
+    if (asked) setParams({}, { replace: true });
+  };
   const base = `/production/producers/${id}`;
   const Shown = tab ? TABS[tab]?.[1] : undefined;
   if (!Shown) return <Navigate to={`${base}/overview`} replace />;
@@ -854,7 +963,7 @@ export const ProducerPage = () => {
             }
             facts={[
               ['NPN', producer.npn ?? 'None'],
-              ['Level', producer.contracts[0]?.level ?? 'None'],
+              ['Level', levelName(producer.contracts[0]?.level) || 'None'],
               ['Under', producer.uplines.map((upline) => upline.name).join(', ') || 'No one'],
               ['Email', producer.email ?? 'None'],
             ]}
@@ -869,17 +978,24 @@ export const ProducerPage = () => {
                   { label: 'Change contract terms', act: () => setOpened({ kind: 'contract' }) },
                   { label: 'Add a document', act: () => setOpened({ kind: 'document' }) },
                   { label: 'Change contact details', act: () => setOpened({ kind: 'contact' }) },
+                  { label: 'Move policies', act: () => setOpened({ kind: 'transfer' }) },
                   ...(producer.payHold
                     ? []
                     : [{ label: 'Hold all pay', act: () => setOpened({ kind: 'hold' as const }) }]),
+                  ...(producer.status === 'ACTIVE' && !producer.endedOn
+                    ? [
+                        {
+                          label: 'End the contract',
+                          act: () => setOpened({ kind: 'ending' as const }),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             }
           >
             <Shown producer={producer} open={setOpened} />
-            {opened ? (
-              <ProducerDrawer producer={producer} opened={opened} close={() => setOpened(null)} />
-            ) : null}
+            {opened ? <ProducerDrawer producer={producer} opened={opened} close={close} /> : null}
           </Page>
         )}
       </Load>

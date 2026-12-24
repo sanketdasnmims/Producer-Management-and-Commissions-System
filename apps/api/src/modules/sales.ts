@@ -353,10 +353,10 @@ export const listPolicies = (
             y.annual_premium::text AS "annualPremium",
             (SELECT jsonb_agg(jsonb_build_object('name', p.name, 'pct', s.premium_pct::float,
                                                  'plan', s.plan_code) ORDER BY s.premium_pct DESC)
-             FROM policy_seller s JOIN party p ON p.id = s.party_id WHERE s.policy_id = y.id) AS sellers
+             FROM policy_holder s JOIN party p ON p.id = s.party_id WHERE s.policy_id = y.id) AS sellers
      FROM policy y JOIN product d ON d.id = y.product_id
      WHERE ($1::uuid[] IS NULL OR EXISTS
-             (SELECT 1 FROM policy_seller s WHERE s.policy_id = y.id AND s.party_id = ANY($1)))
+             (SELECT 1 FROM policy_holder s WHERE s.policy_id = y.id AND s.party_id = ANY($1)))
        AND ($2 = '' OR y.number ILIKE '%' || $2 || '%' OR y.customer ILIKE '%' || $2 || '%')
        AND ($3::text IS NULL OR d.product_line = $3)
      ORDER BY y.sale_date DESC, y.number LIMIT $4`,

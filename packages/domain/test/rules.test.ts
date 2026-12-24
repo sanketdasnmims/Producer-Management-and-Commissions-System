@@ -49,6 +49,8 @@ const ready: EligibilityInput = {
   minimumInsurance: '1000000',
   appointmentRule: 'BEFORE_SALE',
   hasContract: true,
+  authority: 'APPROVED',
+  insuranceUnderReview: false,
 };
 const failed = (over: Partial<EligibilityInput>) =>
   checkEligibility({ ...ready, ...over })

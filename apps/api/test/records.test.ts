@@ -1,14 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runDailyForAll } from '../src/daily.js';
 import { samplePorts } from '../src/ports/sample.js';
-import { type Client, TODAY, type World, createWorld, people } from './helpers.js';
+import {
+  type Client,
+  TODAY,
+  type World,
+  applicant,
+  base64,
+  createWorld,
+  finishApplication,
+  people,
+} from './helpers.js';
 
 let world: World;
 let grace: Client;
 let sam: Client;
 let ids: Map<string, string>;
 const idOf = (name: string): string => ids.get(name) ?? '';
-const base64 = (text: string): string => Buffer.from(text).toString('base64');
 
 beforeAll(async () => {
   world = await createWorld();
@@ -255,34 +263,27 @@ describe('invitation to active (ONB-15 to ONB-17, E2E-25)', () => {
     expect((await call('GET', '/invitation', secret)).body).toMatchObject({
       email: 'new.person@example.com',
     });
-    const started = await call('POST', '/applications', secret, {
+    const person = await applicant(world, {
       npn: NPN,
       name: 'New Person',
       email: 'new.person@example.com',
-      states: ['OH'],
-      lines: ['LIFE'],
       invitation: secret,
     });
-    const { id, token } = started.body as { id: string; token: string };
+    const { id } = person;
     // The link works once.
     expect((await call('GET', '/invitation', secret)).status).toBe(409);
 
     const refused = await grace.send('POST', `/api/onboarding/${id}/approve`);
     expect(refused.status).toBe(409);
     expect((await grace.get<{ nextAction: string }>(`/api/applications/${id}`)).nextAction).toBe(
-      'Background check consent',
+      'Your details',
     );
 
     const colleagues = await grace.get<{ id: string; name: string }[]>('/api/colleagues');
     await grace.post(`/api/applications/${id}/owner`, { ownerId: colleagues[0]?.id });
-    await call('POST', '/application', token, { step: 'consent', agreed: true });
-    await call('POST', '/application', token, {
-      step: 'insurance',
-      carrier: 'Sample Co',
-      limit: 1_000_000,
-      expiresOn: '2027-12-31',
-    });
-    await call('POST', '/application', token, { step: 'signature', signedName: 'New Person' });
+    await finishApplication(person);
+    // Nobody is approved without a person unless the carrier turned that on (FIX-02).
+    await grace.post(`/api/onboarding/${id}/approve`);
     const done = await grace.get<{
       status: string;
       owner: string;
@@ -302,7 +303,7 @@ describe('invitation to active (ONB-15 to ONB-17, E2E-25)', () => {
     ]);
     expect(done.stages.every((stage) => stage.at)).toBe(true);
     const files = await grace.get<{ kind: string }[]>(`/api/documents?partyId=${done.partyId}`);
-    expect(files.map((file) => file.kind)).toEqual(['SIGNED_CONTRACT']);
+    expect(files.map((file) => file.kind).sort()).toEqual(['INSURANCE', 'SIGNED_CONTRACT', 'W9']);
   });
 
   it('lists each bad row of a file and still sends the good ones', async () => {
@@ -885,6 +886,76 @@ describe('reports (REP-6, REP-7, E2E-29)', () => {
   });
 });
 
+describe('just-in-time appointments (FIX-40)', () => {
+  interface Row {
+    partyName: string;
+    state: string;
+    productLine: string;
+    group: string;
+    fee: string | null;
+  }
+  it('tells send now, wait and cannot apart, and sends only the first', async () => {
+    const maya = idOf('Maya Chen');
+    const request = { partyIds: [maya], states: ['OH', 'CO'], lines: ['LIFE', 'ANNUITY', 'PC'] };
+    const plan = await grace.post<Row[]>('/api/appointments/plan', request);
+    expect(plan).toHaveLength(6);
+    expect(plan.find((row) => row.state === 'CO')?.group).toBe('NO');
+    expect(plan.every((row) => ['NOW', 'WAIT', 'NO'].includes(row.group))).toBe(true);
+  });
+
+  it('holds the request, then sends it when the policy system reports an application', async () => {
+    const person = await applicant(world, { npn: '81110030', name: 'Waits Here' });
+    await finishApplication(person);
+    await grace.post(`/api/onboarding/${person.id}/approve`);
+    await world.db.system((tx) =>
+      tx.query("UPDATE state_rule SET appointment_fee = 16 WHERE state = 'OH'"),
+    );
+    const waiting = () =>
+      grace.get<{ rows: (Row & { partyId: string })[]; feesHeld: string }>(
+        '/api/appointments/waiting',
+      );
+    const before = await waiting();
+    const row = before.rows.find((item) => item.partyName === 'Waits Here');
+    expect(row).toMatchObject({ state: 'OH', productLine: 'LIFE', fee: '16.00' });
+    const plan = await grace.post<Row[]>('/api/appointments/plan', {
+      partyIds: [row?.partyId],
+      states: ['OH', 'TX'],
+      lines: ['LIFE'],
+    });
+    expect(plan.map((item) => item.group)).toEqual(['WAIT', 'NO']);
+    const { key } = await grace.post<{ key: string }>('/api/keys', { name: 'Policy system' });
+    const report = () =>
+      world.app.inject({
+        method: 'POST',
+        url: '/api/v1/applications',
+        headers: { authorization: `Bearer ${key}` },
+        payload: { npn: '81110030', state: 'OH', productLine: 'LIFE' },
+      });
+    expect((await report()).json()).toMatchObject({ filed: true });
+    expect((await report()).json()).toMatchObject({ filed: false });
+    const after = await waiting();
+    expect(after.rows.map((item) => item.partyName)).not.toContain('Waits Here');
+    expect(Number(before.feesHeld) - Number(after.feesHeld)).toBe(16);
+  });
+});
+
+describe('my contract (FIX-41)', () => {
+  it("shows a producer their own rates and terms, and nobody else's", async () => {
+    const own = await sam.get<{
+      level: string;
+      uplines: { name: string }[];
+      plans: { rates: unknown[]; bands: unknown[] }[];
+      words: string[];
+      signed: { id: string } | null;
+    }>('/api/me/contract');
+    expect(own.level).toBe('Producer');
+    expect(own.uplines.map((row) => row.name)).toContain('Lakeside Agency');
+    expect(own.plans.some((plan) => plan.rates.length > 0)).toBe(true);
+    expect(own.words.length).toBeGreaterThan(0);
+    expect(own.signed).not.toBeNull();
+  });
+});
+
 describe('undoing the database change', () => {
   it('stops when accounting records would be lost', async () => {
     const { readFileSync } = await import('node:fs');
@@ -903,11 +974,13 @@ describe('undoing the database change', () => {
     const read = (name: string): string =>
       readFileSync(new URL(`../src/db/migrations/${name}`, import.meta.url), 'utf8');
     try {
+      await fresh.db.system((tx) => tx.query(read('undo/009_safe_approval_and_changes.sql')));
       await fresh.db.system((tx) => tx.query(read('undo/008_record_workspace.sql')));
       const licenses = (): Promise<unknown> =>
         fresh.db.system((tx) => tx.query('SELECT count(*) FROM license'));
       const before = await licenses();
       await fresh.db.system((tx) => tx.query(read('008_record_workspace.sql')));
+      await fresh.db.system((tx) => tx.query(read('009_safe_approval_and_changes.sql')));
       expect(await licenses()).toEqual(before);
       const [known] = await fresh.db.system((tx) =>
         tx.query<{ n: string }>('SELECT count(*) AS n FROM simulated_registry'),

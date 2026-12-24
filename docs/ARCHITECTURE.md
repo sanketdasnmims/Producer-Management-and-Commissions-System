@@ -65,6 +65,11 @@ A lint rule stops `domain` importing from anything else.
 | `what-if`             | Pretend sales paid by the real calculator      | RAT                     |
 | `configuration`       | Rates, parameters, change sets                 | RAT, CFG                |
 | `ai`                  | Agent, assistant, document reading             | AI, CHT, AGT            |
+| `authority`           | States and lines a producer is approved for    | CON                     |
+| `insurance`           | Cover, compared with its certificate           | ONB                     |
+| `just-in-time`        | Appointments that wait for an application      | APT                     |
+| `ending`, `transfers` | Contract endings and moved policies            | CON, HIE                |
+| `evidence`            | The facts behind each task                     | INB                     |
 | `audit`               | Append-only history                            | NFR-12                  |
 
 A module calls another through its service, never its tables.
@@ -109,24 +114,24 @@ The **configuration agent** uses the same change sets and the same permission ch
 1. The planner turns a request into typed steps. It is Claude when a key is set, and a small rule-based parser otherwise.
 2. The browser carries out each step on the real screen, with a visible cursor, and calls the normal API.
 3. The API validates the step, checks the user's rights and stores the change in the draft.
-4. The change is tested, the effect is shown, and it goes live according to the autonomy the user chose.
+4. The change is tested, the effect is shown, and it goes live according to the autonomy the user chose. A change to pay, and any move in the hierarchy, waits for a second person.
 
 AI never produces an amount or an eligibility result. Text from documents is passed as data, and the planner can only choose from a fixed list of tools. No tool releases payments, changes bank details, grants rights or alters the log.
 
 ## 7. Security
 
-| Threat              | Control                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Cross-tenant access | Row-level security, plus tests that try it                                                                   |
-| Stolen session      | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life                                  |
-| Cross-site request  | SameSite=Strict and an Origin check on writes                                                                |
-| Password theft      | scrypt with a salt per user; sign-in rate limit                                                              |
-| Injection           | Parameterized SQL only; every input validated by schema                                                      |
-| Prompt injection    | Fixed tools, user rights, documents as data, suspicious text reported                                        |
-| Leaked document     | Files encrypted with a key outside the database; a separate right for sensitive ones; every opening recorded |
-| Leaked bank number  | Never stored: the provider keeps it, the database keeps four digits                                          |
-| Stolen system key   | Only a hash is kept; it can record policies and events, nothing else; it can be switched off                 |
-| Payment fraud       | Two people per run, bank-change hold, sanctions check                                                        |
+| Threat              | Control                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Cross-tenant access | Row-level security, plus tests that try it                                                                                      |
+| Stolen session      | HttpOnly, SameSite=Strict signed cookie; hashed session tokens; 8-hour life                                                     |
+| Cross-site request  | SameSite=Strict and an Origin check on writes                                                                                   |
+| Password theft      | scrypt with a salt per user; authenticator code; lock after five tries; the same answer for every refusal                       |
+| Injection           | Parameterized SQL only; every input validated by schema                                                                         |
+| Prompt injection    | Fixed tools, user rights, documents as data, suspicious text reported                                                           |
+| Leaked document     | Files encrypted with a key outside the database; a separate right for sensitive ones; every opening recorded                    |
+| Leaked bank number  | Never stored: the provider keeps it, the database keeps four digits                                                             |
+| Stolen system key   | Only a hash is kept; it can record policies and events, nothing else; it can be switched off                                    |
+| Payment fraud       | Two people per run, per move and per change to a debt; bank-change hold; an application never opens on an active producer's NPN |
 
 ## 8. Outside services
 

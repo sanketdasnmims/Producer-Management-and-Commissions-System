@@ -204,7 +204,7 @@ interface Plan {
 }
 
 /** Whether a request makes sense now, and what it should cost. Changes nothing. */
-const planAppointment = async (ctx: Ctx, request: AppointmentRequest): Promise<Plan> => {
+export const planAppointment = async (ctx: Ctx, request: AppointmentRequest): Promise<Plan> => {
   const { tx, today } = ctx;
   const no = (reason: string): Plan => ({ allowed: false, reason, deadline: null, fee: null });
   const [existing] = await tx.query<{ status: string }>(

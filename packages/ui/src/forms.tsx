@@ -7,6 +7,10 @@ import { readUpload } from './upload.js';
 /** What a person typed, read by field name. */
 export class FormValues {
   constructor(private readonly form: FormData) {}
+  /** The form itself, for fields whose names are not known ahead. */
+  get data(): FormData {
+    return this.form;
+  }
   text(name: string): string {
     const value = this.form.get(name);
     return typeof value === 'string' ? value.trim() : '';

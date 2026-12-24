@@ -7,6 +7,30 @@ export const LINE_NAMES: Record<ProductLine, string> = {
   GROUP: 'Group',
 };
 
+export const PAID_ON: Record<string, string> = {
+  COLLECTED: 'Premium as it is collected',
+  WRITTEN: 'Premium when the policy is issued',
+  LIVES: 'Covered employees each month',
+  ACCOUNT_VALUE: 'Account value',
+};
+export const METHODS: Record<string, string> = {
+  PERCENT: 'Percent by policy year',
+  FLAT_AMOUNT: 'Flat amount',
+  MARGINAL_TIER: 'Tiers, each band at its own rate',
+  WHOLE_TIER: 'Tiers, one rate for everything',
+  PEPM: 'Dollars per employee',
+  TRAIL: 'Trail on account value',
+  TARGET_EXCESS: 'Target and excess premium',
+};
+
+/** What a license covers, in the words people use. */
+const AUTHORITY_NAMES: Record<string, string> = {
+  LIFE: 'Life and annuities',
+  HEALTH: 'Health and group',
+  PROPERTY_CASUALTY: 'Property and casualty',
+};
+export const authorityName = (code: string): string => AUTHORITY_NAMES[code] ?? words(code);
+
 const KIND_NAMES: Record<string, string> = {
   COMMISSION: 'Commission',
   OVERRIDE: 'Override',
@@ -16,6 +40,13 @@ const KIND_NAMES: Record<string, string> = {
   ADJUSTMENT: 'Adjustment',
   BONUS: 'Bonus',
   CARRIED: 'Carried from last time',
+};
+/** Short meanings for words a producer may not know. */
+export const MEANINGS: Readonly<Record<string, string>> = {
+  OVERRIDE: 'What you earn on a sale made by someone below you.',
+  ADVANCE: 'Commission paid before the premium that earns it has come in.',
+  RECOVERY: 'Money paid early that is now earned back or taken from other pay.',
+  CHARGEBACK: 'Commission taken back because a policy ended early.',
 };
 export const kindName = (kind: string): string => KIND_NAMES[kind] ?? words(kind);
 

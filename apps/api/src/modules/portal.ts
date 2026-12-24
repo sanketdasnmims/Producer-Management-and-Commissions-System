@@ -9,6 +9,7 @@ export const PAGE_KEYS = [
   'pay',
   'business',
   'credentials',
+  'contract',
   'documents',
   'team',
   'questions',
@@ -26,13 +27,24 @@ export const STATEMENT_KEYS = ['opening', 'activity', 'paid', 'closing', 'note']
 /** The steps every application has. Locked ones cannot be hidden, because clearance needs them. */
 export const STEP_KEYS = [
   'licenses',
+  'details',
+  'background',
   'consent',
   'checks',
   'insurance',
+  'tax',
   'training',
+  'payment',
   'signature',
 ] as const;
-const LOCKED_STEPS: ReadonlySet<string> = new Set(['licenses', 'consent', 'checks']);
+const LOCKED_STEPS: ReadonlySet<string> = new Set([
+  'licenses',
+  'details',
+  'consent',
+  'checks',
+  'insurance',
+  'tax',
+]);
 
 const every = <T extends string>(keys: readonly T[]) =>
   [
@@ -69,6 +81,27 @@ export const portalSchema = z.object({
   }),
   onboarding: z.object({
     intro: z.string().trim().max(400),
+    /** Yes or no questions about the past. A yes always goes to a person. */
+    disclosures: z
+      .array(
+        z.object({
+          key: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/),
+          text: z.string().trim().min(5).max(400),
+          /** Empty means every applicant. Otherwise only those who ask for one of these. */
+          states: z
+            .array(z.string().regex(/^[A-Z]{2}$/))
+            .max(60)
+            .default([]),
+          lines: z.array(z.enum(['PC', 'LIFE', 'ANNUITY', 'GROUP'])).default([]),
+          /** A yes also asks when, where and how it ended. */
+          followUp: z.boolean().default(true),
+        }),
+      )
+      .max(20)
+      .refine(
+        (items) => new Set(items.map((item) => item.key)).size === items.length,
+        'Two questions have the same key.',
+      ),
     steps: z
       .array(
         z.object({
@@ -88,7 +121,7 @@ export const portalSchema = z.object({
       )
       .refine(
         (steps) => steps.every((step) => step.visible || !LOCKED_STEPS.has(step.key)),
-        'Licenses, consent and checks cannot be hidden. No one can be cleared without them.',
+        'Licenses, details, consent, checks, cover and the W-9 cannot be hidden. No one can be cleared without them.',
       ),
   }),
   assistant: z.object({ enabled: z.boolean(), suggestions: z.array(label).max(6) }),
@@ -120,6 +153,7 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
     { key: 'pay', label: 'Pay', visible: true },
     { key: 'business', label: 'Business', visible: true },
     { key: 'credentials', label: 'Where I can sell', visible: true },
+    { key: 'contract', label: 'My contract', visible: true },
     { key: 'documents', label: 'Documents', visible: true },
     { key: 'team', label: 'Team', visible: true },
     { key: 'questions', label: 'Questions', visible: true },
@@ -145,12 +179,50 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
   },
   onboarding: {
     intro: 'Enter your NPN and email. We find your licenses for you.',
+    disclosures: [
+      {
+        key: 'crime',
+        text: 'Have you ever been convicted of a crime, or do you have charges pending?',
+        states: [],
+        lines: [],
+        followUp: true,
+      },
+      {
+        key: 'license',
+        text: 'Has a state ever refused, suspended or taken away your insurance license?',
+        states: [],
+        lines: [],
+        followUp: true,
+      },
+      {
+        key: 'regulator',
+        text: 'Has a regulator ever fined you or taken action against you?',
+        states: [],
+        lines: [],
+        followUp: true,
+      },
+      {
+        key: 'money',
+        text: 'In the last 7 years, have you had a bankruptcy, judgment or unpaid tax lien?',
+        states: [],
+        lines: [],
+        followUp: true,
+      },
+    ],
     steps: [
       step('licenses', 'Licenses', 'We check these with NIPR.'),
+      step('details', 'Your details', 'We fill in what we can find.'),
+      step(
+        'background',
+        'Background questions',
+        'A yes does not end your application. A person reads it.',
+      ),
       step('consent', 'Background check consent', 'Read the disclosure and give your consent.'),
       step('checks', 'Background and sanctions checks', 'We do this one.'),
       step('insurance', 'Errors and omissions cover', 'Upload your certificate and we read it.'),
+      step('tax', 'W-9 tax form', 'Only a few people can open it, and every opening is recorded.'),
       step('training', 'Required training', 'Only for the products you chose.'),
+      step('payment', 'Bank account', 'Your bank details go straight to our payment provider.'),
       step('signature', 'Contract signature', 'Read and sign your producer contract.'),
     ],
   },
@@ -166,9 +238,33 @@ export const defaultPortal = (carrier: string): PortalSettings => ({
   support: { email: '', phone: '' },
 });
 
+const EVERYONE = { states: [], lines: [], followUp: true };
+
+type Steps = PortalSettings['onboarding']['steps'];
+/** A step that is new since the settings were saved goes right after the one it follows by default. */
+const withMissingSteps = (saved: Steps): Steps => {
+  const steps = [...saved];
+  const defaults = defaultPortal('').onboarding.steps;
+  defaults.forEach((item, index) => {
+    if (steps.some(({ key }) => key === item.key)) return;
+    const before = defaults[index - 1]?.key;
+    steps.splice(steps.findIndex(({ key }) => key === before) + 1, 0, item);
+  });
+  return steps;
+};
+
 /** Settings saved before a page existed get that page at the end, so every old version still opens. */
 const complete = (saved: PortalSettings): PortalSettings => ({
   ...saved,
+  onboarding: {
+    ...saved.onboarding,
+    // Older versions have no such list, whatever the type says.
+    disclosures: (
+      (saved.onboarding.disclosures as PortalSettings['onboarding']['disclosures'] | undefined) ??
+      defaultPortal('').onboarding.disclosures
+    ).map((question) => ({ ...EVERYONE, ...question })),
+    steps: withMissingSteps(saved.onboarding.steps),
+  },
   pages: [
     ...saved.pages,
     ...defaultPortal('').pages.filter((page) => !saved.pages.some(({ key }) => key === page.key)),
@@ -274,3 +370,16 @@ export const checkAnswer = (
     throw invalid('Enter a date.');
   return question;
 };
+
+type Disclosure = PortalSettings['onboarding']['disclosures'][number];
+/** The background questions that apply to what this applicant wants to sell. */
+export const disclosuresFor = (
+  settings: PortalSettings,
+  wanted: { readonly states: readonly string[]; readonly lines: readonly string[] },
+): Disclosure[] =>
+  settings.onboarding.disclosures.filter(
+    (question) =>
+      (question.states.length === 0 ||
+        question.states.some((code) => wanted.states.includes(code))) &&
+      (question.lines.length === 0 || question.lines.some((line) => wanted.lines.includes(line))),
+  );

@@ -15,11 +15,20 @@ import {
   type StoredDocument,
   Tag,
   UploadDrawer,
+  Field,
+  FormDrawer,
+  LINE_NAMES,
+  Problem,
+  post,
+  useAct,
+  useLevelName,
+  useSession,
   documentDetail,
   showDate,
   words,
   type Policy,
   type Producer,
+  authorityName,
 } from '@pmc/ui';
 import { useState } from 'react';
 
@@ -55,14 +64,156 @@ export const BusinessPage = () => {
   );
 };
 
+const APPOINTED: Record<string, string> = {
+  ACTIVE: 'Appointed',
+  PENDING: 'With the state',
+  REJECTED: 'We are fixing it',
+};
+
+/** The result in plain words. What a report says is never shown here. */
+const backgroundWords = (profile: Producer): string => {
+  const checks = profile.checks.filter((check) => check.kind !== 'INSURANCE');
+  if (checks.length === 0) return 'Not done yet.';
+  if (checks.every((check) => check.result === 'CLEAR')) return 'Complete. Nothing is needed.';
+  return checks.some((check) => check.result === 'REVIEW')
+    ? 'In review with us. We email you if we need anything.'
+    : 'Not complete. Contact us to find out what is next.';
+};
+
+/** Each missing rule has an action, or says who has it now. */
+const SellingMap = ({ profile }: { readonly profile: Producer }) => {
+  const ask = useAct();
+  const [adding, setAdding] = useState<string | null>(null);
+  const [another, setAnother] = useState(false);
+  const request = (state: string, productLine: string): void =>
+    ask.mutate({
+      path: '/me/authority',
+      body: { state, productLine },
+      said: 'Asked. We answer within two working days.',
+    });
+  return (
+    <Section
+      title="Where you can sell today"
+      actions={
+        <button type="button" className="button" onClick={() => setAnother(true)}>
+          Ask for another state or line
+        </button>
+      }
+    >
+      <Problem error={ask.error} />
+      <ClearanceMap
+        cells={profile.clearance}
+        fix={(_, code) =>
+          code === 'INSURANCE' || code === 'TRAINING' ? (
+            <button
+              type="button"
+              className="button small"
+              onClick={() => setAdding(code === 'INSURANCE' ? 'INSURANCE' : 'TRAINING')}
+            >
+              {code === 'INSURANCE' ? 'Add certificate' : 'Add proof of training'}
+            </button>
+          ) : code === 'LICENSE' ? (
+            <a className="button small" href="https://nipr.com" target="_blank" rel="noreferrer">
+              Renew or add it at NIPR
+            </a>
+          ) : (
+            <span className="quiet small">With us. Nothing is needed from you.</span>
+          )
+        }
+        ask={(cell) => (
+          <button
+            type="button"
+            className="button small"
+            disabled={ask.isPending}
+            onClick={() => request(cell.state, cell.productLine)}
+          >
+            Ask to sell here
+          </button>
+        )}
+      />
+      {profile.requests
+        .filter((item) => item.status === 'DECLINED')
+        .map((item) => (
+          <p key={item.id} className="note">
+            {LINE_NAMES[item.productLine]} in {item.state} was not approved: {item.reason}
+          </p>
+        ))}
+      {adding ? (
+        <UploadDrawer path="/me/documents" kinds={[adding]} close={() => setAdding(null)} />
+      ) : null}
+      {another ? (
+        <FormDrawer
+          title="Ask for another state or line"
+          button="Send request"
+          close={() => setAnother(false)}
+          save={async (form) => {
+            await post('/me/authority', {
+              state: form.state(),
+              productLine: form.text('productLine'),
+            });
+            return 'Asked. We answer within two working days.';
+          }}
+        >
+          <p>You need an active license there. We check it before we approve.</p>
+          <div className="form-grid">
+            <Field label="State">
+              <input name="state" maxLength={2} required pattern="[A-Za-z]{2}" />
+            </Field>
+            <Field label="Product line">
+              <select name="productLine">
+                {Object.entries(LINE_NAMES).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </FormDrawer>
+      ) : null}
+    </Section>
+  );
+};
+
 export const CredentialsPage = () => {
   const title = usePageLabel('credentials');
   return (
     <Load<Producer> path="/me/profile">
       {(profile) => (
         <Page title={title}>
-          <Section title="Where you can sell today">
-            <ClearanceMap cells={profile.clearance} />
+          <SellingMap profile={profile} />
+          <Section title="Your appointments">
+            <Table
+              label="Appointments"
+              empty="You have no appointments yet. We file them where your states ask for them."
+              rows={profile.appointments}
+              rowKey={(row) => row.id}
+              columns={[
+                { name: 'State', show: (row) => row.state },
+                { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
+                {
+                  name: 'Status',
+                  show: (row) => (
+                    <Tag
+                      tone={
+                        row.status === 'ACTIVE'
+                          ? 'good'
+                          : row.status === 'PENDING'
+                            ? 'wait'
+                            : 'plain'
+                      }
+                    >
+                      {APPOINTED[row.status] ?? 'Ended'}
+                    </Tag>
+                  ),
+                },
+                { name: 'Since', show: (row) => showDate(row.effectiveFrom) },
+                { name: 'Renews on', show: (row) => showDate(row.renewsOn) },
+              ]}
+            />
+          </Section>
+          <Section title="Background check">
+            <p>{backgroundWords(profile)}</p>
           </Section>
           <Section title="Licenses">
             <Table
@@ -72,7 +223,7 @@ export const CredentialsPage = () => {
               rowKey={(row) => row.id}
               columns={[
                 { name: 'State', show: (row) => row.state },
-                { name: 'For', show: (row) => words(row.lineOfAuthority) },
+                { name: 'For', show: (row) => authorityName(row.lineOfAuthority) },
                 { name: 'Number', show: (row) => row.number },
                 { name: 'Expires', show: (row) => showDate(row.expiresOn) },
               ]}
@@ -127,6 +278,79 @@ export const CredentialsPage = () => {
   );
 };
 
+interface TeamInvitation {
+  readonly id: string;
+  readonly email: string;
+  readonly name: string;
+  readonly invitedAt: string;
+  readonly state: string;
+}
+const PROGRESS: Record<string, readonly [string, 'good' | 'wait' | 'plain']> = {
+  WAITING: ['Not opened yet', 'wait'],
+  APPLYING: ['Filling it in', 'wait'],
+  WITH_CARRIER: ['In review', 'wait'],
+  APPROVED: ['Approved', 'good'],
+  CLOSED: ['Closed', 'plain'],
+  EXPIRED: ['Link has ended', 'plain'],
+  WITHDRAWN: ['Withdrawn', 'plain'],
+};
+
+/** FIX-06: an agency invites its own producers and follows them, but never sees what they answer. */
+const TeamInvitations = () => {
+  const [open, setOpen] = useState(false);
+  return (
+    <Section
+      title="Producers you invited"
+      actions={
+        <button type="button" className="button main" onClick={() => setOpen(true)}>
+          Invite a producer
+        </button>
+      }
+    >
+      <Load<TeamInvitation[]> path="/me/invitations">
+        {(rows) => (
+          <Table
+            label="Invitations"
+            empty="Nobody yet. Invite a producer, and they join your team once approved."
+            rows={rows}
+            rowKey={(row) => row.id}
+            columns={[
+              { name: 'Name', show: (row) => row.name || row.email },
+              { name: 'Invited', show: (row) => showDate(row.invitedAt) },
+              {
+                name: 'Status',
+                show: (row) => {
+                  const [label, tone] = PROGRESS[row.state] ?? ['', 'plain'];
+                  return <Tag tone={tone}>{label}</Tag>;
+                },
+              },
+            ]}
+          />
+        )}
+      </Load>
+      <p className="quiet small">You see how far they are. Their answers stay private.</p>
+      {open ? (
+        <FormDrawer
+          title="Invite a producer"
+          button="Send invitation"
+          close={() => setOpen(false)}
+          save={async (form) => {
+            await post('/me/invitations', { name: form.text('name'), email: form.text('email') });
+            return 'Invitation sent';
+          }}
+        >
+          <Field label="Name">
+            <input name="name" required minLength={2} />
+          </Field>
+          <Field label="Email">
+            <input name="email" type="email" required />
+          </Field>
+        </FormDrawer>
+      ) : null}
+    </Section>
+  );
+};
+
 interface TeamMember {
   readonly id: string;
   readonly name: string;
@@ -136,31 +360,36 @@ interface TeamMember {
   readonly premiumThisYear: string;
 }
 
-export const TeamPage = () => (
-  <Page title={usePageLabel('team')} lead="Everyone below you today, by premium this year.">
-    <Load<TeamMember[]> path="/me/team">
-      {(team) => (
-        <Table
-          label="Team"
-          empty="No one is contracted under you yet."
-          rows={team}
-          rowKey={(row) => row.id}
-          columns={[
-            { name: 'Name', show: (row) => row.name },
-            { name: 'Under', show: (row) => row.upline },
-            { name: 'Level', show: (row) => (row.level ? words(row.level) : '') },
-            { name: 'Policies this year', number: true, show: (row) => row.policiesThisYear },
-            {
-              name: 'Premium this year',
-              number: true,
-              show: (row) => <Money value={row.premiumThisYear} />,
-            },
-          ]}
-        />
-      )}
-    </Load>
-  </Page>
-);
+export const TeamPage = () => {
+  const levelName = useLevelName();
+  const { partyKind } = useSession();
+  return (
+    <Page title={usePageLabel('team')} lead="Everyone below you today, by premium this year.">
+      {partyKind === 'PERSON' ? null : <TeamInvitations />}
+      <Load<TeamMember[]> path="/me/team">
+        {(team) => (
+          <Table
+            label="Team"
+            empty="No one is contracted under you yet."
+            rows={team}
+            rowKey={(row) => row.id}
+            columns={[
+              { name: 'Name', show: (row) => row.name },
+              { name: 'Under', show: (row) => row.upline },
+              { name: 'Level', show: (row) => levelName(row.level) },
+              { name: 'Policies this year', number: true, show: (row) => row.policiesThisYear },
+              {
+                name: 'Premium this year',
+                number: true,
+                show: (row) => <Money value={row.premiumThisYear} />,
+              },
+            ]}
+          />
+        )}
+      </Load>
+    </Page>
+  );
+};
 
 export const DocumentsPage = () => {
   const [adding, setAdding] = useState(false);

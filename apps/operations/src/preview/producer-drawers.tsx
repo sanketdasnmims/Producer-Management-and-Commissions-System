@@ -3,6 +3,7 @@ import {
   ContactDrawer,
   Field,
   FormDrawer,
+  LINE_NAMES,
   type Producer,
   UploadDrawer,
   api,
@@ -10,22 +11,43 @@ import {
   useSession,
 } from '@pmc/ui';
 import { EducationDrawer } from './credentials.js';
+import type { ProductLine } from '@pmc/domain';
 import { AuthoritySelect } from './filings.js';
+import { EndingDrawer, TransferDrawer } from './leaving.js';
 
 export type Opened =
   | {
       readonly kind:
-        | 'contract'
-        | 'appoint'
-        | 'contact'
-        | 'bank'
-        | 'hold'
-        | 'message'
-        | 'document'
-        | 'education'
-        | 'simulate';
+        'transfer' | 'ending' | 'contact' | 'bank' | 'hold' | 'message' | 'education' | 'simulate';
     }
+  | {
+      readonly kind: 'contract' | 'appoint' | 'authority' | 'training';
+      readonly state?: string;
+      readonly line?: ProductLine;
+    }
+  | { readonly kind: 'document'; readonly state?: string; readonly line?: ProductLine }
   | { readonly kind: 'end'; readonly id: string; readonly state: string };
+
+export const LevelSelect = ({ now }: { readonly now: string }) => (
+  <select name="level" defaultValue={now}>
+    {Object.entries(useSession().levels).map(([code, name]) => (
+      <option key={code} value={code}>
+        {name}
+      </option>
+    ))}
+  </select>
+);
+
+/** The first course a blocked state still asks for, so nobody has to look up its exact name. */
+const missingCourse = (producer: Producer): string =>
+  (
+    producer.clearance
+      .filter((cell) => cell.authority === 'APPROVED')
+      .flatMap((cell) => cell.requirements)
+      .find((rule) => rule.code === 'TRAINING' && !rule.met)?.reason ?? ''
+  )
+    .replace(/^Still to complete: |\.$/g, '')
+    .split(', ')[0] ?? '';
 
 const SIMULATIONS = {
   EXPIRE: 'A license lapses',
@@ -95,10 +117,13 @@ export const ProducerDrawer = ({
         <FormDrawer
           title="Change contract terms"
           button="Save terms"
+          wide
           close={close}
           save={async (form) => {
             await post(`${path}/contract`, {
-              level: form.text('level').toUpperCase(),
+              level: form.text('level'),
+              advanceCap: form.optional('advanceCap'),
+              advanceCapMonths: Number(form.text('advanceCapMonths')),
               advanceMonths: Number(form.text('advanceMonths')),
               recoveryPct: Number(form.text('recoveryPct')),
               effectiveFrom: form.text('effectiveFrom'),
@@ -106,9 +131,13 @@ export const ProducerDrawer = ({
             return 'New contract terms saved';
           }}
         >
+          <p className="quiet">
+            Sales from the start date use the new terms. Commission already worked out does not
+            change, and money already paid early keeps its own terms.
+          </p>
           <div className="form-grid">
             <Field label="Level">
-              <input name="level" required defaultValue={contract?.level ?? ''} />
+              <LevelSelect now={contract?.level ?? 'STREET'} />
             </Field>
             <Field label="Starts" hint="Earlier sales keep the old terms.">
               <input name="effectiveFrom" type="date" required defaultValue={today} />
@@ -121,6 +150,24 @@ export const ProducerDrawer = ({
                 max={12}
                 required
                 defaultValue={contract?.advanceMonths ?? 0}
+              />
+            </Field>
+            <Field label="Most to pay early, in dollars" hint="Leave empty for no limit.">
+              <input
+                name="advanceCap"
+                inputMode="decimal"
+                pattern="\d+(\.\d{1,2})?"
+                defaultValue={contract?.advanceCap ?? ''}
+              />
+            </Field>
+            <Field label="Within how many months">
+              <input
+                name="advanceCapMonths"
+                type="number"
+                min={1}
+                max={60}
+                required
+                defaultValue={contract?.advanceCapMonths ?? 12}
               />
             </Field>
             <Field label="Most to recover from other pay, percent">
@@ -152,9 +199,9 @@ export const ProducerDrawer = ({
         >
           <div className="form-grid">
             <Field label="State">
-              <input name="state" maxLength={2} required />
+              <input name="state" maxLength={2} required defaultValue={opened.state} />
             </Field>
-            <AuthoritySelect />
+            <AuthoritySelect line={opened.line} />
           </div>
           <label className="check">
             <input type="checkbox" name="draft" />
@@ -162,6 +209,68 @@ export const ProducerDrawer = ({
           </label>
         </FormDrawer>
       );
+    case 'authority':
+      return (
+        <FormDrawer
+          title="Approve a state and line"
+          button="Approve"
+          close={close}
+          save={async (form) => {
+            await post(`${path}/authority`, {
+              state: form.state(),
+              productLine: form.text('productLine'),
+            });
+            return 'Approved. The appointment is filed if the state needs it first.';
+          }}
+        >
+          <div className="form-grid">
+            <Field label="State">
+              <input name="state" maxLength={2} required defaultValue={opened.state} />
+            </Field>
+            <Field label="Product line">
+              <select name="productLine" defaultValue={opened.line}>
+                {Object.entries(LINE_NAMES).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </FormDrawer>
+      );
+    case 'training':
+      return (
+        <FormDrawer
+          title="Add training you have checked"
+          button="Add training"
+          close={close}
+          save={async (form) => {
+            await post(`${path}/training`, {
+              course: form.text('course'),
+              provider: form.text('provider'),
+              completedOn: form.text('completedOn'),
+            });
+            return 'Training added. Commission that waited for it is released.';
+          }}
+        >
+          <Field label="Course" hint="Use the name in the training rule.">
+            <input name="course" required minLength={2} defaultValue={missingCourse(producer)} />
+          </Field>
+          <div className="form-grid">
+            <Field label="Provider">
+              <input name="provider" required minLength={2} />
+            </Field>
+            <Field label="Completed on">
+              <input name="completedOn" type="date" required max={today} />
+            </Field>
+          </div>
+        </FormDrawer>
+      );
+    case 'ending':
+      return <EndingDrawer producer={producer} close={close} />;
+    case 'transfer':
+      return <TransferDrawer producer={producer} close={close} />;
     case 'end':
       return (
         <FormDrawer

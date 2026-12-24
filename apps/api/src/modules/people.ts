@@ -12,12 +12,22 @@ export interface Contact {
   readonly homeState: string;
   readonly postalCode: string;
   readonly contactBy: 'EMAIL' | 'TEXT' | 'MAIL';
+  /** Empty means mail goes to the address above. */
+  readonly mailingAddress?: string | undefined;
+}
+
+export interface Bank {
+  readonly bankName: string;
+  readonly holder: string;
+  readonly accountType: 'CHECKING' | 'SAVINGS';
+  readonly routing: string;
+  readonly account: string;
 }
 
 /** POR-11: contact details, kept with the values they replaced. */
 export const updateContact = async (ctx: Ctx, partyId: string, next: Contact): Promise<void> => {
   const columns = `email, phone, address_line AS "addressLine", city, home_state AS "homeState",
-                   postal_code AS "postalCode", contact_by AS "contactBy"`;
+                   postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress"`;
   const [before] = await ctx.tx.query<Contact>(
     `SELECT ${columns} FROM party WHERE id = $1 FOR UPDATE`,
     [partyId],
@@ -25,7 +35,7 @@ export const updateContact = async (ctx: Ctx, partyId: string, next: Contact): P
   if (!before) throw notFound('That producer');
   await ctx.tx.query(
     `UPDATE party SET email = $2, phone = $3, address_line = $4, city = $5, home_state = $6,
-       postal_code = $7, contact_by = $8 WHERE id = $1`,
+       postal_code = $7, contact_by = $8, mailing_address = $9 WHERE id = $1`,
     [
       partyId,
       next.email,
@@ -35,10 +45,11 @@ export const updateContact = async (ctx: Ctx, partyId: string, next: Contact): P
       next.homeState || null,
       next.postalCode,
       next.contactBy,
+      next.mailingAddress ?? before.mailingAddress,
     ],
   );
   const changed = (Object.keys(next) as (keyof Contact)[]).filter(
-    (key) => (before[key] ?? '') !== next[key],
+    (key) => next[key] !== undefined && (before[key] ?? '') !== next[key],
   );
   if (changed.length === 0) return;
   await audit(ctx, {
@@ -58,13 +69,7 @@ export const changeBank = async (
   ctx: Ctx,
   ports: Ports,
   partyId: string,
-  bank: {
-    readonly bankName: string;
-    readonly holder: string;
-    readonly accountType: 'CHECKING' | 'SAVINGS';
-    readonly routing: string;
-    readonly account: string;
-  },
+  bank: Bank,
 ): Promise<void> => {
   const [party] = await ctx.tx.query<{ last4: string | null }>(
     'SELECT bank_last4 AS last4 FROM party WHERE id = $1 FOR UPDATE',

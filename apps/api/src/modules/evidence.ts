@@ -1,0 +1,266 @@
+import { type ProductLine, formatDate, formatMoney, plusWorkingDays } from '@pmc/domain';
+import { notFound } from '../http/errors.js';
+import { LINE_LABELS, eligibilityFor } from './clearance.js';
+import { type Ctx, seesSensitive } from './context.js';
+import { loadParameters } from './parameters.js';
+
+export interface Evidence {
+  /** What a person needs to decide, already looked up. */
+  readonly facts: { readonly label: string; readonly value: string }[];
+  /** What still blocks it, each with the page that fixes it. */
+  readonly blockers: { readonly text: string; readonly fix: string; readonly to: string }[];
+  readonly documentId: string | null;
+  readonly partyId: string | null;
+  /** For a refusal: when the first notice went out, and the first day a refusal may follow. */
+  readonly noticeOn: string | null;
+  readonly refuseFrom: string | null;
+}
+
+const EMPTY: Evidence = {
+  facts: [],
+  blockers: [],
+  documentId: null,
+  partyId: null,
+  noticeOn: null,
+  refuseFrom: null,
+};
+
+const FIXES: Record<string, readonly [label: string, tab: string]> = {
+  AUTHORITY: ['Approve this state and line', 'compliance?do=authority'],
+  LICENSE: ['Check licenses', 'compliance'],
+  APPOINTMENT: ['Appoint in this state', 'compliance?do=appoint'],
+  TRAINING: ['Add the training', 'compliance?do=training'],
+  BACKGROUND: ['See the check', 'compliance'],
+  SANCTIONS: ['See the check', 'compliance'],
+  INSURANCE: ['Add the certificate', 'documents?do=document'],
+  CONTRACT: ['Set the contract', 'overview?do=contract'],
+};
+
+/** UX-04: the facts behind one task, so nobody has to go looking for them. */
+export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> => {
+  const { tx } = ctx;
+  const [task] = await tx.query<{ type: string; subject_id: string; title: string }>(
+    'SELECT type, subject_id, title FROM work_item WHERE id = $1',
+    [taskId],
+  );
+  if (!task) throw notFound('That task');
+  const id = task.subject_id;
+  switch (task.type) {
+    case 'HELD_COMMISSION': {
+      const [policy] = await tx.query<{
+        number: string;
+        customer: string;
+        state: string;
+        line: ProductLine;
+        authority: string;
+        sold: string;
+        held: string;
+        reasons: string[];
+      }>(
+        `SELECT y.number, y.customer, y.state, d.product_line AS line, d.line_of_authority AS authority, y.sale_date AS sold,
+                (SELECT coalesce(sum(amount), 0)::text FROM commission_line WHERE policy_id = y.id AND status = 'HELD') AS held,
+                (SELECT coalesce(array_agg(DISTINCT hold_reason), '{}') FROM commission_line WHERE policy_id = y.id AND status = 'HELD') AS reasons
+         FROM policy y JOIN product d ON d.id = y.product_id WHERE y.id = $1`,
+        [id],
+      );
+      if (!policy) return EMPTY;
+      const sellers = await tx.query<{ id: string; name: string }>(
+        'SELECT p.id, p.name FROM policy_holder h JOIN party p ON p.id = h.party_id WHERE h.policy_id = $1',
+        [id],
+      );
+      const blockers = [];
+      for (const seller of sellers) {
+        const { requirements } = await eligibilityFor(ctx, seller.id, {
+          productLine: policy.line,
+          lineOfAuthority: policy.authority,
+          state: policy.state,
+          date: policy.sold,
+        });
+        for (const rule of requirements.filter((item) => !item.met)) {
+          const [fix, tab] = FIXES[rule.code] ?? ['Open the producer', 'compliance'];
+          blockers.push({
+            text: `${seller.name}: ${rule.reason}`,
+            fix,
+            to: `/production/producers/${seller.id}/${tab}`,
+          });
+        }
+      }
+      return {
+        ...EMPTY,
+        partyId: sellers[0]?.id ?? null,
+        facts: [
+          { label: 'Policy', value: `${policy.number}, ${policy.customer}` },
+          {
+            label: 'Sold',
+            value: `${formatDate(policy.sold)}, ${LINE_LABELS[policy.line]} in ${policy.state}`,
+          },
+          { label: 'Held', value: formatMoney(policy.held) },
+          // With nothing left to fix for the seller, the reason is a rate, plan or limit.
+          ...(blockers.length === 0
+            ? policy.reasons.map((value) => ({ label: 'Held because', value }))
+            : []),
+        ],
+        blockers,
+      };
+    }
+    case 'COMPLIANCE_REVIEW': {
+      if (!seesSensitive(ctx)) return { ...EMPTY, partyId: id };
+      const checks = await tx.query<{
+        kind: string;
+        detail: string;
+        on: string;
+        notice: string | null;
+      }>(
+        `SELECT kind, detail, updated_at::date::text AS "on", notice_on AS notice FROM credential_check
+         WHERE party_id = $1 AND result = 'REVIEW' AND kind <> 'INSURANCE'`,
+        [id],
+      );
+      const [party] = await tx.query<{ name: string; npn: string | null; home: string | null }>(
+        'SELECT name, npn, home_state AS home FROM party WHERE id = $1',
+        [id],
+      );
+      const [report] = await tx.query<{ id: string }>(
+        `SELECT id FROM document WHERE party_id = $1 AND kind = 'BACKGROUND' ORDER BY uploaded_at DESC LIMIT 1`,
+        [id],
+      );
+      const notice = checks.find((check) => check.notice)?.notice ?? null;
+      const { adverse_wait_days: wait } = await loadParameters(ctx);
+      return {
+        ...EMPTY,
+        partyId: id,
+        documentId: report?.id ?? null,
+        noticeOn: notice,
+        refuseFrom: notice ? plusWorkingDays(notice, wait) : null,
+        facts: [
+          { label: 'Producer', value: `${party?.name ?? ''}, NPN ${party?.npn ?? 'none'}` },
+          ...checks.flatMap((check) => [
+            {
+              label: check.kind === 'SANCTIONS' ? 'Sanctions screening' : 'Background check',
+              value: check.detail,
+            },
+            { label: 'Found on', value: formatDate(check.on) },
+          ]),
+        ],
+      };
+    }
+    case 'INSURANCE_REVIEW': {
+      const [cover] = await tx.query<{
+        insurer: string;
+        limit: string;
+        ends: string;
+        doc: string | null;
+      }>(
+        `SELECT detail AS insurer, limit_amount::text AS "limit", expires_on AS ends,
+                (SELECT id FROM document d WHERE d.party_id = c.party_id AND kind = 'INSURANCE' AND status = 'WAITING'
+                 ORDER BY uploaded_at DESC LIMIT 1) AS doc
+         FROM credential_check c WHERE party_id = $1 AND kind = 'INSURANCE'`,
+        [id],
+      );
+      const { eo_limit_min: minimum } = await loadParameters(ctx);
+      return {
+        ...EMPTY,
+        partyId: id,
+        documentId: cover?.doc ?? null,
+        facts: cover
+          ? [
+              { label: 'Insurer', value: cover.insurer },
+              {
+                label: 'Limit typed',
+                value: `${formatMoney(cover.limit)}, needs ${formatMoney(String(minimum))}`,
+              },
+              { label: 'Ends', value: formatDate(cover.ends) },
+              { label: 'Certificate', value: cover.doc ? 'Added' : 'None' },
+            ]
+          : [],
+      };
+    }
+    case 'DOCUMENT': {
+      const [file] = await tx.query<{
+        party_id: string;
+        name: string;
+        by: string;
+        reading: { result?: Record<string, { value: string | null }> } | null;
+      }>('SELECT party_id, name, uploaded_by AS by, reading FROM document WHERE id = $1', [id]);
+      return {
+        ...EMPTY,
+        partyId: file?.party_id ?? null,
+        documentId: id,
+        facts: [
+          { label: 'File', value: file?.name ?? '' },
+          { label: 'Added by', value: file?.by ?? '' },
+          ...Object.entries(file?.reading?.result ?? {}).flatMap(([label, item]) =>
+            item.value
+              ? [
+                  {
+                    label: `Read: ${label.replace(/([A-Z])/g, ' $1').toLowerCase()}`,
+                    value: item.value,
+                  },
+                ]
+              : [],
+          ),
+        ],
+      };
+    }
+    case 'AUTHORITY': {
+      const [ask] = await tx.query<{
+        party_id: string;
+        state: string;
+        line: ProductLine;
+        by: string;
+        license: string | null;
+      }>(
+        `SELECT a.party_id, a.state, a.product_line AS line, a.asked_by AS by,
+                (SELECT max(expires_on)::text FROM license l WHERE l.party_id = a.party_id AND l.state = a.state AND l.status = 'ACTIVE'
+                 AND l.line_of_authority = CASE a.product_line WHEN 'PC' THEN 'PROPERTY_CASUALTY' WHEN 'GROUP' THEN 'HEALTH' ELSE 'LIFE' END) AS license
+         FROM selling_authority a WHERE id = $1`,
+        [id],
+      );
+      return ask
+        ? {
+            ...EMPTY,
+            partyId: ask.party_id,
+            facts: [
+              { label: 'Wants to sell', value: `${LINE_LABELS[ask.line]} in ${ask.state}` },
+              {
+                label: 'License',
+                value: ask.license
+                  ? `Active until ${formatDate(ask.license)}`
+                  : 'None there for this line',
+              },
+              { label: 'Asked by', value: ask.by },
+            ],
+          }
+        : EMPTY;
+    }
+    case 'RECOVERY_APPROVAL': {
+      const [ask] = await tx.query<{
+        party_id: string;
+        number: string;
+        owed: string;
+        reason: string;
+        by: string;
+      }>(
+        `SELECT a.party_id, y.number, (a.advanced - a.repaid - a.recovered - a.written_off)::text AS owed, q.reason, u.name AS by
+         FROM recovery_request q JOIN advance_account a ON a.id = q.account_id JOIN policy y ON y.id = a.policy_id
+         JOIN app_user u ON u.id = q.asked_by WHERE q.id = $1`,
+        [id],
+      );
+      return ask
+        ? {
+            ...EMPTY,
+            partyId: ask.party_id,
+            facts: [
+              { label: 'Policy', value: ask.number },
+              { label: 'Still owed', value: formatMoney(ask.owed) },
+              { label: 'Asked by', value: ask.by },
+              { label: 'Why', value: ask.reason },
+            ],
+          }
+        : EMPTY;
+    }
+    default: {
+      const [party] = await tx.query('SELECT 1 FROM party WHERE id = $1', [id]);
+      return { ...EMPTY, partyId: party ? id : null };
+    }
+  }
+};

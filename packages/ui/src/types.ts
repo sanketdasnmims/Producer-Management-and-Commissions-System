@@ -8,6 +8,12 @@ import type {
 
 /** What the API returns. Amounts are strings, so nothing is rounded on the way (ADR-002). */
 export interface Session {
+  readonly id: string;
+  /** What the carrier calls each commission level, by its code. */
+  readonly levels: Readonly<Record<string, string>>;
+  /** For a producer: ACTIVE, or TERMINATED once the contract has ended. */
+  readonly partyStatus: string | null;
+  readonly partyKind: 'PERSON' | 'BUSINESS' | null;
   readonly name: string;
   readonly partyId: string | null;
   readonly role: 'PRODUCER' | 'OPERATIONS';
@@ -27,6 +33,8 @@ export interface Session {
 export interface ClearanceCell extends EligibilityResult {
   readonly state: string;
   readonly productLine: ProductLine;
+  /** Null when nobody asked to sell there. */
+  readonly authority: 'APPROVED' | 'REQUESTED' | 'DECLINED' | 'ENDED' | null;
 }
 
 export interface Line {
@@ -86,6 +94,15 @@ export interface Advance {
   readonly balance: string;
   readonly recoveryPct: string;
   readonly pausedUntil: string | null;
+  /** At most this much from each payment, when the debt is spread out. */
+  readonly perRun: string | null;
+  /** True once premium on the policy can no longer earn it back. */
+  readonly fromOtherPay: boolean;
+  readonly waiting: {
+    readonly id: string;
+    readonly asked: string;
+    readonly askedBy: string;
+  } | null;
 }
 
 export interface Policy {
@@ -162,6 +179,18 @@ export interface Producer {
   readonly homeState: string | null;
   readonly postalCode: string | null;
   readonly contactBy: 'EMAIL' | 'TEXT' | 'MAIL';
+  readonly mailingAddress: string;
+  readonly endedOn: string | null;
+  readonly endedReason?: string | null;
+  readonly renewalsEndOn: string | null;
+  readonly requests: {
+    readonly id: string;
+    readonly state: string;
+    readonly productLine: ProductLine;
+    readonly status: 'REQUESTED' | 'DECLINED';
+    readonly reason: string | null;
+    readonly askedAt: string;
+  }[];
   readonly bankChangedOn: string | null;
   readonly payHold: string | null;
   readonly syncedAt: string | null;
@@ -214,12 +243,16 @@ export interface Producer {
     readonly result: string;
     readonly detail: string;
     readonly expiresOn: string | null;
+    readonly limit: string | null;
+    readonly noticeOn: string | null;
   }[];
   readonly contracts: {
     readonly id: string;
     readonly level: string;
     readonly advanceMonths: number;
     readonly recoveryPct: string;
+    readonly advanceCap: string | null;
+    readonly advanceCapMonths: number;
     readonly effectiveFrom: string;
     readonly effectiveTo: string | null;
   }[];
@@ -261,6 +294,7 @@ export interface Configuration {
     readonly basis: string;
     readonly bands: { readonly upTo: string | null; readonly ratePct: string }[];
     readonly renewalHierarchy: 'AT_ISSUE' | 'CURRENT';
+    readonly advanceCap: string | null;
   }[];
   readonly assignments: Assignment[];
   readonly policiesByPlan: { readonly planCode: string; readonly policies: number }[];
@@ -269,6 +303,7 @@ export interface Configuration {
     readonly code: string;
     readonly name: string;
     readonly productLine: ProductLine;
+    readonly advanceMonths: number | null;
   }[];
   readonly stateRules: {
     readonly state: string;
@@ -314,6 +349,8 @@ export interface ChangeSet {
     readonly note: string;
   } | null;
   readonly byAgent: boolean;
+  /** True when whoever made it cannot also put it live. */
+  readonly needsSecond: boolean;
   readonly prompt: string | null;
   readonly createdBy: string;
   readonly releasedBy: string | null;
@@ -373,6 +410,13 @@ export interface PortalSettings {
   };
   readonly onboarding: {
     readonly intro: string;
+    readonly disclosures: readonly {
+      readonly key: string;
+      readonly text: string;
+      readonly states: readonly string[];
+      readonly lines: readonly ProductLine[];
+      readonly followUp: boolean;
+    }[];
     readonly steps: readonly {
       readonly key: string;
       readonly kind: 'BUILT_IN' | 'QUESTION';
@@ -422,8 +466,13 @@ export interface OnboardingView {
     readonly who: string;
     readonly detail: string;
     readonly help: string;
+    readonly optional: boolean;
     readonly input: StepInput | null;
   }[];
+  readonly kind: 'PERSON' | 'BUSINESS';
+  readonly principal: string | null;
+  /** Sections a reviewer sent back, with what they need. */
+  readonly corrections: { readonly step: string; readonly note: string }[];
 }
 
 export interface WorkItem {
@@ -436,5 +485,16 @@ export interface WorkItem {
   readonly amount: string;
   readonly dueOn: string;
   readonly assignee: string | null;
+  readonly assigneeId: string | null;
   readonly why: string;
+}
+
+/** The facts behind one task, already looked up. */
+export interface Evidence {
+  readonly facts: { readonly label: string; readonly value: string }[];
+  readonly blockers: { readonly text: string; readonly fix: string; readonly to: string }[];
+  readonly documentId: string | null;
+  readonly partyId: string | null;
+  readonly noticeOn: string | null;
+  readonly refuseFrom: string | null;
 }

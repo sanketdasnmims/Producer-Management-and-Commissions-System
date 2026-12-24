@@ -1,6 +1,15 @@
-import { Frame, Icon, type IconName, Panel, type PortalSettings, Questions } from '@pmc/ui';
+import {
+  Frame,
+  Icon,
+  type IconName,
+  Panel,
+  type PortalSettings,
+  Questions,
+  useSession,
+} from '@pmc/ui';
 import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
+import { ContractPage } from './live/contract.js';
 import { ProducerHome } from './live/home.js';
 import {
   BusinessPage,
@@ -17,6 +26,7 @@ const PAGES: Record<string, ReactNode> = {
   pay: <PayPage />,
   business: <BusinessPage />,
   credentials: <CredentialsPage />,
+  contract: <ContractPage />,
   team: <TeamPage />,
   questions: <QuestionsPage />,
   documents: <DocumentsPage />,
@@ -27,11 +37,15 @@ const ICONS: Record<string, IconName> = {
   pay: 'money',
   business: 'file',
   credentials: 'shield',
+  contract: 'plan',
   documents: 'note',
   team: 'people',
   questions: 'mail',
   details: 'gear',
 };
+
+/** Once a contract has ended, a producer keeps what is about their money and papers. */
+const AFTER_ENDING = new Set(['home', 'pay', 'documents', 'questions', 'details']);
 
 /** The producer portal itself. Live and preview both render this, so they cannot drift apart. */
 export const PortalPages = ({
@@ -42,7 +56,11 @@ export const PortalPages = ({
   readonly preview?: boolean;
 }) => {
   const [asking, setAsking] = useState(false);
-  const pages = settings.pages.filter((page) => page.visible);
+  const { partyStatus } = useSession();
+  const ended = partyStatus === 'TERMINATED';
+  const pages = settings.pages.filter((page) =>
+    ended ? AFTER_ENDING.has(page.key) : page.visible,
+  );
   const { email, phone } = settings.support;
   return (
     <SettingsProvider value={settings}>
@@ -53,18 +71,20 @@ export const PortalPages = ({
         bare={preview}
         groups={[
           {
-            links: pages.map((page) => ({
-              to: page.key === 'home' ? '/' : `/${page.key}`,
-              label: page.label,
-              ...(ICONS[page.key] ? { icon: ICONS[page.key] as IconName } : {}),
-            })),
+            links: pages
+              .filter((page) => !(ended && page.key === 'home'))
+              .map((page) => ({
+                to: page.key === 'home' ? '/' : `/${page.key}`,
+                label: page.label,
+                ...(ICONS[page.key] ? { icon: ICONS[page.key] as IconName } : {}),
+              })),
           },
         ]}
         tools={
           settings.assistant.enabled ? (
             <button
               type="button"
-              className="button"
+              className="button text"
               aria-expanded={asking}
               onClick={() => setAsking(!asking)}
             >
@@ -85,7 +105,7 @@ export const PortalPages = ({
         }
       >
         <Routes>
-          <Route index element={<ProducerHome />} />
+          <Route index element={ended ? <Navigate to="/pay" replace /> : <ProducerHome />} />
           {pages
             .filter((page) => page.key !== 'home')
             .map((page) => (

@@ -18,6 +18,7 @@ import {
   showDate,
   useAct,
   useSession,
+  useLevelName,
 } from '@pmc/ui';
 import { type ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -49,6 +50,7 @@ const FilterBar = ({
   readonly filters: ReturnType<typeof useFilters>;
   readonly shown?: readonly FilterKey[];
 }) => {
+  const levelName = useLevelName();
   const day = (key: 'from' | 'to', label: string): ReactNode => (
     <Field label={label}>
       <input
@@ -101,7 +103,9 @@ const FilterBar = ({
               >
                 <option value="">Every level</option>
                 {[...new Set(producers.flatMap((row) => row.level ?? []))].sort().map((level) => (
-                  <option key={level}>{level}</option>
+                  <option key={level} value={level}>
+                    {levelName(level)}
+                  </option>
                 ))}
               </select>
             </Field>

@@ -6,7 +6,6 @@ import {
   Page,
   PairBars,
   Section,
-  Spark,
   Table,
   Tag,
   type WorkItem,
@@ -21,7 +20,6 @@ interface Compared {
 }
 interface Home {
   readonly paid: Compared;
-  readonly paidByMonth: { readonly month: string; readonly amount: string }[];
   readonly onboarding: number;
   readonly producers: number;
   readonly premium: Compared;
@@ -56,16 +54,39 @@ export const HomePage = () => {
             </Link>
           }
         >
-          <div className="figures">
+          <Section
+            title="Do first"
+            icon="tasks"
+            actions={<Link to="/production/tasks">All tasks</Link>}
+          >
+            <Load<WorkItem[]> path="/work-items">
+              {(items) => (
+                <Table
+                  label="Tasks"
+                  empty="Nothing is waiting."
+                  rows={items.slice(0, 5)}
+                  rowKey={(item) => item.id}
+                  open={(item) => void navigate(`/production/tasks?open=${item.id}`)}
+                  columns={[
+                    { name: 'Task', show: (item) => item.title },
+                    { name: 'Why now', show: (item) => item.why },
+                    {
+                      name: 'With',
+                      show: (item) => item.assignee ?? <span className="quiet">No one yet</span>,
+                    },
+                  ]}
+                />
+              )}
+            </Load>
+          </Section>
+          <div className="figures five">
             <Figure
               label="Paid last month"
               value={<Money value={home.paid.value} />}
               change={home.paid.change}
               note={home.paid.change ? 'on the month before' : 'in paid runs'}
               to="/production/runs"
-            >
-              <Spark label="Commission paid each month" rows={home.paidByMonth} />
-            </Figure>
+            />
             <Figure
               label="Premium sold this year"
               value={<Money value={home.premium.value} />}
@@ -124,31 +145,6 @@ export const HomePage = () => {
               to="/production/debt"
             />
           </div>
-          <Section
-            title="Do first"
-            icon="tasks"
-            actions={<Link to="/production/tasks">All tasks</Link>}
-          >
-            <Load<WorkItem[]> path="/work-items">
-              {(items) => (
-                <Table
-                  label="Tasks"
-                  empty="Nothing is waiting."
-                  rows={items.slice(0, 5)}
-                  rowKey={(item) => item.id}
-                  open={(item) => void navigate(`/production/tasks?open=${item.id}`)}
-                  columns={[
-                    { name: 'Task', show: (item) => item.title },
-                    { name: 'Why now', show: (item) => item.why },
-                    {
-                      name: 'With',
-                      show: (item) => item.assignee ?? <span className="quiet">No one yet</span>,
-                    },
-                  ]}
-                />
-              )}
-            </Load>
-          </Section>
           <div className="even">
             <Section title="Who is selling" icon="chart" about="Premium, by producer">
               {home.momentum.length === 0 ? (

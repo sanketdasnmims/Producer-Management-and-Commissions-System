@@ -150,6 +150,7 @@ const PEOPLE: readonly SeedParty[] = [
     upline: 'Blue Ridge Partners',
     states: ['OH'],
     authorities: ['LIFE'],
+    sellsAnnuities: true,
   },
   {
     name: 'Harmon Insurance Agency',
@@ -509,14 +510,15 @@ const northfieldBusiness = (
       const lapses = random() < 0.12;
       const advanced = name === 'Priya Natarajan' || name === 'Sam Rivera';
       const monthly = advanced && month > 20;
+      const product = monthly || random() < 0.4 ? 'TERM20' : 'WL10';
       sell({
-        product: monthly || random() < 0.4 ? 'TERM20' : 'WL10',
+        product,
         state: states[Math.floor(random() * states.length)] ?? 'OH',
         date,
         annual: 1200 + Math.floor(random() * 60) * 100,
         sellers: [[name, plan, 100]],
         events: monthly ? 'MONTHLY' : 'ANNUAL',
-        termMonths: 1200,
+        termMonths: product === 'TERM20' ? 240 : 1200,
         ...(lapses
           ? { ends: { after: 2 + Math.floor(random() * 11), reason: 'LAPSED' as const } }
           : {}),
@@ -624,7 +626,13 @@ const createTenant = async (
       uses_sample_data: true,
     }),
   );
-  const parties = await db.tenant(id, (tx) => fill(tx, today));
+  const parties = await db.tenant(id, async (tx) => {
+    await tx.query(
+      `INSERT INTO level (code, name) VALUES ('IMO', 'Marketing organization'), ('BGA', 'Brokerage agency'),
+         ('GA', 'General agency'), ('AGENCY', 'Agency'), ('BROKER', 'Broker'), ('STREET', 'Producer')`,
+    );
+    return fill(tx, today);
+  });
   const users = await db.system((tx) => addUsers(tx, id, tenant.users, parties));
   await db.tenant(id, (tx) => finish(tx, parties, users));
 };
@@ -736,7 +744,12 @@ const addDisputes = async (ctx: Ctx, parties: ReadonlyMap<string, string>): Prom
     reason: 'Keyed against the wrong policy',
     correctsId: line.id,
   });
-  await raiseDispute(ctx, {
+  const asMaya: Ctx = {
+    ...ctx,
+    via: 'PERSON',
+    actor: { id: '', name: 'Maya Chen', partyId: maya, role: 'PRODUCER' },
+  };
+  await raiseDispute(asMaya, {
     partyId: maya,
     lineId: line.id,
     question: 'My commission on this policy is lower than my contract says. Why?',

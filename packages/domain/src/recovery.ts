@@ -19,10 +19,13 @@ export const recoverFromOther = (
   balance: Numeric,
   otherPay: Numeric,
   recoveryPct: Numeric,
+  /** The most a person allowed for one run, when they set one. */
+  mostPerRun: Numeric | null = null,
 ): Decimal => {
   const available = dec(otherPay);
   if (available.lessThanOrEqualTo(0)) return ZERO;
-  return smaller(dec(balance), toCents(percentOf(available, recoveryPct)));
+  const share = smaller(dec(balance), toCents(percentOf(available, recoveryPct)));
+  return mostPerRun === null ? share : smaller(share, dec(mostPerRun));
 };
 
 export type EndReason =

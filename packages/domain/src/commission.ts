@@ -1,5 +1,5 @@
 import type { Decimal } from 'decimal.js';
-import { type IsoDate, type Period, isActiveOn, policyYear } from './dates.js';
+import { type IsoDate, type Period, formatDate, isActiveOn, policyYear } from './dates.js';
 import { type HierarchyLink, type ProductLine, uplineChain } from './hierarchy.js';
 import { type Numeric, ZERO, dec, formatMoney, money, percentOf, sum, toCents } from './money.js';
 
@@ -54,6 +54,8 @@ export interface ContractFact extends Period {
   readonly partyId: string;
   readonly level: string;
   readonly advanceMonths: number;
+  /** What the level is called on screen. */
+  readonly levelName?: string;
 }
 
 export interface SellerFact {
@@ -64,6 +66,10 @@ export interface SellerFact {
   readonly ineligibleBecause: readonly string[];
   /** Premium already credited this year, for tiers. */
   readonly yearToDatePremium: string;
+  /** Set when the policy was moved to this seller. Their own contract and uplines count from then. */
+  readonly sellerSince?: IsoDate | null;
+  /** The most that may still be paid early, and which limit set it. Null means no limit. */
+  readonly advanceRoom?: { readonly amount: string; readonly reason: string } | null;
 }
 
 export type PremiumEventKind = 'ISSUED' | 'COLLECTED' | 'ENROLLMENT' | 'ACCOUNT_VALUE';
@@ -82,6 +88,8 @@ export interface CommissionInput {
     readonly effectiveOn: IsoDate;
     readonly monthlyPremium: string;
     readonly targetPremium: string | null;
+    /** Months paid early for this product. Null follows the producer's contract. */
+    readonly advanceMonths?: number | null;
   };
   readonly sellers: readonly SellerFact[];
   readonly plans: readonly CommissionPlan[];
@@ -281,7 +289,8 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
 
   for (const seller of input.sellers) {
     const plan = input.plans.find((candidate) => candidate.code === seller.planCode);
-    const contract = activeContract(input.contracts, seller.partyId, policy.saleDate);
+    const soldOn = seller.sellerSince ?? policy.saleDate;
+    const contract = activeContract(input.contracts, seller.partyId, soldOn);
     const isAdvanceEvent = event.kind === 'ISSUED' && plan?.basis === 'COLLECTED';
     if (plan && EVENT_FOR_BASIS[plan.basis] !== event.kind && !isAdvanceEvent) continue;
 
@@ -290,7 +299,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
     const basisText =
       event.kind === 'ENROLLMENT' ? dec(event.amount).toString() : formatMoney(event.amount);
     const shared = [
-      step(basisLabel, `Policy year ${year}, ${event.date}`, basisText),
+      step(basisLabel, `Policy year ${year}, ${formatDate(event.date)}`, basisText),
       step(
         'Share',
         `${dec(seller.premiumPct).toString()}% of the sale`,
@@ -361,10 +370,17 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
     }
 
     if (isAdvanceEvent) {
-      if (contract.advanceMonths === 0) continue;
+      // A product can shorten or stop paying early, but never gives it to someone whose contract has none.
+      const months =
+        contract.advanceMonths === 0 ? 0 : (policy.advanceMonths ?? contract.advanceMonths);
+      if (months === 0) continue;
       const monthly = percentOf(policy.monthlyPremium, seller.premiumPct);
-      const advancedPremium = monthly.times(contract.advanceMonths);
-      const amount = toCents(percentOf(advancedPremium, own.row.value));
+      const advancedPremium = monthly.times(months);
+      const full = toCents(percentOf(advancedPremium, own.row.value));
+      const room = seller.advanceRoom ?? null;
+      const amount = room && full.greaterThan(room.amount) ? dec(room.amount) : full;
+      // Reduced to nothing still leaves a line, so the producer sees why.
+      if (full.lessThanOrEqualTo(0)) continue;
       push({
         partyId: seller.partyId,
         kind: 'ADVANCE',
@@ -379,12 +395,15 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
             `${dec(seller.premiumPct).toString()}% share`,
             formatMoney(monthly),
           ),
+          step('Advance', `${months} months paid early`, formatMoney(advancedPremium)),
           step(
-            'Advance',
-            `${contract.advanceMonths} months paid early`,
-            formatMoney(advancedPremium),
+            'Rate',
+            `${plan.name}, ${contract.levelName ?? contract.level}, year 1`,
+            rateText(plan, own.row.value),
           ),
-          step('Rate', `${plan.name}, ${contract.level}, year 1`, rateText(plan, own.row.value)),
+          ...(room && amount.lessThan(full)
+            ? [step('Reduced', room.reason, formatMoney(amount.minus(full)))]
+            : []),
           step('Advance paid', 'Owed back until it is earned', formatMoney(amount)),
         ],
       });
@@ -405,7 +424,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
         ...shared,
         step(
           'Rate',
-          `${plan.name}, ${contract.level}, year ${year}`,
+          `${plan.name}, ${contract.levelName ?? contract.level}, year ${year}`,
           rateText(plan, own.row.value),
         ),
         step('Commission', 'Share times rate', formatMoney(ownAmount)),
@@ -413,8 +432,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
     });
 
     // Overrides: each upline earns the gap between its rate and the highest rate below it.
-    const hierarchyDate =
-      year === 1 || plan.renewalHierarchy === 'AT_ISSUE' ? policy.saleDate : event.date;
+    const hierarchyDate = year === 1 || plan.renewalHierarchy === 'AT_ISSUE' ? soldOn : event.date;
     let below = dec(own.row.value);
     for (const uplineId of uplineChain(
       input.links,
@@ -444,7 +462,7 @@ export const calculateEvent = (input: CommissionInput): CalculatedLine[] => {
           ...shared,
           step(
             'Override rate',
-            `${uplineContract.level} ${rateText(plan, upline.row.value)} less ${rateText(plan, below.toString())} below`,
+            `${uplineContract.levelName ?? uplineContract.level} ${rateText(plan, upline.row.value)} less ${rateText(plan, below.toString())} below`,
             rateText(plan, spread.toString()),
           ),
           step('Override', 'Share times override rate', formatMoney(amount)),

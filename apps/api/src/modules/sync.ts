@@ -2,8 +2,11 @@ import { addDays, formatDate, isWarningDay } from '@pmc/domain';
 import { conflict, notFound } from '../http/errors.js';
 import type { Ports, RegistryRecord } from '../ports/registry.js';
 import { checkOpenFilings } from './appointments.js';
+import { retryHeldFor } from './commissions.js';
 import { type Ctx, audit } from './context.js';
+import { finishEndings } from './ending.js';
 import { sendMessage } from './messages.js';
+import { catchMissed } from './just-in-time.js';
 import { loadParameters } from './parameters.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -163,6 +166,7 @@ export const syncProducer = async (
        WHERE l.party_id = $1 AND l.status = 'LAPSED'`,
       [partyId],
     );
+    if (changes.length > 0) await retryHeldFor(ctx, partyId);
     if (!stillLost) await closeWorkItem(ctx, 'LICENSE_LOST', partyId, 'Active again');
   }
   return {
@@ -281,6 +285,8 @@ export const runDaily = async (
   if (!claimed) return { ran: false, summary: 'Already done today.' };
   const synced = await syncMany(ctx, ports, null);
   const decided = await checkOpenFilings(ctx, ports);
+  await finishEndings(ctx, ports);
+  await catchMissed(ctx);
   const { license_warning_days: warningDays } = await loadParameters(ctx);
   let warned = 0;
   for (const item of await listExpiries(ctx)) {
