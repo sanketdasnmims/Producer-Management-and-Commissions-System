@@ -43,6 +43,39 @@ This is a working first version, not a finished product. The gaps that would sto
 | Audit (NFR-12)                 | Built  | The database refuses edits and deletes                                                                                                                                                                                                  |
 | Carrier separation (NFR-9)     | Built  | Enforced by the database and tested                                                                                                                                                                                                     |
 
+## Gap fix plan
+
+These requirements were added on 24 December 2026 (specification version 0.2) and checked against the code the same day. The phases are those of the gap fix plan.
+
+| ID     | Requirement                                                | Phase  | Status  | What is missing                                                                                                |
+| ------ | ---------------------------------------------------------- | ------ | ------- | -------------------------------------------------------------------------------------------------------------- |
+| LIC-8  | Sync licenses by NPN: one, bulk, daily                     | 1      | Not yet | Read once, at application                                                                                      |
+| LIC-9  | Old and new values in History, one task for a lost license | 1      | Partly  | Commission on new sales is held. Nothing is recorded and no task opens when the license itself is lost         |
+| LIC-10 | One view of upcoming expiries                              | 2      | Partly  | Producers see licenses within a fixed 90 days. No Operations view, and the warning days in Limits are not used |
+| APT-11 | File, renew and end, singly or in bulk, with filing states | 2      | Partly  | No bulk, renewal, draft or submitted state, and no resend                                                      |
+| APT-12 | Expected fee before submission                             | 2      | Not yet |                                                                                                                |
+| ONB-15 | A page per application; no activation with a step open     | 3      | Partly  | Activation is refused. The page, owner, next action and invitation are missing                                 |
+| ONB-16 | Documents per producer                                     | 3      | Not yet | An insurance certificate is read, then discarded                                                               |
+| ONB-17 | Restricted documents, with every view recorded             | 3      | Not yet |                                                                                                                |
+| TRN-8  | Continuing education hours                                 | 3      | Not yet |                                                                                                                |
+| PAY-14 | Statement with lines, PDF and CSV                          | 4      | Partly  | Totals only                                                                                                    |
+| POR-10 | Producers reach only their own records                     | 4      | Partly  | It holds wherever it was tried. Tests do not cover every route                                                 |
+| POR-11 | Own documents and contact details                          | 4      | Not yet | Bank details cannot be changed in the app either                                                               |
+| TXN-9  | Documented API with system credentials, and CSV            | 5      | Partly  | The API needs a person's sign-in. No CSV                                                                       |
+| TXN-10 | Fix or dismiss an unmatched event                          | 5      | Not yet | The event is kept, but its task cannot be closed                                                               |
+| TXN-11 | Report a repeated ID with different contents               | 5      | Partly  | Not paid, but not reported                                                                                     |
+| PAY-15 | Exports through an interface; write-offs in the ledger     | 5      | Partly  | A sample payment CSV only                                                                                      |
+| PAY-16 | Year-end totals per payee                                  | 5      | Not yet |                                                                                                                |
+| RAT-10 | Named scenarios over a past period                         | 6      | Partly  | A change set reruns past business for rates and uplines only                                                   |
+| RAT-11 | Comparison and forecast                                    | 6      | Partly  | Total and the five biggest differences                                                                         |
+| INC-7  | Bonus form with several levels and conditions              | 6      | Partly  | The server accepts them; the form offers one level                                                             |
+| REP-6  | Filters and CSV export                                     | 7      | Not yet |                                                                                                                |
+| REP-7  | Saved reports that tie to the ledger                       | 7      | Not yet |                                                                                                                |
+| UX-15  | Navigation at any width                                    | 7      | Partly  | Below about 860 pixels the menu scrolls without showing it                                                     |
+| UX-16  | Simulated data is labeled                                  | 1 to 5 | Partly  | A banner covers the whole demo. Single values are not labeled                                                  |
+| POR-12 | Portal configuration with drafts and preview               | Done   | Built   |                                                                                                                |
+| UX-17  | White background, color only where needed                  | Done   | Built   |                                                                                                                |
+
 ## Limits worth knowing
 
 - Lists show at most 200 to 500 rows and have no paging.
