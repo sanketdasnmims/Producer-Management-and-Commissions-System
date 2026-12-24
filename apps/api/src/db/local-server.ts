@@ -1,8 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
+import { startOnWindows, stopOnWindows } from './windows-server.js';
+
+const onWindows = process.platform === 'win32';
 
 export interface LocalServer {
   readonly url: string;
@@ -32,8 +36,19 @@ const isOurs = async (url: string, directory: string): Promise<boolean> => {
 
 /** The first line of postmaster.pid is the server's process. Its write-ahead log makes this safe. */
 const stopReused = async (directory: string): Promise<void> => {
+  if (onWindows) return stopOnWindows(directory);
   const pid = Number(readFileSync(resolve(directory, 'postmaster.pid'), 'utf8').split('\n')[0]);
   if (pid > 0) process.kill(pid, 'SIGINT');
+};
+
+const createDatabase = async (url: string): Promise<void> => {
+  const client = new pg.Client({ connectionString: url.replace(/pmc$/, 'postgres') });
+  await client.connect();
+  try {
+    await client.query('CREATE DATABASE pmc');
+  } finally {
+    await client.end();
+  }
 };
 
 /**
@@ -54,6 +69,10 @@ export const startLocalServer = async (options: {
     );
   }
   const problems: string[] = [];
+  const note = (message: unknown): void => {
+    const text = String(message).trim();
+    if (/FATAL|PANIC|could not|cannot|not permitted/i.test(text)) problems.push(text);
+  };
   const server = new EmbeddedPostgres({
     databaseDir: directory,
     port: options.port,
@@ -64,19 +83,25 @@ export const startLocalServer = async (options: {
     initdbFlags: ['--encoding=UTF8', '--locale=C'],
     postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
     createPostgresUser: process.getuid?.() === 0,
-    onLog: () => undefined,
-    onError: (message) => {
-      if (/FATAL|PANIC|could not|cannot/i.test(String(message)))
-        problems.push(String(message).trim());
-    },
+    onLog: (message) => note(message),
+    onError: (message) => note(message),
   });
   const isNew = !existsSync(resolve(directory, 'PG_VERSION'));
   try {
     if (isNew) await server.initialise();
-    await server.start();
-    if (isNew) await server.createDatabase('pmc');
+    if (onWindows) await startOnWindows(directory, options.port);
+    else await server.start();
+    if (isNew) await createDatabase(url);
   } catch (error) {
+    if (error instanceof Error) problems.push(error.message);
     throw new Error(`PostgreSQL could not start. ${problems.join(' ')}`.trim(), { cause: error });
   }
-  return { url, stop: () => server.stop() };
+  if (!onWindows) return { url, stop: () => server.stop() };
+  return {
+    url,
+    stop: async () => {
+      await stopOnWindows(directory);
+      if (!options.keep) await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    },
+  };
 };
