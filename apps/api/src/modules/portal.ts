@@ -121,6 +121,9 @@ export const portalSchema = z.object({
           help: z.string().trim().max(300),
           input: z.enum(['TEXT', 'YES_NO', 'DATE']).nullable(),
           visible: z.boolean(),
+          /** Asked only for these lines, and only of people or agencies. Locked steps ignore both. */
+          lines: z.array(z.enum(['PC', 'LIFE', 'ANNUITY', 'GROUP'])).default([]),
+          who: z.enum(['EVERYONE', 'PERSON', 'BUSINESS']).default('EVERYONE'),
         }),
       )
       .max(30)
@@ -154,6 +157,8 @@ const step = (
   help,
   input: null,
   visible: true,
+  lines: [],
+  who: 'EVERYONE',
 });
 
 export const defaultPortal = (carrier: string): PortalSettings => ({
@@ -264,10 +269,24 @@ const EVERYONE: Pick<
   'states' | 'lines' | 'followUp' | 'agencyText' | 'who'
 > = { states: [], lines: [], followUp: true, agencyText: '', who: 'EVERYONE' };
 
+const ANYONE = { lines: [], who: 'EVERYONE' } as const;
+/** The steps this applicant has. Steps nobody can be cleared without are always there. */
+export const stepsFor = (
+  settings: PortalSettings,
+  wanted: { readonly lines: readonly string[]; readonly kind: 'PERSON' | 'BUSINESS' },
+): PortalSettings['onboarding']['steps'] =>
+  settings.onboarding.steps.filter(
+    (item) =>
+      item.visible &&
+      (LOCKED_STEPS.has(item.key) ||
+        ((item.who === 'EVERYONE' || item.who === wanted.kind) &&
+          (item.lines.length === 0 || item.lines.some((line) => wanted.lines.includes(line))))),
+  );
+
 type Steps = PortalSettings['onboarding']['steps'];
 /** A step that is new since the settings were saved goes right after the one it follows by default. */
 const withMissingSteps = (saved: Steps): Steps => {
-  const steps = [...saved];
+  const steps = saved.map((item) => ({ ...ANYONE, ...item }));
   const defaults = defaultPortal('').onboarding.steps;
   defaults.forEach((item, index) => {
     if (steps.some(({ key }) => key === item.key)) return;

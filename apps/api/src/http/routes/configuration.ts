@@ -20,6 +20,18 @@ import {
 import { type Ctx, seesSensitive } from '../../modules/context.js';
 import { listPrograms } from '../../modules/incentives.js';
 import { PARAMETERS, loadParameters } from '../../modules/parameters.js';
+import { CONDITIONS, TEMPLATES, TRIGGERS, workflowSchema } from '../../modules/workflow-rules.js';
+import {
+  createWorkflow,
+  deleteWorkflow,
+  finishStep,
+  listRunsOf,
+  listWorkflows,
+  publishWorkflow,
+  saveWorkflowDraft,
+  switchWorkflow,
+  testWorkflow,
+} from '../../modules/workflows.js';
 import { tryPlan } from '../../modules/what-if.js';
 import { loadPlans, loadRates } from '../../modules/terms.js';
 import { forbidden } from '../errors.js';
@@ -44,6 +56,9 @@ const readConfiguration = async (ctx: Ctx) => {
     ),
     entities: await ctx.tx.query('SELECT id, code, name, naic FROM legal_entity ORDER BY name'),
     programs: await listPrograms(ctx),
+    holdRules: await ctx.tx.query(
+      `SELECT code, kind, value::float AS value, states, levels, reason, is_on AS "isOn" FROM hold_rule ORDER BY code`,
+    ),
     stateRules: await ctx.tx.query(
       `SELECT state, appointment_rule AS "appointmentRule", filing_days AS "filingDays",
               appointment_fee::text AS "appointmentFee", renewal_fee::text AS "renewalFee",
@@ -123,7 +138,7 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
   route('POST', '/api/change-sets/:id/release', {
     for: 'OPERATIONS',
     params: byId,
-    handle: (ctx, { params }) => releaseChangeSet(ctx, params.id),
+    handle: (ctx, { params }) => releaseChangeSet(ctx, services.ports, params.id),
   });
   route('POST', '/api/change-sets/:id/undo', {
     for: 'OPERATIONS',
@@ -159,6 +174,62 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
     after: (minimumConfidence, body) =>
       readRateSchedule(body, services.today(), { model: services.model, minimumConfidence }),
+  });
+  route('GET', '/api/workflows', {
+    for: 'OPERATIONS',
+    handle: async (ctx) => ({
+      workflows: await listWorkflows(ctx),
+      templates: TEMPLATES,
+      triggers: TRIGGERS,
+      conditions: CONDITIONS,
+      people: await ctx.tx.query(
+        "SELECT id, name FROM app_user WHERE role = 'OPERATIONS' ORDER BY name",
+      ),
+    }),
+  });
+  route('POST', '/api/workflows', {
+    for: 'OPERATIONS',
+    body: z.object({ template: z.number().int().min(0).nullable().default(null) }),
+    handle: async (ctx, { body }) => ({ id: await createWorkflow(ctx, body.template) }),
+  });
+  route('PUT', '/api/workflows/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: workflowSchema,
+    handle: (ctx, { params, body }) => saveWorkflowDraft(ctx, params.id, body),
+  });
+  route('POST', '/api/workflows/:id/test', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ partyId: z.uuid() }),
+    handle: (ctx, { params, body }) => testWorkflow(ctx, params.id, body.partyId),
+  });
+  route('POST', '/api/workflows/:id/live', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => publishWorkflow(ctx, params.id),
+  });
+  route('POST', '/api/workflows/:id/switch', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ on: z.boolean() }),
+    handle: (ctx, { params, body }) => switchWorkflow(ctx, params.id, body.on),
+  });
+  route('DELETE', '/api/workflows/:id', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => deleteWorkflow(ctx, params.id),
+  });
+  route('POST', '/api/workflow-steps/:id/finish', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ note: z.string().trim().max(500).default('') }),
+    handle: (ctx, { params, body }) => finishStep(ctx, services.ports, params.id, body.note),
+  });
+  route('GET', '/api/producers/:id/workflows', {
+    for: 'OPERATIONS',
+    params: byId,
+    handle: (ctx, { params }) => listRunsOf(ctx, params.id),
   });
   route('GET', '/api/audit', {
     for: 'OPERATIONS',

@@ -57,6 +57,8 @@ describe('configuring the portal', () => {
         help: '',
         input: 'TEXT',
         visible: true,
+        lines: [],
+        who: 'EVERYONE',
       });
     });
     await operations.post('/api/portal/publish');

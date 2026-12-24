@@ -45,7 +45,7 @@ import { DebtDrawer } from './balances.js';
 import { DocumentTable } from './credentials.js';
 import { type Filing, FilingTable } from './filings.js';
 import { LineTable, Notes, Sim, changedValues } from './parts.js';
-import { type Opened, ProducerDrawer } from './producer-drawers.js';
+import { type Opened, ProducerDrawer, TAX_NAMES } from './producer-drawers.js';
 import { StatusTag } from './producers.js';
 
 interface TabProps {
@@ -249,6 +249,7 @@ const Profile = ({ producer, open }: TabProps) => {
               ['Bank account', producer.bankLast4 ? `Ending ${producer.bankLast4}` : 'Not on file'],
               ['Changed on', showDate(producer.bankChangedOn)],
               ['Advances owed', <Money key="owed" value={producer.owed} />],
+              ['Tax', TAX_NAMES[producer.taxTreatment]],
             ]}
           />
           {producer.payHold ? (
@@ -277,6 +278,9 @@ const Profile = ({ producer, open }: TabProps) => {
           <div className="row">
             <button type="button" className="button" onClick={() => open({ kind: 'bank' })}>
               Change bank
+            </button>
+            <button type="button" className="button" onClick={() => open({ kind: 'tax' })}>
+              Change tax treatment
             </button>
             {producer.payHold ? null : (
               <button type="button" className="button" onClick={() => open({ kind: 'hold' })}>
@@ -913,6 +917,7 @@ interface Message {
   readonly subject: string;
   readonly body: string;
   readonly simulated: boolean;
+  readonly status: 'SENT' | 'WAITING';
   readonly sentBy: string;
   readonly sentAt: string;
 }
@@ -944,6 +949,7 @@ const Messages = ({ producer, open }: TabProps) => (
                 <span className="quiet small">
                   {message.sentBy} to {message.recipient}, {showDate(message.sentAt)}
                 </span>
+                {message.status === 'WAITING' ? <Tag tone="wait">Waiting to be sent</Tag> : null}
                 {message.simulated ? <Sim /> : null}
               </li>
             ))}
@@ -954,8 +960,72 @@ const Messages = ({ producer, open }: TabProps) => (
   </Section>
 );
 
+interface WorkflowRun {
+  readonly id: string;
+  readonly name: string;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly steps: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly status: 'WAITING' | 'OPEN' | 'DONE' | 'SKIPPED';
+    readonly owner: string | null;
+    readonly dueOn: string | null;
+    readonly note: string;
+    readonly doneBy: string | null;
+  }[];
+}
+const STEP_SHOWN = {
+  WAITING: ['Waits its turn', 'plain'],
+  OPEN: ['Open', 'wait'],
+  DONE: ['Done', 'good'],
+  SKIPPED: ['Not needed', 'plain'],
+} as const;
+
+/** FIX-14: the carrier's own steps for this producer, with who has each and when it is due. */
+const WorkflowRuns = ({ id }: { readonly id: string }) => (
+  <Load<WorkflowRun[]> path={`/producers/${id}/workflows`}>
+    {(runs) =>
+      runs.length === 0 ? null : (
+        <Section title="Workflows" icon="tasks">
+          {runs.map((run) => (
+            <details key={run.id} open={run.finishedAt === null}>
+              <summary>
+                <strong>{run.name}</strong>{' '}
+                <span className="quiet small">
+                  {run.finishedAt
+                    ? `finished ${showDate(run.finishedAt)}`
+                    : `started ${showDate(run.startedAt)}`}
+                </span>
+              </summary>
+              <ul className="rows">
+                {run.steps.map((step) => (
+                  <li key={step.id}>
+                    <div className="grow">
+                      {step.label}
+                      <p className="quiet small">
+                        {step.status === 'OPEN'
+                          ? `${step.owner ?? 'No one yet'}, due ${showDate(step.dueOn)}`
+                          : step.status === 'DONE'
+                            ? `${step.doneBy ?? ''}${step.note ? `: ${step.note}` : ''}`
+                            : step.note}
+                      </p>
+                    </div>
+                    <Tag tone={STEP_SHOWN[step.status][1]}>{STEP_SHOWN[step.status][0]}</Tag>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </Section>
+      )
+    }
+  </Load>
+);
+
 const Talk = (props: TabProps) => (
   <>
+    <WorkflowRuns id={props.producer.id} />
     <div className="even">
       <Section title="Notes" icon="note" about="Only colleagues see these.">
         <Notes type="party" id={props.producer.id} />

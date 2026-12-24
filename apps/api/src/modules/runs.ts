@@ -13,6 +13,7 @@ import { conflict, forbidden, notFound } from '../http/errors.js';
 import type { ExportFile, Ports } from '../ports/registry.js';
 import { insertLine, type PlannedRecovery, listAdvances, planRecovery } from './commissions.js';
 import { type Ctx, audit } from './context.js';
+import { openWorkflows } from './workflows.js';
 import { loadParameters } from './parameters.js';
 import { recordParts, splitHolds } from './payees.js';
 
@@ -60,6 +61,8 @@ export interface PaymentRow {
   readonly openingBalance: string;
   readonly activity: string;
   readonly paid: string;
+  /** The part of the pay that goes to the tax authority and not to the bank account. */
+  readonly withheld: string;
   readonly closingBalance: string;
   readonly holdReason: string | null;
   readonly unusual: string | null;
@@ -76,7 +79,7 @@ export const listPayments = (
   ctx.tx.query<PaymentRow>(
     `SELECT p.id, p.run_id AS "runId", p.party_id AS "partyId", y.name AS "partyName",
             r.period_end AS "periodEnd", r.status, p.opening_balance::text AS "openingBalance",
-            p.activity::text, p.paid::text, p.closing_balance::text AS "closingBalance",
+            p.activity::text, p.paid::text, p.withheld::text, p.closing_balance::text AS "closingBalance",
             p.hold_reason AS "holdReason", p.unusual,
             coalesce((SELECT jsonb_object_agg(kind, total) FROM
               (SELECT kind, sum(amount) AS total FROM commission_line l
@@ -123,6 +126,7 @@ interface PayParty {
   bank_last4: string | null;
   opening: string;
   typical: string | null;
+  withhold: boolean;
 }
 
 /** ADV-4: takes what is owed on ended policies from other pay, oldest advance first. */
@@ -172,6 +176,25 @@ const recoverAdvances = async (
   return money(available);
 };
 
+/** FIX-14: the carrier's own reasons to hold this payment. */
+const ownHolds = async (ctx: Ctx, partyId: string, wouldPay: string): Promise<string[]> =>
+  (
+    await ctx.tx.query<{ reason: string }>(
+      `SELECT h.reason FROM hold_rule h JOIN party p ON p.id = $1
+       WHERE h.is_on AND (cardinality(h.levels) = 0 OR EXISTS
+           (SELECT 1 FROM contract c WHERE c.party_id = p.id AND c.effective_to IS NULL AND c.level = ANY(h.levels)))
+         AND CASE h.kind
+           WHEN 'AMOUNT_OVER' THEN $2::numeric > h.value
+           WHEN 'NEW_PRODUCER' THEN EXISTS (SELECT 1 FROM onboarding_case c WHERE c.party_id = p.id
+             AND c.status = 'APPROVED' AND c.decided_at::date + h.value::int > $3::date)
+           WHEN 'NO_W9' THEN NOT EXISTS (SELECT 1 FROM document d WHERE d.party_id = p.id AND d.kind = 'W9' AND d.status = 'ACCEPTED')
+           WHEN 'OWES_OVER' THEN (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account a WHERE a.party_id = p.id) > h.value
+           WHEN 'HOME_STATE' THEN p.home_state = ANY(h.states)
+         END ORDER BY h.code`,
+      [partyId, wouldPay, ctx.today],
+    )
+  ).map((row) => row.reason);
+
 /** PAY-2: collects, nets and checks everything for a period. Nothing is paid here. */
 export const prepareRun = async (
   ctx: Ctx,
@@ -205,7 +228,9 @@ export const prepareRun = async (
     `SELECT p.id, p.name, p.bank_last4, p.bank_changed_on, p.pay_hold_reason,
             (SELECT result FROM credential_check c WHERE c.party_id = p.id AND kind = 'SANCTIONS') AS sanctions,
             coalesce(last.closing_balance, 0)::text AS opening,
-            (SELECT avg(paid)::numeric(14,2)::text FROM payment h WHERE h.party_id = p.id AND h.paid > 0) AS typical
+            (SELECT avg(paid)::numeric(14,2)::text FROM payment h WHERE h.party_id = p.id AND h.paid > 0) AS typical,
+            p.tax_treatment = 'WITHHELD' OR (p.tax_treatment = 'REPORTED' AND NOT EXISTS
+              (SELECT 1 FROM document d WHERE d.party_id = p.id AND d.kind = 'W9' AND d.status = 'ACCEPTED')) AS withhold
      FROM party p LEFT JOIN LATERAL
        (SELECT closing_balance FROM payment h JOIN commission_run r ON r.id = h.run_id
         WHERE h.party_id = p.id ORDER BY r.period_end DESC LIMIT 1) last ON true
@@ -232,6 +257,10 @@ export const prepareRun = async (
       holds.push(`Bank details changed on ${formatDate(party.bank_changed_on)}.`);
     }
     holds.push(...(await splitHolds(ctx, party.id)));
+    const wouldPay = dec(party.opening).plus(activity);
+    holds.push(...(await ownHolds(ctx, party.id, money(wouldPay))));
+    for (const name of await openWorkflows(ctx, party.id, 'PAY'))
+      holds.push(`${name} is not finished.`);
     const outcome = settle({
       openingBalance: party.opening,
       activity: [activity],
@@ -247,9 +276,13 @@ export const prepareRun = async (
           : outcome.paid.greaterThan(typical.times(parameters.unusual_payment_factor))
             ? `${outcome.paid.dividedBy(typical).toDecimalPlaces(1).toString()} times the usual ${formatMoney(typical)}`
             : null;
+    const withheld =
+      party.withhold && outcome.paid.greaterThan(0)
+        ? money(outcome.paid.times(parameters.withholding_pct).dividedBy(100))
+        : '0.00';
     const [payment] = await tx.query<{ id: string }>(
       `INSERT INTO payment (run_id, party_id, opening_balance, activity, paid, closing_balance,
-                            hold_reason, unusual) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+                            hold_reason, unusual, withheld) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [
         run.id,
         party.id,
@@ -259,12 +292,13 @@ export const prepareRun = async (
         money(outcome.closingBalance),
         outcome.holdReason,
         unusual,
+        withheld,
       ],
     );
     if (payment)
       await recordParts(
         ctx,
-        { id: payment.id, partyId: party.id, paid: money(outcome.paid) },
+        { id: payment.id, partyId: party.id, paid: money(outcome.paid.minus(withheld)) },
         run.id,
       );
   }
@@ -330,12 +364,14 @@ export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
     advanced: string;
     recovered: string;
     paid: string;
+    withheld: string;
     payable: string;
   }>(
     `SELECT coalesce(sum(amount) FILTER (WHERE kind NOT IN ('ADVANCE', 'RECOVERY')), 0)::text AS expense,
             coalesce(sum(amount) FILTER (WHERE kind = 'ADVANCE'), 0)::text AS advanced,
             coalesce(-sum(amount) FILTER (WHERE kind = 'RECOVERY'), 0)::text AS recovered,
             (SELECT coalesce(sum(paid), 0)::text FROM payment WHERE run_id = $1) AS paid,
+            (SELECT coalesce(sum(withheld), 0)::text FROM payment WHERE run_id = $1) AS withheld,
             (SELECT coalesce(sum(closing_balance - opening_balance), 0)::text FROM payment WHERE run_id = $1) AS payable
      FROM commission_line WHERE run_id = $1`,
     [id],
@@ -345,7 +381,8 @@ export const payRun = async (ctx: Ctx, id: string): Promise<void> => {
     ['Commission expense', totals.expense],
     ['Agent advances receivable', money(dec(totals.advanced).minus(totals.recovered))],
     ['Commissions payable', money(dec(totals.payable).negated())],
-    ['Cash clearing', money(dec(totals.paid).negated())],
+    ['Tax withheld payable', money(dec(totals.withheld).negated())],
+    ['Cash clearing', money(dec(totals.paid).minus(totals.withheld).negated())],
   ];
   if (!sum(entries.map(([, amount]) => amount)).isZero()) {
     throw conflict('The entries for this run do not balance, so nothing was paid.');
@@ -453,7 +490,7 @@ export const paymentFile = async (ctx: Ctx, ports: Ports, id: string): Promise<E
   if (run.status !== 'PAID') throw conflict('Release the run first.');
   const rows = await ctx.tx.query<{ payee: string; last4: string; amount: string }>(
     `SELECT coalesce(m.holder, p.name) AS payee, coalesce(m.account_last4, p.bank_last4, '') AS last4,
-            coalesce(t.amount, y.paid)::text AS amount FROM payment y
+            coalesce(t.amount, y.paid - y.withheld)::text AS amount FROM payment y
      JOIN party p ON p.id = y.party_id LEFT JOIN payment_part t ON t.payment_id = y.id
      LEFT JOIN payment_method m ON m.id = t.method_id
      WHERE y.run_id = $1 AND y.paid > 0 ORDER BY p.name, amount DESC`,

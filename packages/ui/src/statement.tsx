@@ -52,6 +52,18 @@ export const StatementDrawer = ({
                     <Money value={payment.paid} />
                   </strong>,
                 ],
+                ...(Number(payment.withheld) === 0
+                  ? []
+                  : [
+                      ['Tax withheld', <Money key="w" value={payment.withheld} />] as const,
+                      [
+                        'Sent to the account',
+                        <Money
+                          key="s"
+                          value={(Number(payment.paid) - Number(payment.withheld)).toFixed(2)}
+                        />,
+                      ] as const,
+                    ]),
                 ['Carried forward', <Money key="c" value={payment.closingBalance} />],
               ]}
             />

@@ -201,6 +201,7 @@ erDiagram
     timestamptz submitted_at
     timestamptz decided_at
     uuid entity_id
+    boolean unsure
   }
   contract {
     uuid id PK
@@ -252,6 +253,7 @@ erDiagram
     text provider
     numeric hours
     date completed_on
+    text source
   }
   hierarchy_link {
     uuid id PK
@@ -359,6 +361,7 @@ erDiagram
     text mailing_address
     bytea tax_id
     text tax_id_last4
+    text tax_treatment
   }
   payment_method {
     uuid id PK
@@ -710,6 +713,7 @@ Payment runs, statements and ledger entries.
 | Table            | What it holds                                                                  |
 | ---------------- | ------------------------------------------------------------------------------ |
 | `commission_run` | One payment run. The person who approves it cannot be the one who prepared it. |
+| `hold_rule`      |                                                                                |
 | `journal_entry`  | The balanced ledger entries for a paid run.                                    |
 | `pay_split`      |                                                                                |
 | `payment`        | What one producer is paid in a run, and any balance carried forward.           |
@@ -726,6 +730,16 @@ erDiagram
     uuid approved_by
     date paid_on
     timestamptz created_at
+  }
+  hold_rule {
+    uuid id PK
+    text code
+    text kind
+    numeric value
+    text_list states
+    text_list levels
+    text reason
+    boolean is_on
   }
   journal_entry {
     uuid id PK
@@ -754,6 +768,7 @@ erDiagram
     numeric closing_balance
     text hold_reason
     text unusual
+    numeric withheld
   }
   payment_part {
     uuid id PK
@@ -776,7 +791,11 @@ Questions and tasks.
 | `dispute_message` | The conversation: producer, assistant and operations.                |
 | `message`         | Every email to a producer, with whether it was only simulated.       |
 | `note`            | A note between colleagues on a producer, policy or application.      |
+| `outside_service` |                                                                      |
 | `work_item`       | The in-basket. One open item per problem.                            |
+| `workflow`        |                                                                      |
+| `workflow_run`    |                                                                      |
+| `workflow_task`   |                                                                      |
 
 ```mermaid
 erDiagram
@@ -811,6 +830,8 @@ erDiagram
     boolean simulated
     text sent_by
     timestamptz sent_at
+    text status
+    integer tries
   }
   note {
     uuid id PK
@@ -819,6 +840,13 @@ erDiagram
     text body
     text author
     timestamptz at
+  }
+  outside_service {
+    text key PK
+    timestamptz last_success_at
+    timestamptz last_failure_at
+    text last_problem
+    integer failures_in_a_row
   }
   work_item {
     uuid id PK
@@ -835,7 +863,39 @@ erDiagram
     text outcome
     timestamptz created_at
   }
+  workflow {
+    uuid id PK
+    jsonb draft
+    text draft_by
+    timestamptz tested_at
+    jsonb live
+    integer version
+    boolean is_on
+    timestamptz created_at
+  }
+  workflow_run {
+    uuid id PK
+    uuid workflow_id
+    uuid party_id
+    jsonb definition
+    integer version
+    timestamptz started_at
+    timestamptz finished_at
+  }
+  workflow_task {
+    uuid id PK
+    uuid run_id
+    text step_key
+    integer position
+    text status
+    date due_on
+    text note
+    text done_by
+    timestamptz done_at
+  }
   dispute ||--o{ dispute_message : "dispute_id"
+  workflow ||--o{ workflow_run : "workflow_id"
+  workflow_run ||--o{ workflow_task : "run_id"
 ```
 
 ## Configuration: `config`

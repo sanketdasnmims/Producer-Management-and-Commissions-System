@@ -1,9 +1,10 @@
-import { addDays, formatDate, formatMoney } from '@pmc/domain';
+import { addDays, dec, formatDate, formatMoney, money } from '@pmc/domain';
 import { PDFDocument, type PDFFont, StandardFonts, rgb } from 'pdf-lib';
 import { toCsv } from '../csv.js';
 import { notFound } from '../http/errors.js';
 import { type LineDetail, listLines } from './commissions.js';
 import { type Ctx, isOperations } from './context.js';
+import { loadParameters } from './parameters.js';
 import { type PaymentRow, listPayments } from './runs.js';
 
 export interface Statement {
@@ -81,6 +82,12 @@ export const statementCsv = (statement: Statement): { name: string; body: string
         })),
         row('Total activity', payment.activity),
         row('Net pay', payment.paid),
+        ...(dec(payment.withheld).isZero()
+          ? []
+          : [
+              row('Tax withheld', payment.withheld),
+              row('Sent to your account', money(dec(payment.paid).minus(payment.withheld))),
+            ]),
         row('Carried forward', payment.closingBalance),
       ],
     ),
@@ -160,6 +167,12 @@ export const statementPdf = async (
     ...totals.map((item): [string, string] => [KIND_NAMES[item.kind] ?? item.kind, item.amount]),
     ['Total activity', payment.activity],
     ['Net pay', payment.paid],
+    ...(dec(payment.withheld).isZero()
+      ? []
+      : ([
+          ['Tax withheld', payment.withheld],
+          ['Sent to your account', money(dec(payment.paid).minus(payment.withheld))],
+        ] as [string, string][])),
     ['Carried forward', payment.closingBalance],
   ];
   for (const [label, amount] of summary) {
@@ -207,21 +220,28 @@ export interface YearEnd {
   readonly payments: number;
   readonly paid: string;
   readonly taxForm: string;
+  readonly withheld: string;
+  readonly treatment: 'REPORTED' | 'NOT_REPORTED' | 'WITHHELD';
+  /** At or over the carrier's own limit, and not set to be left out. */
+  readonly report: boolean;
 }
 
 /** PAY-16: cash paid in a calendar year. It decides nothing about tax. */
-export const yearEndTotals = (ctx: Ctx, year: number): Promise<YearEnd[]> =>
-  ctx.tx.query<YearEnd>(
+export const yearEndTotals = async (ctx: Ctx, year: number): Promise<YearEnd[]> => {
+  const { tax_report_from: from } = await loadParameters(ctx);
+  return ctx.tx.query<YearEnd>(
     `SELECT p.id AS "partyId", p.name, p.npn, count(*) FILTER (WHERE y.paid > 0)::int AS payments,
-            sum(y.paid)::text AS paid,
+            sum(y.paid)::text AS paid, sum(y.withheld)::text AS withheld, p.tax_treatment AS treatment,
+            p.tax_treatment <> 'NOT_REPORTED' AND sum(y.paid) >= $3 AS report,
             coalesce((SELECT CASE d.status WHEN 'ACCEPTED' THEN 'On file' ELSE 'Waiting for review' END FROM document d
               WHERE d.party_id = p.id AND d.kind = 'W9' AND d.status IN ('ACCEPTED', 'WAITING')
               ORDER BY d.status, d.uploaded_at DESC LIMIT 1), 'Missing') AS "taxForm"
      FROM payment y JOIN commission_run r ON r.id = y.run_id JOIN party p ON p.id = y.party_id
      WHERE r.status = 'PAID' AND r.paid_on BETWEEN $1 AND $2
      GROUP BY p.id, p.name, p.npn HAVING sum(y.paid) > 0 ORDER BY sum(y.paid) DESC`,
-    [`${year}-01-01`, addDays(`${year + 1}-01-01`, -1)],
+    [`${year}-01-01`, addDays(`${year + 1}-01-01`, -1), from],
   );
+};
 
 /** For the tax adviser. The product reports cash and leaves every answer to them. */
 export const TAX_QUESTIONS: readonly string[] = [

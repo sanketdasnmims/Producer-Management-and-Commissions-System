@@ -12,11 +12,12 @@ import { type Cover, recordCover } from './insurance.js';
 import { levelNames } from './levels.js';
 import { sendMessage } from './messages.js';
 import { loadParameters } from './parameters.js';
-import { checkAnswer, disclosuresFor, livePortal } from './portal.js';
+import { checkAnswer, disclosuresFor, stepsFor, livePortal } from './portal.js';
 import { syncTraining } from './training-providers.js';
 import { type Bank, type Contact, changeBank, updateContact } from './people.js';
 import { setContract } from './producers.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
+import { openWorkflows, startWorkflows } from './workflows.js';
 
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 
@@ -298,7 +299,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     (kind) => checks.get(kind)?.result === 'CLEAR',
   );
   const insurance = checks.get('INSURANCE');
-  const { onboarding } = await livePortal(ctx);
+  const portal = await livePortal(ctx);
   const disclosed = new Set(
     (
       await tx.query<{ question_key: string }>(
@@ -307,7 +308,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
       )
     ).map((item) => item.question_key),
   );
-  const undisclosed = disclosuresFor(await livePortal(ctx), {
+  const undisclosed = disclosuresFor(portal, {
     states: row.requested_states,
     lines: row.requested_lines,
     kind: row.kind,
@@ -439,8 +440,7 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
   );
   const sentBack = new Map(row.corrections.map(({ step, note }) => [step, note]));
   // The carrier chooses the order, the words and any extra questions (ONB-4).
-  return onboarding.steps
-    .filter((item) => item.visible)
+  return stepsFor(portal, { lines: row.requested_lines, kind: row.kind })
     .flatMap((item): OnboardingStep[] => {
       const shared = { label: item.label, help: item.help, input: item.input, optional: false };
       if (item.kind === 'QUESTION') {
@@ -1038,38 +1038,7 @@ export const answerStep = async (
     case 'consent': {
       if (row.consent_at) break;
       await tx.query('UPDATE onboarding_case SET consent_at = now() WHERE id = $1', [row.id]);
-      const results = await ports.screening.order({ npn: row.npn, name: row.name });
-      for (const [kind, check] of [
-        ['BACKGROUND', results.background],
-        ['SANCTIONS', results.sanctions],
-      ] as const) {
-        await tx.query(
-          `INSERT INTO credential_check (party_id, kind, result, detail, findings) VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET updated_at = now(),
-             findings = credential_check.findings || EXCLUDED.findings,
-             -- A clear result never wipes out a finding a person has not decided.
-             result = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
-                           THEN credential_check.result ELSE EXCLUDED.result END,
-             detail = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
-                           THEN credential_check.detail || ' ' || EXCLUDED.detail ELSE EXCLUDED.detail END`,
-          [
-            row.party_id,
-            kind,
-            check.result,
-            check.detail,
-            JSON.stringify('findings' in check ? (check.findings ?? []) : []),
-          ],
-        );
-        if (check.result === 'REVIEW') {
-          await openWorkItem(ctx, {
-            type: 'COMPLIANCE_REVIEW',
-            title: `${kind === 'BACKGROUND' ? 'Background finding' : 'Sanctions match'}: ${row.name}`,
-            detail: check.detail,
-            subject: ['party', row.party_id],
-            blocksProducer: true,
-          });
-        }
-      }
+      await screen(ctx, ports, { id: row.party_id, npn: row.npn, name: row.name });
       break;
     }
     case 'insurance':
@@ -1170,13 +1139,17 @@ export const lookUpBusiness = async (ctx: Ctx, ports: Ports, token: string, taxI
   const row = await byToken(ctx, token);
   if (row.status !== 'IN_PROGRESS' || row.kind !== 'BUSINESS')
     throw conflict('Only an agency can look up its tax ID.');
-  const found = await ports.businesses.find(taxId).catch(() => null);
+  let down = false;
+  const found = await ports.businesses.find(taxId).catch(() => {
+    down = true;
+    return null;
+  });
   await audit(ctx, {
     action: 'TAX_ID_LOOKUP',
     subject: ['party', row.party_id],
-    summary: `Tax ID ending ${taxId.slice(-4)}: ${found ? 'found' : 'not found'}`,
+    summary: `Tax ID ending ${taxId.slice(-4)}: ${found ? 'found' : down ? 'the registry did not answer' : 'not found'}`,
   });
-  return { found, source: ports.businesses.source };
+  return { found, down, source: ports.businesses.source };
 };
 
 /** What the contract says, or what was sworn to. Changing it means signing again. */
@@ -1394,12 +1367,15 @@ export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Prom
   if (!row) return;
   const steps = await buildSteps(ctx, row);
   if (!steps.some((step) => step.who === 'PRODUCER' && step.state === 'TODO' && !step.optional)) {
-    await ctx.tx.query(
-      'UPDATE onboarding_case SET submitted_at = coalesce(submitted_at, now()) WHERE id = $1',
+    const first = await ctx.tx.query(
+      'UPDATE onboarding_case SET submitted_at = now() WHERE id = $1 AND submitted_at IS NULL RETURNING id',
       [row.id],
     );
+    if (first.length > 0) await startWorkflows(ctx, ports, 'APPLICATION', partyId);
   }
   if (steps.some((step) => step.state !== 'DONE' && !step.optional)) return;
+  // The carrier's own steps come first. Finishing the last one brings the application back here.
+  if ((await openWorkflows(ctx, partyId, 'APPROVAL')).length > 0) return;
   const reasons = await reasonsForPerson(ctx, row);
   if (reasons.length === 0) {
     await approveCase(ctx, ports, row.id);
@@ -1456,6 +1432,8 @@ export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<v
   if (open.length > 0) {
     throw conflict(`Not ready: ${open.map((step) => step.label.toLowerCase()).join(', ')}.`);
   }
+  const unfinished = await openWorkflows(ctx, row.party_id, 'APPROVAL');
+  if (unfinished.length > 0) throw conflict(`Finish these steps first: ${unfinished.join(', ')}.`);
   const automatic = ctx.via === 'SYSTEM' && ctx.actor.role === 'PRODUCER';
   const missing = await applyTerms(ctx, row);
   await tx.query(
@@ -1499,6 +1477,7 @@ export const approveCase = async (ctx: Ctx, ports: Ports, id: string): Promise<v
     subject: 'You are approved',
     body: outcome.map(({ state, text }) => `${state}: ${text}`).join(' '),
   });
+  await startWorkflows(ctx, ports, 'APPROVED', row.party_id);
 };
 
 /** FIX-07: puts the agreed level, upline and plans in place, and says what nobody has set. */
@@ -1656,6 +1635,102 @@ export const verifyTraining = async (ctx: Ctx, ports: Ports, partyId: string): P
   });
   await advanceCase(ctx, ports, partyId);
   await retryHeldFor(ctx, partyId);
+};
+
+/** Orders both checks. False when the service did not answer, and then nothing counts as clear. */
+const screen = async (
+  ctx: Ctx,
+  ports: Ports,
+  party: { readonly id: string; readonly npn: string; readonly name: string },
+): Promise<boolean> => {
+  const { tx } = ctx;
+  const results = await ports.screening
+    .order({ npn: party.npn, name: party.name })
+    .catch(() => null);
+  if (!results) {
+    // No answer is never a clear result. They wait, and we ask again.
+    for (const kind of ['BACKGROUND', 'SANCTIONS'])
+      await tx.query(
+        `INSERT INTO credential_check (party_id, kind, result, detail) VALUES ($1, $2, 'PENDING', 'The screening service did not answer. We ask again.')
+             ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET updated_at = now(),
+               result = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED') THEN credential_check.result ELSE 'PENDING' END,
+               detail = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED') THEN credential_check.detail ELSE EXCLUDED.detail END`,
+        [party.id, kind],
+      );
+    await openWorkItem(ctx, {
+      type: 'SYNC_FAILED',
+      title: `Background check not done: ${party.name}`,
+      detail: 'The screening service did not answer. We ask again every day, or check again now.',
+      subject: ['party', party.id],
+      blocksProducer: true,
+    });
+    return false;
+  }
+  for (const [kind, check] of [
+    ['BACKGROUND', results.background],
+    ['SANCTIONS', results.sanctions],
+  ] as const) {
+    await tx.query(
+      `INSERT INTO credential_check (party_id, kind, result, detail, findings) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (tenant_id, party_id, kind) DO UPDATE SET updated_at = now(),
+             findings = credential_check.findings || EXCLUDED.findings,
+             -- A clear result never wipes out a finding a person has not decided.
+             result = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
+                           THEN credential_check.result ELSE EXCLUDED.result END,
+             detail = CASE WHEN credential_check.result IN ('REVIEW', 'FAILED')
+                           THEN credential_check.detail || ' ' || EXCLUDED.detail ELSE EXCLUDED.detail END`,
+      [
+        party.id,
+        kind,
+        check.result,
+        check.detail,
+        JSON.stringify('findings' in check ? (check.findings ?? []) : []),
+      ],
+    );
+    if (check.result === 'REVIEW') {
+      await openWorkItem(ctx, {
+        type: 'COMPLIANCE_REVIEW',
+        title: `${kind === 'BACKGROUND' ? 'Background finding' : 'Sanctions match'}: ${party.name}`,
+        detail: check.detail,
+        subject: ['party', party.id],
+        blocksProducer: true,
+      });
+    }
+  }
+  return true;
+};
+
+/** Screens everyone whose check could not be done, or only one of them. */
+export const screenWaiting = async (
+  ctx: Ctx,
+  ports: Ports,
+  partyId: string | null = null,
+): Promise<{ readonly done: number; readonly waiting: number }> => {
+  const waiting = await ctx.tx.query<{ id: string; npn: string; name: string }>(
+    `SELECT DISTINCT p.id, p.npn, p.name FROM credential_check c JOIN party p ON p.id = c.party_id
+     WHERE c.kind IN ('BACKGROUND', 'SANCTIONS') AND c.result = 'PENDING' AND p.npn IS NOT NULL
+       AND ($1::uuid IS NULL OR p.id = $1) ORDER BY p.name LIMIT 200`,
+    [partyId],
+  );
+  let done = 0;
+  for (const party of waiting) {
+    if (!(await screen(ctx, ports, party))) continue;
+    done += 1;
+    await closeWorkItem(ctx, 'SYNC_FAILED', party.id, 'Checked');
+    await advanceCase(ctx, ports, party.id);
+    await retryHeldFor(ctx, party.id);
+  }
+  return { done, waiting: waiting.length - done };
+};
+
+/** FIX-33: every day the providers are asked about everyone, so nobody types a course. */
+export const lookUpAllTraining = async (ctx: Ctx, ports: Ports): Promise<number> => {
+  const parties = await ctx.tx.query<{ id: string }>(
+    "SELECT id FROM party WHERE status <> 'TERMINATED' AND npn IS NOT NULL ORDER BY name",
+  );
+  let added = 0;
+  for (const { id } of parties) added += await lookUpTraining(ctx, ports, id);
+  return added;
 };
 
 /** FIX-33: asks the provider again, and lets go whatever was waiting for the course. */

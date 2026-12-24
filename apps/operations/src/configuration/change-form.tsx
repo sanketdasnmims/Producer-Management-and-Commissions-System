@@ -31,6 +31,7 @@ const TITLES: Record<string, string> = {
   MOVE_PRODUCER: 'Move a producer',
   CREATE_INCENTIVE: 'New bonus program',
   SET_ENTITY: 'Insurance company',
+  SET_HOLD_RULE: 'Payment hold',
 };
 
 const text = (change: Change, key: string): string => {
@@ -54,6 +55,73 @@ const bandsText = (bands: unknown): string =>
         .map((band) => `${band.upTo ?? 'above'}: ${band.ratePct}%`)
         .join('\n')
     : '';
+
+export const HOLD_KINDS: Record<string, string> = {
+  AMOUNT_OVER: 'The payment is over an amount',
+  NEW_PRODUCER: 'The producer was approved recently',
+  NO_W9: 'There is no accepted W-9',
+  OWES_OVER: 'The producer owes more than an amount',
+  HOME_STATE: 'The producer lives in certain states',
+};
+
+const HoldFields = ({ change }: { readonly change: Change }) => {
+  const { levels } = useSession();
+  const [kind, setKind] = useState(text(change, 'kind') || 'AMOUNT_OVER');
+  const chosen = (change.levels as string[] | undefined) ?? [];
+  return (
+    <>
+      <Field label="Hold a payment when">
+        <select name="kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+          {options(HOLD_KINDS)}
+        </select>
+      </Field>
+      {['AMOUNT_OVER', 'OWES_OVER', 'NEW_PRODUCER'].includes(kind) ? (
+        <Field label={kind === 'NEW_PRODUCER' ? 'Days after approval' : 'Amount, dollars'}>
+          <input
+            name="value"
+            inputMode="decimal"
+            required
+            pattern="\d+(\.\d{1,2})?"
+            defaultValue={text(change, 'value')}
+          />
+        </Field>
+      ) : null}
+      {kind === 'HOME_STATE' ? (
+        <Field label="States" hint="Two letters each, such as OH, TX.">
+          <input name="states" required defaultValue={text(change, 'states')} />
+        </Field>
+      ) : null}
+      <Field label="Reason" hint="The producer reads this. Say what they can do.">
+        <textarea
+          name="reason"
+          rows={2}
+          required
+          minLength={5}
+          maxLength={200}
+          defaultValue={text(change, 'reason')}
+        />
+      </Field>
+      <fieldset className="stack tight">
+        <legend>Only for these levels. None chosen means everyone.</legend>
+        {Object.entries(levels).map(([code, label]) => (
+          <label key={code} className="check">
+            <input
+              type="checkbox"
+              name="levels"
+              value={code}
+              defaultChecked={chosen.includes(code)}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      <label className="check">
+        <input type="checkbox" name="isOn" defaultChecked={change.isOn !== false} />
+        This hold is on
+      </label>
+    </>
+  );
+};
 
 const LINES = { '': 'Every line', ...LINE_NAMES };
 
@@ -175,6 +243,17 @@ const collect = (change: Change, form: FormData): Change => {
           states: codes(read('filterStates').toUpperCase()),
           npns: codes(read('filterNpns')),
         },
+      };
+    case 'SET_HOLD_RULE':
+      return {
+        type: change.type,
+        code: change.code ?? `HOLD_${Date.now().toString(36).toUpperCase()}`,
+        kind: read('kind'),
+        value: read('value') ? Number(read('value')) : null,
+        states: codes(read('states').toUpperCase()),
+        levels: form.getAll('levels').map(String),
+        reason: read('reason'),
+        isOn: form.get('isOn') !== null,
       };
     case 'SET_ENTITY':
       return {
@@ -517,6 +596,8 @@ const Fields = ({ change }: { readonly change: Change }) => {
           <ProgramFilters filters={change.filters as Filters | undefined} />
         </>
       );
+    case 'SET_HOLD_RULE':
+      return <HoldFields change={change} />;
     case 'SET_ENTITY':
       return (
         <>

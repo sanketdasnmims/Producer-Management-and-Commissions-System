@@ -13,6 +13,7 @@ import {
   runReport,
   saveReport,
 } from '../../modules/reports.js';
+import { listServices, retryService } from '../../modules/outside-services.js';
 import { listLedger } from '../../modules/runs.js';
 import { listUnmatched, recordEvent, recordPolicy, repairEvent } from '../../modules/sales.js';
 import {
@@ -27,6 +28,8 @@ import {
 } from '../../modules/scenarios.js';
 import { TAX_QUESTIONS, yearEndTotals } from '../../modules/statements.js';
 import { API_DESCRIPTION } from '../api-description.js';
+import { SERVICE_NAMES, type ServiceKey } from '../../ports/guard.js';
+import { forbidden } from '../errors.js';
 import { sendFile } from '../files.js';
 import { type Services, asSystem, byId, parseWith, routesFor } from '../route.js';
 import { arrival, date, document, positiveAmount, productLine, reason, state } from '../schemas.js';
@@ -53,6 +56,10 @@ const toFilters = (query: z.output<typeof filters>, today: string): Filters => {
   };
 };
 const reportKey = z.object({ key: z.enum(REPORT_KEYS) });
+
+const byService = z.object({
+  key: z.enum(Object.keys(SERVICE_NAMES) as [ServiceKey, ...ServiceKey[]]),
+});
 
 /** Reports, scenarios, imports, unmatched events and the API other systems call. */
 export const dataRoutes = (app: FastifyInstance, services: Services): void => {
@@ -210,6 +217,32 @@ export const dataRoutes = (app: FastifyInstance, services: Services): void => {
     },
   });
 
+  // Services we call
+  route('GET', '/api/services', {
+    for: ops,
+    handle: (ctx) => listServices(ctx, services.ports, services.monitor),
+  });
+  route('POST', '/api/services/:key/retry', {
+    for: ops,
+    params: byService,
+    handle: async (ctx, { params }) => ({
+      said: await retryService(ctx, services.ports, params.key),
+    }),
+  });
+  route('PUT', '/api/services/:key/pretend', {
+    for: ops,
+    params: byService,
+    body: z.object({ how: z.enum(['DOWN', 'SLOW']).nullable() }),
+    handle: async (ctx, { params, body }) => {
+      const service = (await listServices(ctx, services.ports, services.monitor)).find(
+        (item) => item.key === params.key,
+      );
+      if (!services.demo || !service?.simulated)
+        throw forbidden('Only a simulator in a demo can pretend to be down.');
+      services.monitor.pretend(params.key, body.how);
+      return { ok: true };
+    },
+  });
   route('GET', '/api/keys', { for: ops, handle: listApiKeys });
   route('POST', '/api/keys', {
     for: ops,

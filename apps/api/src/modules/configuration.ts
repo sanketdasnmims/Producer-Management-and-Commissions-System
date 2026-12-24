@@ -1,3 +1,5 @@
+import type { Ports } from '../ports/registry.js';
+import { startWorkflows } from './workflows.js';
 import { type IsoDate, ZERO, addMonths, dec, formatMoney, money } from '@pmc/domain';
 import { AppError, conflict, forbidden, notFound } from '../http/errors.js';
 import {
@@ -330,6 +332,7 @@ const TOUCHES_PAY: ReadonlySet<Change['type']> = new Set([
   'MOVE_PRODUCER',
   'CREATE_INCENTIVE',
   'SET_PARAMETER',
+  'SET_HOLD_RULE',
 ]);
 
 /**
@@ -342,7 +345,7 @@ const secondNeeded = (row: Pick<SetRow, 'changes' | 'byAgent'>): boolean =>
   );
 
 /** AGT-10: puts tested changes live for anyone with the right, and corrects past pay if needed. */
-export const releaseChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet> => {
+export const releaseChangeSet = async (ctx: Ctx, ports: Ports, id: string): Promise<ChangeSet> => {
   const row = await load(ctx, id);
   if (row.status !== 'TESTED') throw conflict('Test these changes before they go live.');
   if (secondNeeded(row) && (ctx.via === 'AGENT' || row.createdBy === ctx.actor.name))
@@ -366,6 +369,8 @@ export const releaseChangeSet = async (ctx: Ctx, id: string): Promise<ChangeSet>
     summary: `${row.title}${corrections > 0 ? `, ${corrections} corrections posted` : ''}`,
     after: changes,
   });
+  for (const change of changes)
+    if (change.type === 'MOVE_PRODUCER') await startWorkflows(ctx, ports, 'MOVED', change.partyId);
   return getChangeSet(ctx, id);
 };
 

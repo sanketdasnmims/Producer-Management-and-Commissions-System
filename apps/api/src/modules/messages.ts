@@ -8,16 +8,59 @@ export interface Message {
   readonly subject: string;
   readonly body: string;
   readonly simulated: boolean;
+  /** WAITING means it has not gone out yet. */
+  readonly status: 'SENT' | 'WAITING';
   readonly sentBy: string;
   readonly sentAt: string;
 }
 
 export const listMessages = (ctx: Ctx, partyId: string): Promise<Message[]> =>
   ctx.tx.query<Message>(
-    `SELECT id, recipient, subject, body, simulated, sent_by AS "sentBy", sent_at::text AS "sentAt"
+    `SELECT id, recipient, subject, body, simulated, status, sent_by AS "sentBy", sent_at::text AS "sentAt"
      FROM message WHERE party_id = $1 ORDER BY sent_at DESC LIMIT 100`,
     [partyId],
   );
+
+/** A mail service that is down never undoes the work the message is about. The message waits. */
+const deliver = async (
+  ctx: Ctx,
+  ports: Ports,
+  message: {
+    readonly id: string;
+    readonly to: string;
+    readonly subject: string;
+    readonly body: string;
+  },
+): Promise<boolean> => {
+  const { id, ...content } = message;
+  const sent = await ports.mail.send(content).then(
+    () => true,
+    () => false,
+  );
+  await ctx.tx.query(
+    `UPDATE message SET status = $2, sent_at = CASE WHEN $2 = 'SENT' THEN now() ELSE sent_at END,
+       tries = CASE WHEN status = 'WAITING' THEN tries + 1 ELSE tries END WHERE id = $1`,
+    [id, sent ? 'SENT' : 'WAITING'],
+  );
+  return sent;
+};
+
+/** Sends what is still waiting, oldest first. Stops at the first failure, so order is kept. */
+export const sendWaitingMessages = async (
+  ctx: Ctx,
+  ports: Ports,
+): Promise<{ readonly sent: number; readonly waiting: number }> => {
+  const waiting = await ctx.tx.query<{ id: string; to: string; subject: string; body: string }>(
+    `SELECT id, recipient AS "to", subject, body FROM message WHERE status = 'WAITING'
+     ORDER BY sent_at LIMIT 500 FOR UPDATE SKIP LOCKED`,
+  );
+  let sent = 0;
+  for (const message of waiting) {
+    if (!(await deliver(ctx, ports, message))) break;
+    sent += 1;
+  }
+  return { sent, waiting: waiting.length - sent };
+};
 
 /** Sends one email and keeps a copy. With a key, the same message goes out only once. */
 export const sendMessage = async (
@@ -39,7 +82,7 @@ export const sendMessage = async (
   if (message.partyId && !party) throw notFound('That producer');
   const to = message.to ?? party?.email;
   if (!to) return false;
-  const [saved] = await ctx.tx.query(
+  const [saved] = await ctx.tx.query<{ id: string }>(
     `INSERT INTO message (party_id, recipient, subject, body, once_key, simulated, sent_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (tenant_id, once_key) DO NOTHING RETURNING id`,
     [
@@ -53,12 +96,17 @@ export const sendMessage = async (
     ],
   );
   if (!saved) return false;
-  await ports.mail.send({ to, subject: message.subject, body: message.body });
+  const sent = await deliver(ctx, ports, {
+    id: saved.id,
+    to,
+    subject: message.subject,
+    body: message.body,
+  });
   if (message.partyId) {
     await audit(ctx, {
       action: 'MESSAGE_SENT',
       subject: ['party', message.partyId],
-      summary: `Email: ${message.subject}`,
+      summary: `Email${sent ? '' : ' waiting to be sent'}: ${message.subject}`,
     });
   }
   return true;

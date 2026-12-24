@@ -11,6 +11,7 @@ import {
   Tag,
   post,
   showDate,
+  showWhen,
   useAct,
   useSession,
   useToast,
@@ -194,17 +195,109 @@ const NewKeyDrawer = ({ close }: { readonly close: () => void }) => {
   );
 };
 
-/** What each outside service would do, and who answers for it today. */
-const SERVICES = [
-  ['Producer licenses', 'Licenses, appointments and regulatory actions, such as NIPR'],
-  ['State filings', 'Sends appointments, renewals and endings to the states'],
-  ['Background and sanctions checks', 'Screens each applicant'],
-  ['Bank accounts', 'Keeps full account numbers, so this system never does'],
-  ['Training', 'Confirms courses by NPN, such as LIMRA and RegEd'],
-  ['Business registry', 'Finds an agency’s registered name and address from its tax ID'],
-  ['Email', 'Invitations, reminders and messages to producers'],
-  ['Payments', 'Turns a paid run into a bank file'],
-] as const;
+interface OutsideService {
+  readonly key: string;
+  readonly name: string;
+  readonly about: string;
+  readonly simulated: boolean;
+  readonly state: 'WORKING' | 'DOWN' | 'UNUSED';
+  readonly lastSuccessAt: string | null;
+  readonly lastFailureAt: string | null;
+  readonly problem: string;
+  readonly waiting: number;
+  readonly meanwhile: string;
+  readonly pretending: string | null;
+}
+const CAN_RETRY = new Set(['registry', 'appointments', 'screening', 'training', 'mail']);
+
+/** FIX-13: is it working, when did it last answer, and what to do when it does not. */
+const Services = () => {
+  const { tenant } = useSession();
+  const toast = useToast();
+  const client = useQueryClient();
+  const act = useAct();
+  const retry = useMutation({
+    mutationFn: (key: string) => post<{ said: string }>(`/services/${key}/retry`),
+    onSuccess: async ({ said }) => {
+      toast(said);
+      await client.invalidateQueries();
+    },
+  });
+  return (
+    <Section title="Services we call" icon="gear">
+      <Problem error={retry.error ?? act.error} />
+      <Load<OutsideService[]> path="/services">
+        {(services) => (
+          <ul className="rows">
+            {services.map((service) => (
+              <li key={service.key}>
+                <div className="grow stack tight">
+                  <div className="row">
+                    <strong>{service.name}</strong>
+                    <Tag
+                      tone={
+                        ({ WORKING: 'good', DOWN: 'bad', UNUSED: 'plain' } as const)[service.state]
+                      }
+                    >
+                      {
+                        { WORKING: 'Working', DOWN: 'Not answering', UNUSED: 'Not used yet' }[
+                          service.state
+                        ]
+                      }
+                    </Tag>
+                    {service.simulated ? <Sim /> : null}
+                  </div>
+                  <p className="quiet small">
+                    {service.about}.
+                    {service.lastSuccessAt
+                      ? ` Last answered ${showWhen(service.lastSuccessAt)}.`
+                      : ''}
+                    {service.waiting > 0 ? ` ${service.waiting} waiting.` : ''}
+                  </p>
+                  {service.state === 'DOWN' ? (
+                    <p className="note hold">
+                      {service.problem} {service.meanwhile}
+                    </p>
+                  ) : null}
+                </div>
+                {CAN_RETRY.has(service.key) &&
+                (service.waiting > 0 || service.key === 'training') ? (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={retry.isPending}
+                    onClick={() => retry.mutate(service.key)}
+                  >
+                    {service.key === 'training' ? 'Look for courses now' : 'Try again now'}
+                  </button>
+                ) : null}
+                {tenant.usesSampleData && service.simulated ? (
+                  <button
+                    type="button"
+                    className="button text"
+                    disabled={act.isPending}
+                    onClick={() =>
+                      act.mutate({
+                        method: 'PUT',
+                        path: `/services/${service.key}/pretend`,
+                        body: { how: service.pretending ? null : 'DOWN' },
+                        said: service.pretending
+                          ? `${service.name} answers again`
+                          : `${service.name} now fails, until you switch it back`,
+                      })
+                    }
+                  >
+                    {service.pretending ? 'Switch it back on' : 'Demo: make it fail'}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Load>
+    </Section>
+  );
+};
 
 export const ConnectionsPage = () => {
   const [adding, setAdding] = useState(false);
@@ -272,19 +365,7 @@ export const ConnectionsPage = () => {
           )}
         </Load>
       </Section>
-      <Section title="Services we call" icon="gear">
-        <ul className="rows">
-          {SERVICES.map(([name, about]) => (
-            <li key={name}>
-              <div className="grow">
-                <strong>{name}</strong>
-                <p className="quiet small">{about}</p>
-              </div>
-              <Sim />
-            </li>
-          ))}
-        </ul>
-      </Section>
+      <Services />
       {adding ? <NewKeyDrawer close={() => setAdding(false)} /> : null}
     </Page>
   );

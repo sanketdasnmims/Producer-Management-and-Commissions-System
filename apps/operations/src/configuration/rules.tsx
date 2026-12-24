@@ -23,7 +23,9 @@ import {
   post,
   useAct,
 } from '@pmc/ui';
+import { formatMoney } from '@pmc/domain';
 import { useState } from 'react';
+import { HOLD_KINDS } from './change-form.js';
 import { useDraft } from './draft.js';
 import { EditButton, Setup, useNextMonth } from './shared.js';
 
@@ -292,6 +294,121 @@ export const LimitsPage = () => {
           ]}
         />
       )}
+    </Setup>
+  );
+};
+
+export const HoldsPage = () => {
+  const { edit } = useDraft();
+  const { levels } = useSession();
+  return (
+    <Setup
+      title="Payment holds and tax"
+      lead="When a payment waits, and how much tax is withheld. Checked each time a run is prepared."
+      actions={
+        <EditButton anchor="hold:new" change={{ type: 'SET_HOLD_RULE', isOn: true }}>
+          New hold
+        </EditButton>
+      }
+    >
+      {(config) => {
+        const value = (key: string): number =>
+          Number(config.parameters.find((item) => item.key === key)?.value ?? 0);
+        const change = (key: string) => {
+          const item = config.parameters.find((other) => other.key === key);
+          return item
+            ? () =>
+                edit({
+                  type: 'SET_PARAMETER',
+                  key,
+                  value: item.value,
+                  label: item.label,
+                  unit: item.unit,
+                })
+            : undefined;
+        };
+        return (
+          <>
+            <Table
+              label="Holds"
+              empty="No hold of your own yet. Bank, sanctions and payee checks always apply."
+              rows={config.holdRules}
+              rowKey={(rule) => rule.code}
+              columns={[
+                {
+                  name: 'A payment waits when',
+                  show: (rule) =>
+                    `${HOLD_KINDS[rule.kind] ?? rule.kind}${
+                      rule.value === null
+                        ? rule.states.length > 0
+                          ? `: ${rule.states.join(', ')}`
+                          : ''
+                        : rule.kind === 'NEW_PRODUCER'
+                          ? `: ${plural(rule.value, 'day')}`
+                          : `: ${formatMoney(rule.value)}`
+                    }`,
+                },
+                {
+                  name: 'For',
+                  show: (rule) =>
+                    rule.levels.length > 0
+                      ? rule.levels.map((code) => levels[code] ?? code).join(', ')
+                      : 'Everyone',
+                },
+                { name: 'What the producer reads', show: (rule) => rule.reason },
+                {
+                  name: 'Status',
+                  show: (rule) => (
+                    <Tag tone={rule.isOn ? 'good' : 'plain'}>{rule.isOn ? 'On' : 'Off'}</Tag>
+                  ),
+                },
+                {
+                  name: 'Action',
+                  show: (rule) => (
+                    <EditButton
+                      anchor={`hold:${rule.code}`}
+                      change={{ type: 'SET_HOLD_RULE', ...rule }}
+                    >
+                      Change
+                    </EditButton>
+                  ),
+                },
+              ]}
+            />
+            <Section title="Tax" about="Your tax adviser decides these. We only follow them.">
+              <ul className="rows">
+                <li>
+                  <div className="grow">
+                    <strong>
+                      Withhold {value('withholding_pct')}% when no W-9 is accepted, or when a
+                      producer is set to withhold
+                    </strong>
+                    <p className="quiet small">
+                      It is taken when a payment run is prepared and shown on the statement.
+                    </p>
+                  </div>
+                  <button type="button" className="button" onClick={change('withholding_pct')}>
+                    Change
+                  </button>
+                </li>
+                <li>
+                  <div className="grow">
+                    <strong>
+                      Report a payee once their year reaches {formatMoney(value('tax_report_from'))}
+                    </strong>
+                    <p className="quiet small">
+                      Used in Year-end totals. Set each producer’s own treatment on their page.
+                    </p>
+                  </div>
+                  <button type="button" className="button" onClick={change('tax_report_from')}>
+                    Change
+                  </button>
+                </li>
+              </ul>
+            </Section>
+          </>
+        );
+      }}
     </Setup>
   );
 };

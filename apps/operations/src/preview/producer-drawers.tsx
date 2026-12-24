@@ -25,7 +25,15 @@ import { EndingDrawer, TransferDrawer } from './leaving.js';
 export type Opened =
   | {
       readonly kind:
-        'transfer' | 'ending' | 'contact' | 'bank' | 'hold' | 'message' | 'education' | 'simulate';
+        | 'transfer'
+        | 'ending'
+        | 'contact'
+        | 'bank'
+        | 'hold'
+        | 'message'
+        | 'education'
+        | 'simulate'
+        | 'tax';
     }
   | {
       readonly kind: 'contract' | 'appoint' | 'authority' | 'training';
@@ -34,6 +42,12 @@ export type Opened =
     }
   | { readonly kind: 'document'; readonly state?: string; readonly line?: ProductLine }
   | { readonly kind: 'end'; readonly id: string; readonly state: string };
+
+export const TAX_NAMES = {
+  REPORTED: 'Reported at year end',
+  NOT_REPORTED: 'Not reported, such as a corporation',
+  WITHHELD: 'Tax withheld from every payment',
+} as const;
 
 export const LevelSelect = ({ now }: { readonly now: string }) => (
   <select name="level" defaultValue={now}>
@@ -360,6 +374,35 @@ export const ProducerDrawer = ({
           <p>Commission is still worked out. Nothing is paid until you release the hold.</p>
           <Field label="Reason">
             <textarea name="reason" rows={3} required minLength={3} />
+          </Field>
+        </FormDrawer>
+      );
+    case 'tax':
+      return (
+        <FormDrawer
+          title="Tax treatment"
+          button="Save"
+          close={close}
+          save={async (form) => {
+            await api('PUT', `${path}/tax`, {
+              treatment: form.text('treatment'),
+              reason: form.text('reason'),
+            });
+            return 'Tax treatment saved. It applies from the next payment run.';
+          }}
+        >
+          <p>Your tax adviser decides this. Payments already made stay as they are.</p>
+          <Field label="Treatment">
+            <select name="treatment" defaultValue={producer.taxTreatment}>
+              {Object.entries(TAX_NAMES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Reason">
+            <textarea name="reason" rows={2} required minLength={3} />
           </Field>
         </FormDrawer>
       );

@@ -1,5 +1,6 @@
 import { type IsoDate, addDays, addMonths, dec } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
+import { startWorkflows } from './workflows.js';
 import type { Ports } from '../ports/registry.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
 import { sendMessage } from './messages.js';
@@ -71,8 +72,8 @@ export const changeBank = async (
   partyId: string,
   bank: Bank,
 ): Promise<void> => {
-  const [party] = await ctx.tx.query<{ last4: string | null }>(
-    'SELECT bank_last4 AS last4 FROM party WHERE id = $1 FOR UPDATE',
+  const [party] = await ctx.tx.query<{ last4: string | null; status: string }>(
+    'SELECT bank_last4 AS last4, status FROM party WHERE id = $1 FOR UPDATE',
     [partyId],
   );
   if (!party) throw notFound('That producer');
@@ -103,6 +104,36 @@ export const changeBank = async (
     partyId,
     subject: 'Your bank details were changed',
     body: `Payments will go to the account ending ${last4} after a short hold. If this was not you, call us now.`,
+  });
+  // Someone still applying is checked as part of the application.
+  if (party.status === 'ACTIVE') await startWorkflows(ctx, ports, 'BANK_CHANGED', partyId);
+};
+
+/** The carrier's tax adviser decides this. The product only follows it and keeps the history. */
+export const setTaxTreatment = async (
+  ctx: Ctx,
+  partyId: string,
+  change: {
+    readonly treatment: 'REPORTED' | 'NOT_REPORTED' | 'WITHHELD';
+    readonly reason: string;
+  },
+): Promise<void> => {
+  if (ctx.via === 'AGENT') throw forbidden('A person sets how someone is taxed.');
+  const [before] = await ctx.tx.query<{ treatment: string }>(
+    'SELECT tax_treatment AS treatment FROM party WHERE id = $1 FOR UPDATE',
+    [partyId],
+  );
+  if (!before) throw notFound('That producer');
+  await ctx.tx.query('UPDATE party SET tax_treatment = $2 WHERE id = $1', [
+    partyId,
+    change.treatment,
+  ]);
+  await audit(ctx, {
+    action: 'TAX_TREATMENT',
+    subject: ['party', partyId],
+    summary: `Tax treatment changed: ${change.reason}`,
+    before,
+    after: { treatment: change.treatment },
   });
 };
 

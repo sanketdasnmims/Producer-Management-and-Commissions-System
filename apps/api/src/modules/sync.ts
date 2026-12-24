@@ -1,13 +1,14 @@
 import { addDays, formatDate, isWarningDay } from '@pmc/domain';
 import { conflict, notFound } from '../http/errors.js';
 import type { Ports, RegistryRecord } from '../ports/registry.js';
-import { checkOpenFilings } from './appointments.js';
+import { checkOpenFilings, sendUnsentFilings } from './appointments.js';
 import { retryHeldFor } from './commissions.js';
 import { type Ctx, audit } from './context.js';
 import { finishEndings } from './ending.js';
-import { sendMessage } from './messages.js';
+import { sendMessage, sendWaitingMessages } from './messages.js';
 import { payProgramsDue } from './incentives.js';
 import { catchMissed } from './just-in-time.js';
+import { lookUpAllTraining, screenWaiting } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -285,6 +286,11 @@ export const runDaily = async (
   );
   if (!claimed) return { ran: false, summary: 'Already done today.' };
   const synced = await syncMany(ctx, ports, null);
+  // What an outage held back goes first, so a new problem is not mixed with an old one.
+  await screenWaiting(ctx, ports);
+  const courses = await lookUpAllTraining(ctx, ports);
+  await sendUnsentFilings(ctx, ports);
+  await sendWaitingMessages(ctx, ports);
   const decided = await checkOpenFilings(ctx, ports);
   await finishEndings(ctx, ports);
   await catchMissed(ctx);
@@ -305,7 +311,7 @@ export const runDaily = async (
   }
   const changed = synced.filter((item) => item.changes.length > 0).length;
   const failed = synced.filter((item) => !item.ok).length;
-  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.${bonuses > 0 ? ` ${bonuses} bonus payments posted.` : ''}`;
+  const summary = `${synced.length} producers checked, ${changed} changed, ${failed} failed. ${decided} filings decided. ${warned} expiry emails.${courses > 0 ? ` ${courses} courses confirmed.` : ''}${bonuses > 0 ? ` ${bonuses} bonus payments posted.` : ''}`;
   await ctx.tx.query(
     "UPDATE job_run SET result = $2, finished_at = now() WHERE job = 'DAILY' AND ran_on = $1",
     [ctx.today, JSON.stringify({ summary })],

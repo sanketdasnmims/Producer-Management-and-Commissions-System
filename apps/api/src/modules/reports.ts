@@ -342,12 +342,25 @@ const yearEndReport = async (ctx: Ctx, filters: Filters): Promise<Omit<Report, '
       column('npn', 'NPN'),
       column('payments', 'Payments', 'number'),
       column('taxForm', 'W-9'),
+      column('treatment', 'Tax treatment'),
+      column('report', 'Report it'),
+      column('withheld', 'Tax withheld', 'money'),
       column('paid', 'Paid in the year', 'money'),
     ],
-    rows: rows.map((row) => ({ ...row })),
+    rows: rows.map((row) => ({
+      ...row,
+      treatment: { REPORTED: 'Reported', NOT_REPORTED: 'Not reported', WITHHELD: 'Withheld' }[
+        row.treatment
+      ],
+      report: row.report ? 'Yes' : 'No',
+    })),
     total: {
       name: 'Total',
       payments: rows.reduce((n, row) => n + row.payments, 0),
+      withheld: sum(
+        rows.map((row) => ({ ...row })),
+        'withheld',
+      ),
       paid: sum(
         rows.map((row) => ({ ...row })),
         'paid',

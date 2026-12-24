@@ -19,6 +19,7 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
+import { WorkflowPage, WorkflowsPage } from './configuration/workflows.js';
 import { AccessPage, ConnectionsPage } from './configuration/access.js';
 import { SignInSettingsPage } from './configuration/sign-in.js';
 import { ChangePage, ChangesPage, HistoryPage } from './configuration/changes.js';
@@ -26,6 +27,7 @@ import { DraftProvider } from './configuration/draft.js';
 import { PlanPage, PlansPage } from './configuration/plans.js';
 import {
   LevelsPage,
+  HoldsPage,
   LimitsPage,
   ProductsPage,
   ProgramsPage,
@@ -77,6 +79,8 @@ const CONFIGURATION: readonly NavGroup[] = [
     icon: 'shield',
     links: [
       { to: '/configuration/rules', label: 'Selling rules' },
+      { to: '/configuration/workflows', label: 'Workflows' },
+      { to: '/configuration/holds', label: 'Payment holds and tax' },
       { to: '/configuration/limits', label: 'Limits' },
     ],
   },
@@ -244,6 +248,9 @@ const Operations = () => {
             <Route path="levels" element={<LevelsPage />} />
             <Route path="rules" element={<RulesPage />} />
             <Route path="limits" element={<LimitsPage />} />
+            <Route path="workflows" element={<WorkflowsPage />} />
+            <Route path="workflows/:id" element={<WorkflowPage />} />
+            <Route path="holds" element={<HoldsPage />} />
             <Route path="changes" element={<ChangesPage />} />
             <Route path="changes/:id" element={<ChangePage />} />
             <Route path="history" element={<HistoryPage />} />

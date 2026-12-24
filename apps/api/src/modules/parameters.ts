@@ -29,6 +29,16 @@ export const PARAMETERS = {
     value: false,
   },
   review_days: { label: 'Working days we take to review an application', unit: 'days', value: 2 },
+  withholding_pct: {
+    label: 'Tax withheld from pay when no W-9 is accepted, or when a producer is set to withhold',
+    unit: 'percent',
+    value: 0,
+  },
+  tax_report_from: {
+    label: 'Report a payee for tax once their year reaches',
+    unit: '$',
+    value: 0,
+  },
   adverse_wait_days: {
     label: 'Working days between a first notice and turning someone down',
     unit: 'days',

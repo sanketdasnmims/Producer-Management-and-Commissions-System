@@ -7,7 +7,8 @@ import type { LanguageModel } from './language-model.js';
 import { type DraftChange, type DraftPlan, draftPlanSchema } from './plan-schema.js';
 import { type Setup, planByRules } from './rule-planner.js';
 
-export type Screen = 'rates' | 'plans' | 'rules' | 'parameters' | 'hierarchy' | 'incentives';
+export type Screen =
+  'holds' | 'rates' | 'plans' | 'rules' | 'parameters' | 'hierarchy' | 'incentives';
 
 export interface AgentStep {
   readonly change: Change;
@@ -112,6 +113,8 @@ const place = (change: Change): Pick<AgentStep, 'screen' | 'anchor'> => {
       return { screen: 'rules', anchor: 'training' };
     case 'SET_PARAMETER':
       return { screen: 'parameters', anchor: `parameter:${change.key}` };
+    case 'SET_HOLD_RULE':
+      return { screen: 'holds', anchor: `hold:${change.code}` };
     case 'CREATE_INCENTIVE':
       return { screen: 'incentives', anchor: 'new-program' };
     case 'MOVE_PRODUCER':

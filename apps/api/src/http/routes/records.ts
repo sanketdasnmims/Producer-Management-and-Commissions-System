@@ -35,6 +35,7 @@ import {
   listCases,
   listInvitations,
   returnCase,
+  screenWaiting,
   setCaseTerms,
   termChoices,
   withdrawInvitation,
@@ -167,7 +168,11 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
   route('POST', '/api/producers/:id/sync', {
     for: ops,
     params: byId,
-    handle: (ctx, { params }) => syncProducer(ctx, ports, params.id),
+    handle: async (ctx, { params }) => {
+      const result = await syncProducer(ctx, ports, params.id);
+      await screenWaiting(ctx, ports, params.id);
+      return result;
+    },
   });
   route('POST', '/api/sync', {
     for: ops,

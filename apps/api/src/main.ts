@@ -4,6 +4,7 @@ import { connectFrom } from './db/connect.js';
 import { isFree } from './db/local-server.js';
 import { startDaily } from './daily.js';
 import { createServer } from './http/server.js';
+import { guardPorts } from './ports/guard.js';
 import { samplePorts } from './ports/sample.js';
 import { seedDemo } from './seed/demo.js';
 
@@ -20,13 +21,14 @@ On a Mac or Linux:                  PORT=4100 npm run demo
 }
 const today = clockFor(config);
 const db = await connectFrom(config);
-const ports = samplePorts(today, fileKeyFor(config));
+const { ports, monitor } = guardPorts(samplePorts(today, fileKeyFor(config)), db);
 if (config.DEMO_MODE) await seedDemo(db, ports, today());
 
 const app = await createServer(
   {
     db,
     ports,
+    monitor,
     today,
     demo: config.DEMO_MODE,
     model: config.ANTHROPIC_API_KEY

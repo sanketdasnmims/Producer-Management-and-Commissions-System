@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { terminateAppointment, requestAppointment } from '../../modules/appointments.js';
 import { addAuthority, decideAuthority } from '../../modules/authority.js';
+import { startWorkflows } from '../../modules/workflows.js';
+import { setTaxTreatment } from '../../modules/people.js';
 import { cancelEnding, endContract, previewEnding } from '../../modules/ending.js';
 import { contractEffect } from '../../modules/configuration.js';
 import { saleExample } from '../../modules/what-if.js';
@@ -68,7 +70,16 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
     for: 'OPERATIONS',
     params: byId,
     body: contractTerms,
-    handle: (ctx, { params, body }) => setContract(ctx, params.id, body),
+    handle: async (ctx, { params, body }) => {
+      await setContract(ctx, params.id, body);
+      await startWorkflows(ctx, services.ports, 'CONTRACT_CHANGED', params.id);
+    },
+  });
+  route('PUT', '/api/producers/:id/tax', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({ treatment: z.enum(['REPORTED', 'NOT_REPORTED', 'WITHHELD']), reason }),
+    handle: (ctx, { params, body }) => setTaxTreatment(ctx, params.id, body),
   });
   const place = z.object({ state, productLine });
   route('POST', '/api/producers/:id/authority', {
@@ -124,7 +135,10 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
       forCause: z.boolean().default(false),
       renewals: z.enum(['KEEP', 'STOP']),
     }),
-    handle: (ctx, { params, body }) => endContract(ctx, services.ports, params.id, body),
+    handle: async (ctx, { params, body }) => {
+      await endContract(ctx, services.ports, params.id, body);
+      await startWorkflows(ctx, services.ports, 'LEAVING', params.id);
+    },
   });
   route('DELETE', '/api/producers/:id/ending', {
     for: 'OPERATIONS',

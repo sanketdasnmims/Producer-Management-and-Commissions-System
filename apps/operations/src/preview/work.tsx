@@ -239,6 +239,22 @@ const Decision = ({
             })}
           </div>
         );
+      case 'WORKFLOW_STEP':
+        return (
+          <>
+            {why('A note, if you want one')}
+            <div>
+              {send(
+                'Finish this step',
+                `/workflow-steps/${item.subjectId}/finish`,
+                'Step finished',
+                {
+                  body: { note: reason },
+                },
+              )}
+            </div>
+          </>
+        );
       case 'ONBOARDING_REVIEW':
         return link(`/production/onboarding/${item.subjectId}`, 'Review the application');
       case 'SETUP':
@@ -416,6 +432,7 @@ const GROUPS = {
       'APPOINTMENT',
       'SYNC_FAILED',
       'LICENSE_LOST',
+      'WORKFLOW_STEP',
     ],
   },
   PAY: {

@@ -19,7 +19,8 @@ export type WorkItemType =
   | 'SETUP'
   | 'RECOVERY_APPROVAL'
   | 'PAYEE_REVIEW'
-  | 'BONUS_EXCEPTION';
+  | 'BONUS_EXCEPTION'
+  | 'WORKFLOW_STEP';
 
 export interface WorkItem {
   readonly id: string;
@@ -50,6 +51,8 @@ export const openWorkItem = async (
     readonly dueInDays?: number;
     /** Someone who may not do this one, such as the person who asked for it. */
     readonly notFor?: string;
+    /** The person a carrier named for this step. Left out, it goes to whoever has the least work. */
+    readonly ownerId?: string;
   },
 ): Promise<void> => {
   await ctx.tx.query(
@@ -57,9 +60,9 @@ export const openWorkItem = async (
                             blocks_producer, due_on, assignee_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
        -- Whoever has the least open work gets it, among the people allowed to do it.
-       (SELECT u.id FROM app_user u WHERE u.role = 'OPERATIONS' AND (NOT $9 OR u.sees_sensitive)
+       coalesce($11::uuid, (SELECT u.id FROM app_user u WHERE u.role = 'OPERATIONS' AND (NOT $9 OR u.sees_sensitive)
           AND u.id::text IS DISTINCT FROM $10
-        ORDER BY (SELECT count(*) FROM work_item w WHERE w.assignee_id = u.id AND w.status = 'OPEN'), u.name LIMIT 1))
+        ORDER BY (SELECT count(*) FROM work_item w WHERE w.assignee_id = u.id AND w.status = 'OPEN'), u.name LIMIT 1)))
      ON CONFLICT (tenant_id, type, subject_id) WHERE status = 'OPEN'
      DO UPDATE SET detail = EXCLUDED.detail, amount = EXCLUDED.amount`,
     [
@@ -73,6 +76,7 @@ export const openWorkItem = async (
       addDays(ctx.today, item.dueInDays ?? 3),
       item.type === 'COMPLIANCE_REVIEW',
       item.notFor ?? null,
+      item.ownerId ?? null,
     ],
   );
 };

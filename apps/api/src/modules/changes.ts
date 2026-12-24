@@ -182,6 +182,18 @@ export const changeSchema = z.discriminatedUnion('type', [
     planCode: z.string().min(1),
     effectiveFrom: date,
   }),
+  z.object({
+    /** FIX-14: when a payment waits, by the carrier's own rule. */
+    type: z.literal('SET_HOLD_RULE'),
+    code: z.string().regex(/^[A-Z0-9_]{2,20}$/, 'Use capital letters, numbers and underscores.'),
+    kind: z.enum(['AMOUNT_OVER', 'NEW_PRODUCER', 'NO_W9', 'OWES_OVER', 'HOME_STATE']),
+    /** Dollars, or days for a new producer. */
+    value: z.coerce.number().min(0).max(100_000_000).nullable().default(null),
+    states: z.array(state).max(60).default([]),
+    levels: z.array(z.string().max(30)).max(20).default([]),
+    reason: z.string().trim().min(5, 'Say why it waits. The producer reads this.').max(200),
+    isOn: z.boolean().default(true),
+  }),
 ]);
 
 export type Change = z.infer<typeof changeSchema>;
@@ -272,10 +284,25 @@ export const describeChange = (
       return `${change.name}: ${change.advanceMonths === null ? "paid early as each producer's contract says" : change.advanceMonths === 0 ? 'never paid early' : `at most ${change.advanceMonths} months paid early`}`;
     case 'ASSIGN_PLAN':
       return `Pay ${change.partyName} on ${names[change.planCode] ?? change.planCode} for ${LINE_LABELS[change.productLine]} from ${formatDate(change.effectiveFrom)}`;
+    case 'SET_HOLD_RULE':
+      return `${change.isOn ? 'Hold a payment' : 'Stop holding a payment'} ${holdWords(change)}${change.levels.length > 0 ? ` for ${change.levels.map((code) => names[code] ?? code).join(', ')}` : ''}`;
     case 'MOVE_PRODUCER':
       return `Move ${change.partyName} under ${change.uplineName} from ${formatDate(change.effectiveFrom)}`;
   }
 };
+
+export const holdWords = (rule: {
+  readonly kind: string;
+  readonly value: number | null;
+  readonly states: readonly string[];
+}): string =>
+  ({
+    AMOUNT_OVER: `over ${formatMoney(rule.value ?? 0)}`,
+    NEW_PRODUCER: `in the first ${rule.value ?? 0} days after approval`,
+    NO_W9: 'when no W-9 is accepted',
+    OWES_OVER: `when more than ${formatMoney(rule.value ?? 0)} is owed`,
+    HOME_STATE: `to producers who live in ${rule.states.join(', ')}`,
+  })[rule.kind] ?? '';
 
 const extras = (change: Extract<Change, { type: 'SET_STATE_RULE' }>): string =>
   [
@@ -572,6 +599,37 @@ export const applyChange = async (ctx: Ctx, change: Change): Promise<Undo> => {
         ? { created: [{ table: 'incentive_program', id: created.id }], restored: [] }
         : NOTHING;
     }
+    case 'SET_HOLD_RULE': {
+      if (change.kind === 'HOME_STATE' && change.states.length === 0)
+        throw invalid('Choose at least one state.');
+      if (
+        ['AMOUNT_OVER', 'NEW_PRODUCER', 'OWES_OVER'].includes(change.kind) &&
+        change.value === null
+      )
+        throw invalid('Give the amount, or the number of days.');
+      const [before] = await tx.query<{ id: string }>(
+        'SELECT id, kind, value, states, levels, reason, is_on FROM hold_rule WHERE code = $1 FOR UPDATE',
+        [change.code],
+      );
+      const [saved] = await tx.query<{ id: string }>(
+        `INSERT INTO hold_rule (code, kind, value, states, levels, reason, is_on) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (tenant_id, code) DO UPDATE SET kind = EXCLUDED.kind, value = EXCLUDED.value, states = EXCLUDED.states,
+           levels = EXCLUDED.levels, reason = EXCLUDED.reason, is_on = EXCLUDED.is_on RETURNING id`,
+        [
+          change.code,
+          change.kind,
+          change.value,
+          change.states,
+          change.levels,
+          change.reason,
+          change.isOn,
+        ],
+      );
+      if (!before)
+        return { created: saved ? [{ table: 'hold_rule', id: saved.id }] : [], restored: [] };
+      const { id, ...row } = before;
+      return { created: [], restored: [{ table: 'hold_rule', key: { id }, row }] };
+    }
     case 'SET_ENTITY': {
       const [before] = await tx.query<{ id: string; name: string; naic: string }>(
         'SELECT id, name, naic FROM legal_entity WHERE code = $1',
@@ -747,6 +805,7 @@ const UNDOABLE = new Set([
   'product',
   'state_rule',
   'parameter',
+  'hold_rule',
 ]);
 
 export const revertChange = async (ctx: Ctx, undo: Undo): Promise<void> => {

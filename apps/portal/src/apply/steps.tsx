@@ -206,7 +206,7 @@ const TaxId = (props: StepProps & { readonly found: (source: string) => void }) 
   const box = useRef<HTMLInputElement>(null);
   const look = useMutation({
     mutationFn: (taxId: string) =>
-      api<{ found: Readonly<Record<string, string>> | null; source: string }>(
+      api<{ found: Readonly<Record<string, string>> | null; down: boolean; source: string }>(
         'POST',
         `/public/${slug}/application/tax-id`,
         { taxId },
@@ -257,7 +257,9 @@ const TaxId = (props: StepProps & { readonly found: (source: string) => void }) 
         <p className="note" role="status">
           {look.data.found
             ? `Name and address filled in from ${look.data.source}. Check them.`
-            : 'We did not find that number. Type the details yourself.'}
+            : look.data.down
+              ? 'The business registry is not answering. Type the details yourself, and a person checks them.'
+              : 'We did not find that number. Type the details yourself.'}
         </p>
       ) : null}
       <Problem error={look.error} />

@@ -159,11 +159,14 @@ export const startReset = async (
   });
   if (!found) return null;
   const path = `/portal/#reset=${token}`;
-  await mail.send({
-    to: email,
-    subject: 'Choose a new password',
-    body: `Open ${origin}${path} within 30 minutes. If you did not ask for this, do nothing.`,
-  });
+  // A failure here must not change the answer, or it would show which emails have an account.
+  await mail
+    .send({
+      to: email,
+      subject: 'Choose a new password',
+      body: `Open ${origin}${path} within 30 minutes. If you did not ask for this, do nothing.`,
+    })
+    .catch(() => undefined);
   return path;
 };
 

@@ -5,6 +5,7 @@ import type { LanguageModel } from '../src/ai/language-model.js';
 import { loadConfig } from '../src/config.js';
 import { type Database, openDatabase } from '../src/db/database.js';
 import { createServer } from '../src/http/server.js';
+import { guardPorts } from '../src/ports/guard.js';
 import { samplePorts } from '../src/ports/sample.js';
 import { seedDemo } from '../src/seed/demo.js';
 
@@ -53,10 +54,17 @@ const openTestDatabase = async (): Promise<Database> => {
 /** A full server with the same migrations and security as production. */
 export const createWorld = async (model: LanguageModel | null = null): Promise<World> => {
   const db = await openTestDatabase();
-  const ports = samplePorts(() => TODAY);
+  const { ports, monitor } = guardPorts(
+    samplePorts(() => TODAY),
+    db,
+    { timeoutMs: 300, retryWaitMs: 1, failuresToPause: 1000, pauseMs: 1 },
+  );
   await seedDemo(db, ports, TODAY);
   const config = loadConfig({ NODE_ENV: 'test', DEMO_MODE: '1' });
-  const app = await createServer({ db, ports, model, demo: true, today: () => TODAY }, config);
+  const app = await createServer(
+    { db, ports, monitor, model, demo: true, today: () => TODAY },
+    config,
+  );
   const as = async (email: string): Promise<Client> => {
     const signIn = await app.inject({
       method: 'POST',

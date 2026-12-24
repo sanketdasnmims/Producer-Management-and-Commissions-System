@@ -6,12 +6,14 @@ import { systemFor } from '../modules/api-keys.js';
 import type { Actor, Ctx } from '../modules/context.js';
 import type { SignedIn } from '../modules/identity.js';
 import type { Role } from '../modules/permissions.js';
+import type { ServiceMonitor } from '../ports/guard.js';
 import type { Ports } from '../ports/registry.js';
 import { AppError, forbidden, invalid } from './errors.js';
 
 export interface Services {
   readonly db: Database;
   readonly ports: Ports;
+  readonly monitor: ServiceMonitor;
   readonly model: LanguageModel | null;
   readonly today: () => string;
   readonly demo: boolean;

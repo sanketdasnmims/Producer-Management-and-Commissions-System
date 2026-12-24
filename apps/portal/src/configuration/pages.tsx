@@ -1,3 +1,4 @@
+import type { ProductLine } from '@pmc/domain';
 import {
   Field,
   LINE_NAMES,
@@ -436,6 +437,38 @@ export const OnboardingSettingsPage = () => {
               value={step.help}
               onChange={(event) => update({ ...step, help: event.target.value })}
             />
+            {LOCKED.has(step.key) ? null : (
+              <div className="row">
+                <select
+                  aria-label={`Who gets ${step.label}`}
+                  value={step.who}
+                  onChange={(event) =>
+                    update({ ...step, who: event.target.value as typeof step.who })
+                  }
+                >
+                  <option value="EVERYONE">People and agencies</option>
+                  <option value="PERSON">People only</option>
+                  <option value="BUSINESS">Agencies only</option>
+                </select>
+                <select
+                  aria-label={`Product line for ${step.label}`}
+                  value={step.lines[0] ?? ''}
+                  onChange={(event) =>
+                    update({
+                      ...step,
+                      lines: event.target.value ? [event.target.value as ProductLine] : [],
+                    })
+                  }
+                >
+                  <option value="">Every product line</option>
+                  {Object.entries(LINE_NAMES).map(([line, name]) => (
+                    <option key={line} value={line}>
+                      Only {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {step.kind === 'QUESTION' ? (
               <div className="row">
                 <select
@@ -477,6 +510,8 @@ export const OnboardingSettingsPage = () => {
                 help: '',
                 input: 'TEXT',
                 visible: true,
+                lines: [],
+                who: 'EVERYONE',
               },
             ])
           }

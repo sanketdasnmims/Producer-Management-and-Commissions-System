@@ -1,3 +1,4 @@
+import { stepEvidence } from './workflows.js';
 import { type ProductLine, formatDate, formatMoney, plusWorkingDays } from '@pmc/domain';
 import { notFound } from '../http/errors.js';
 import { LINE_LABELS, eligibilityFor } from './clearance.js';
@@ -214,6 +215,10 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
             ]
           : [],
       };
+    }
+    case 'WORKFLOW_STEP': {
+      const found = await stepEvidence(ctx, id);
+      return found ? { ...EMPTY, ...found } : EMPTY;
     }
     case 'DOCUMENT': {
       const [file] = await tx.query<{

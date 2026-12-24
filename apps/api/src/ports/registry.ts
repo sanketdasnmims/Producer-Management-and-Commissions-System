@@ -78,6 +78,7 @@ export interface ScreeningFinding {
 }
 
 export interface ScreeningVendor {
+  readonly simulated: boolean;
   order(request: { readonly npn: string; readonly name: string }): Promise<{
     readonly background: {
       readonly result: CheckResult;
@@ -153,6 +154,9 @@ export interface TrainingProvider {
       readonly course: string;
       readonly provider: string;
       readonly completedOn: IsoDate;
+      /** Continuing education hours, and the state they count for. */
+      readonly hours?: number;
+      readonly state?: string;
     }[]
   >;
 }

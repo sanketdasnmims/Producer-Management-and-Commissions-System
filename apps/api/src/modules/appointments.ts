@@ -1,5 +1,6 @@
 import { type IsoDate, addMonths, appointmentDecision } from '@pmc/domain';
 import { AppError, conflict, notFound } from '../http/errors.js';
+import { ServiceDown } from '../ports/guard.js';
 import type { FilingAnswer, Ports } from '../ports/registry.js';
 import { type Ctx, audit } from './context.js';
 import { stateRule } from './clearance.js';
@@ -143,6 +144,50 @@ const applyAnswer = async (ctx: Ctx, filing: FilingRow, answer: FilingAnswer): P
   }
 };
 
+/** The service failed. The request stays a draft, and never looks sent or accepted. */
+const notSent = async (
+  ctx: Ctx,
+  filing: FilingRow,
+  failure: ServiceDown,
+): Promise<FilingOutcome> => {
+  const reason = failure.unsure
+    ? `No answer came in time, so ${filing.state} may already have it. Check with the state before you send it again.`
+    : 'Not sent. The filing service did not answer. We try again by ourselves.';
+  await ctx.tx.query(
+    `UPDATE appointment_filing SET status = 'DRAFT', reason = $2, unsure = $3, submitted_at = NULL WHERE id = $1`,
+    [filing.id, reason, failure.unsure],
+  );
+  await openWorkItem(ctx, {
+    type: 'APPOINTMENT',
+    title: `${filing.state} filing not sent: ${filing.name}`,
+    detail: reason,
+    subject: ['appointment_filing', filing.id],
+    blocksProducer: filing.action === 'APPOINT',
+  });
+  await audit(ctx, {
+    action: 'FILING_NOT_SENT',
+    subject: ['party', filing.party_id],
+    summary: `${filing.state}: ${reason}`,
+  });
+  return { filed: false, reason };
+};
+
+/** Sends what an outage held back. A request the state may already have is left to a person. */
+export const sendUnsentFilings = async (
+  ctx: Ctx,
+  ports: Ports,
+): Promise<{ readonly sent: number; readonly waiting: number }> => {
+  const waiting = await ctx.tx.query<{ id: string; unsure: boolean }>(
+    "SELECT id, unsure FROM appointment_filing WHERE status = 'DRAFT' AND tries > 0 ORDER BY due_on",
+  );
+  let sent = 0;
+  for (const { id, unsure } of waiting) {
+    if (unsure) continue;
+    if ((await submitFiling(ctx, ports, id)).filed) sent += 1;
+  }
+  return { sent, waiting: waiting.length - sent };
+};
+
 /** Sends a draft, or sends a rejected request again. The filing keeps its one history. */
 export const submitFiling = async (ctx: Ctx, ports: Ports, id: string): Promise<FilingOutcome> => {
   const filing = await lockFiling(ctx, id);
@@ -150,19 +195,25 @@ export const submitFiling = async (ctx: Ctx, ports: Ports, id: string): Promise<
     throw conflict('This request has already been sent.');
   if (!filing.npn) throw conflict(`${filing.name} has no NPN, which the state needs.`);
   await ctx.tx.query(
-    'UPDATE appointment_filing SET tries = tries + 1, submitted_at = now() WHERE id = $1',
+    'UPDATE appointment_filing SET tries = tries + 1, submitted_at = now(), unsure = false WHERE id = $1',
     [id],
   );
-  const answer = await ports.appointments.file(
-    {
-      action: filing.action,
-      npn: filing.npn,
-      state: filing.state,
-      lineOfAuthority: filing.line_of_authority,
-      company: filing.company_code,
-    },
-    ctx.tx,
-  );
+  const answer = await ports.appointments
+    .file(
+      {
+        action: filing.action,
+        npn: filing.npn,
+        state: filing.state,
+        lineOfAuthority: filing.line_of_authority,
+        company: filing.company_code,
+      },
+      ctx.tx,
+    )
+    .catch((failure: unknown) => {
+      if (failure instanceof ServiceDown) return failure;
+      throw failure;
+    });
+  if (answer instanceof ServiceDown) return notSent(ctx, filing, answer);
   await applyAnswer(ctx, filing, answer);
   return { filed: answer.outcome !== 'REJECTED', reason: answer.note };
 };
@@ -194,8 +245,9 @@ export const checkOpenFilings = async (ctx: Ctx, ports: Ports): Promise<number> 
   let decided = 0;
   for (const { id } of open) {
     const filing = await lockFiling(ctx, id);
-    const answer = await ports.appointments.check(filing.reference ?? '');
-    if (answer.outcome === 'SUBMITTED') continue;
+    const answer = await ports.appointments.check(filing.reference ?? '').catch(() => null);
+    // No answer is not an acceptance. The request stays open and is asked about again.
+    if (!answer || answer.outcome === 'SUBMITTED') continue;
     await applyAnswer(ctx, filing, answer);
     decided += 1;
   }

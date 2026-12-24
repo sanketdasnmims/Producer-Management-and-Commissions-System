@@ -38,6 +38,7 @@ const PATHS: Record<string, (change: Change) => string> = {
       ? '/configuration/products'
       : '/configuration/rules',
   parameters: () => '/configuration/limits',
+  holds: () => '/configuration/holds',
   incentives: () => '/configuration/programs',
   hierarchy: () => '/production/hierarchy',
 };

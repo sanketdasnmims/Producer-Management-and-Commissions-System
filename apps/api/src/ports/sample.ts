@@ -87,6 +87,7 @@ export const samplePorts = (
     check: async (reference) => ({ outcome: 'ACCEPTED', reference, note: NOT_SENT }),
   },
   screening: {
+    simulated: true,
     order: async ({ npn }) => ({
       background: npn.endsWith('7')
         ? {
@@ -159,7 +160,25 @@ export const samplePorts = (
     completed: async (npn) =>
       npn.endsWith('6')
         ? []
-        : [{ course: AML_COURSE, provider: 'LIMRA (sample)', completedOn: addMonths(today(), -8) }],
+        : [
+            {
+              course: AML_COURSE,
+              provider: 'LIMRA (sample)',
+              completedOn: addMonths(today(), -8),
+            },
+            // An NPN ending in 4 has also done continuing education, with hours for one state.
+            ...(npn.endsWith('4')
+              ? [
+                  {
+                    course: 'Ethics refresher (sample)',
+                    provider: 'Kaplan (sample)',
+                    completedOn: addMonths(today(), -2),
+                    hours: 3,
+                    state: 'OH',
+                  },
+                ]
+              : []),
+          ],
   },
   identity: demoIdentity(),
 });

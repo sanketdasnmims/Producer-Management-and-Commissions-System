@@ -25,6 +25,23 @@ export const syncTraining = async (
       [party.id, item.course, item.provider, item.completedOn, ports.training.source],
     );
     added += rows.length;
+    if (!item.hours || !item.state) continue;
+    const credits = await ctx.tx.query(
+      `INSERT INTO education_credit (party_id, state, course, provider, hours, completed_on, source)
+       SELECT $1, $2, $3, $4, $5, $6, $7
+       WHERE NOT EXISTS (SELECT 1 FROM education_credit WHERE party_id = $1 AND state = $2 AND course = $3 AND completed_on = $6)
+       RETURNING id`,
+      [
+        party.id,
+        item.state,
+        item.course,
+        item.provider,
+        item.hours,
+        item.completedOn,
+        ports.training.source,
+      ],
+    );
+    added += credits.length;
   }
   if (added > 0)
     await audit(ctx, {

@@ -58,6 +58,7 @@ export interface ProducerDetail {
   readonly contactBy: string;
   readonly bankChangedOn: IsoDate | null;
   readonly payHold: string | null;
+  readonly taxTreatment: 'REPORTED' | 'NOT_REPORTED' | 'WITHHELD';
   readonly syncedAt: string | null;
   readonly syncSource: string | null;
   readonly syncProblem: string | null;
@@ -100,7 +101,7 @@ export const getProducer = async (ctx: Ctx, id: string): Promise<ProducerDetail>
     `SELECT id, name, kind, npn, email, channel, status, pay_frequency AS "payFrequency",
             bank_last4 AS "bankLast4", phone, address_line AS "addressLine", city, home_state AS "homeState",
             postal_code AS "postalCode", contact_by AS "contactBy", mailing_address AS "mailingAddress", tax_id_last4 AS "taxIdEnding", bank_changed_on AS "bankChangedOn",
-            pay_hold_reason AS "payHold", synced_at::text AS "syncedAt", sync_source AS "syncSource",
+            pay_hold_reason AS "payHold", tax_treatment AS "taxTreatment", synced_at::text AS "syncedAt", sync_source AS "syncSource",
             sync_problem AS "syncProblem", ended_on AS "endedOn", ended_reason AS "endedReason", renewals_end_on AS "renewalsEndOn",
             (SELECT coalesce(sum(advanced - repaid - recovered - written_off), 0) FROM advance_account
              WHERE party_id = party.id)::text AS owed,

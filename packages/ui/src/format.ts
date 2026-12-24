@@ -56,6 +56,14 @@ export const MEANINGS: Readonly<Record<string, string>> = {
   FACE_AMOUNT: 'What a life policy pays when the insured person dies.',
   PREMIUM_IN_FORCE: 'Yearly premium of every policy that has not ended.',
 };
+/** "at 3:20 PM" today, otherwise the date and the time. */
+export const showWhen = (at: string): string => {
+  const then = new Date(at);
+  const time = then.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return then.toDateString() === new Date().toDateString()
+    ? `today at ${time}`
+    : `${then.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at ${time}`;
+};
 export const kindName = (kind: string): string => KIND_NAMES[kind] ?? words(kind);
 
 /** Turns a stored code such as FIRST_BUSINESS into "First business". */

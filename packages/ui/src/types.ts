@@ -65,6 +65,7 @@ export interface Payment {
   readonly openingBalance: string;
   readonly activity: string;
   readonly paid: string;
+  readonly withheld: string;
   readonly closingBalance: string;
   readonly holdReason: string | null;
   readonly unusual?: string | null;
@@ -215,6 +216,7 @@ export interface Producer {
   }[];
   readonly bankChangedOn: string | null;
   readonly payHold: string | null;
+  readonly taxTreatment: 'REPORTED' | 'NOT_REPORTED' | 'WITHHELD';
   readonly syncedAt: string | null;
   readonly syncSource: string | null;
   readonly syncProblem: string | null;
@@ -350,6 +352,15 @@ export interface Configuration {
     readonly educationHours: number | null;
     readonly educationMonths: number;
   }[];
+  readonly holdRules: {
+    readonly code: string;
+    readonly kind: string;
+    readonly value: number | null;
+    readonly states: string[];
+    readonly levels: string[];
+    readonly reason: string;
+    readonly isOn: boolean;
+  }[];
   readonly programs: (Program & { readonly levels: ProgramLevel[] })[];
   readonly trainingRules: {
     readonly id: string;
@@ -468,6 +479,8 @@ export interface PortalSettings {
       readonly help: string;
       readonly input: StepInput | null;
       readonly visible: boolean;
+      readonly lines: readonly ProductLine[];
+      readonly who: 'EVERYONE' | 'PERSON' | 'BUSINESS';
     }[];
   };
   readonly assistant: { readonly enabled: boolean; readonly suggestions: readonly string[] };
