@@ -38,7 +38,7 @@ export const ClearanceMap = ({
   if (cells.length === 0) return <p className="note">No license is on file yet.</p>;
   return (
     <div className="stack">
-      <div style={{ overflowX: 'auto' }}>
+      <div className="map-wrap">
         <table className="map">
           <thead>
             <tr>

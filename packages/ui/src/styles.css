@@ -1283,11 +1283,17 @@ a.figure:hover {
   border-top: 1px solid var(--line);
 }
 
-/* Clearance map */
+/* Clearance map. Its own width decides the spacing, because the assistant can narrow it. */
+.map-wrap {
+  container: map / inline-size;
+  overflow-x: auto;
+}
 .map {
   width: 100%;
   /* Equal columns, so every line of business shows on a phone without scrolling sideways. */
   table-layout: fixed;
+  /* Narrower than any usual phone. Below this it scrolls instead of overlapping. */
+  min-width: 18rem;
   border-collapse: collapse;
 }
 .map th,
@@ -1315,7 +1321,7 @@ a.figure:hover {
 .map .tag {
   white-space: normal;
 }
-@media (max-width: 480px) {
+@container map (max-width: 30rem) {
   .map th {
     padding-inline: 0.35rem;
     font-size: 0.8rem;

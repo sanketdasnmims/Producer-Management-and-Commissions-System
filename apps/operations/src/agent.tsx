@@ -270,6 +270,13 @@ export const Agent = () => {
             ) : null}
           </>
         ) : null}
+        {plan && (phase === 'PLANNED' || phase === 'TESTED')
+          ? plan.warnings.map((text) => (
+              <p key={text} className="note hold">
+                {text}
+              </p>
+            ))
+          : null}
         {!set?.effect && effect && phase === 'PLANNED' ? <EffectNote effect={effect} /> : null}
         {set?.effect ? <EffectNote effect={set.effect} /> : null}
         {phase === 'LIVE' ? (

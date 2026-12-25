@@ -440,6 +440,8 @@ export interface AgentPlan {
   }[];
   readonly questions: string[];
   readonly refused: string[];
+  /** What the plan does beyond its words, such as an upline left without an override. */
+  readonly warnings: string[];
   readonly plannedBy: 'MODEL' | 'RULES';
   /** The wish that was planned, with the answers given to questions about it. */
   readonly request: string;

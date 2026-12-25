@@ -5,6 +5,14 @@ import { PARAMETERS } from '../modules/parameters.js';
 import { loadPlans, loadRates } from '../modules/terms.js';
 import type { LanguageModel } from './language-model.js';
 import { type DraftChange, type DraftPlan, draftPlanSchema } from './plan-schema.js';
+import {
+  CONFIRMED,
+  answerToDirection,
+  againstTheWords,
+  directionIn,
+  lostOverrides,
+  rateStep,
+} from './rate-direction.js';
 import { type Setup, planByRules, startsFresh } from './rule-planner.js';
 
 export type Screen =
@@ -23,6 +31,8 @@ export interface AgentPlan {
   readonly steps: readonly AgentStep[];
   readonly questions: readonly string[];
   readonly refused: readonly string[];
+  /** What the plan does beyond the words of the request, for the person to know before it starts. */
+  readonly warnings: readonly string[];
   readonly plannedBy: 'MODEL' | 'RULES';
   /** What was planned. A new wish leaves the earlier one behind. */
   readonly request: string;
@@ -71,6 +81,7 @@ A new plan needs its name and whether it pays on written or collected premium. A
 A bonus program needs its dates, what to reach and what it pays.
 For a state rule, keep the current days to file unless the request gives new ones.
 When no start date is given, use the first day of next month. Dates are YYYY-MM-DD.
+If the request says raise or bump and the new rate is below the current one, or says lower and it is above, still return the change: the system asks about it.
 For "raise by N points", add N to the current value in the setup for each matching row.
 Never plan payments, bank details, access rights or changes to history. List those under "refused".
 Each <answer> answers a question you asked about the request before. Never ask for something the request or an answer already gives, and never ask the same question twice.
@@ -160,12 +171,35 @@ const resolveName = (
   return only;
 };
 
+const doubtAbout = (
+  draft: DraftPlan,
+  request: string,
+  answers: readonly string[],
+  setup: AgentSetup,
+): string | null => {
+  const direction = directionIn(request);
+  // "Raise by 2 points" was added up from the current rate.
+  if (!direction || /\bpoints?\b|\bby\s+\d/i.test(request)) return null;
+  const doubt = againstTheWords(
+    draft.changes.flatMap((change) => (change.type === 'SET_RATE' ? [{ change, direction }] : [])),
+    setup,
+  );
+  // The last answer can only be a yes to this if this is what it would have been asked.
+  const last = answers.at(-1);
+  return doubt && last && answerToDirection(doubt, last) === CONFIRMED ? null : doubt;
+};
+
 /** Checks every drafted step against real records and the shared schema. Nothing is saved. */
 export const finishPlan = (
   setup: AgentSetup,
-  { draft, plannedBy, request, answers }: Drafted,
+  { draft: made, plannedBy, request, answers }: Drafted,
 ): AgentPlan => {
-  const questions = [...draft.questions];
+  // The rules ask this while they plan. A model is not relied on to notice.
+  const doubt = plannedBy === 'MODEL' ? doubtAbout(made, request, answers, setup) : null;
+  const draft = doubt
+    ? { ...made, changes: made.changes.filter((change) => change.type !== 'SET_RATE') }
+    : made;
+  const questions = [...draft.questions, ...(doubt ? [doubt] : [])];
   const steps: AgentStep[] = [];
   const resolve = (change: DraftChange): unknown => {
     if (change.type === 'ASSIGN_PLAN') {
@@ -218,7 +252,11 @@ export const finishPlan = (
     } else {
       steps.push({
         change: change.data,
-        say: describeChange(change.data, names),
+        say: describeChange(
+          change.data,
+          names,
+          change.data.type === 'SET_RATE' ? rateStep(change.data, setup) : undefined,
+        ),
         ...place(change.data),
       });
     }
@@ -228,6 +266,10 @@ export const finishPlan = (
     steps,
     questions,
     refused: draft.refused,
+    warnings: lostOverrides(
+      steps.map((step) => step.change).filter((change) => change.type === 'SET_RATE'),
+      setup,
+    ),
     plannedBy,
     request,
     answers,

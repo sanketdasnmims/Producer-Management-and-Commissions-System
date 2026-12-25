@@ -281,10 +281,12 @@ const bandsOf = (change: RateChange) => {
 export const describeChange = (
   change: Change,
   names: Readonly<Record<string, string>> = {},
+  /** "80% to 70%", where the rate there is now is known. */
+  rate?: string,
 ): string => {
   switch (change.type) {
     case 'SET_RATE':
-      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${names[change.productCode] ?? change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}${bandText(change)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
+      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${names[change.productCode] ?? change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}${bandText(change)}: ${rate ?? change.value} from ${formatDate(change.effectiveFrom)}`;
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':

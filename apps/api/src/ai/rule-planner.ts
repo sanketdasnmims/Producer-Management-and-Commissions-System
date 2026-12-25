@@ -2,6 +2,17 @@ import { type IsoDate, addDays, addMonths, dec } from '@pmc/domain';
 import { PARAMETERS, type ParameterKey } from '../modules/parameters.js';
 import type { DraftChange, DraftPlan } from './plan-schema.js';
 import {
+  CONFIRMED,
+  type Direction,
+  OTHER_RATE,
+  type RateNow,
+  type Worded,
+  againstTheWords,
+  answerToDirection,
+  directionIn,
+  nearestRates,
+} from './rate-direction.js';
+import {
   findDate,
   findLine,
   findState,
@@ -13,17 +24,12 @@ import {
 
 export interface Setup {
   readonly today: IsoDate;
-  readonly plans: readonly { readonly code: string; readonly name: string }[];
-  readonly rates: readonly {
-    readonly planCode: string;
-    readonly level: string;
-    readonly state: string | null;
-    readonly productCode?: string | null;
-    readonly yearFrom: number;
-    readonly yearTo: number;
-    readonly value: string;
-    readonly effectiveTo: IsoDate | null;
+  readonly plans: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly method?: string;
   }[];
+  readonly rates: readonly RateNow[];
   readonly parties?: readonly { readonly name: string }[];
   readonly levels: readonly string[];
   readonly names: Readonly<Record<string, string>>;
@@ -539,6 +545,7 @@ interface Wanted {
   readonly years: readonly [number, number] | null;
   readonly by: number | null;
   readonly value: number | null;
+  readonly direction: Direction | null;
 }
 /** One wish for each amount, so "80% first year and 6% on renewals" is two and nothing is lost. */
 const wishesIn = (text: string, setup: Setup, levels: readonly string[]): Wanted[] => {
@@ -551,6 +558,7 @@ const wishesIn = (text: string, setup: Setup, levels: readonly string[]): Wanted
       years: years ? yearsOf(years) : (from?.years ?? null),
       by: moveBy(part),
       value: rateIn(part),
+      direction: directionIn(part) ?? directionIn(text),
     };
   };
   const whole = { ...wish(text, null), levels: all };
@@ -604,10 +612,22 @@ const planRate = (text: string, setup: Setup): Part => {
     };
   }
   // Names and dates can hold words and numbers that look like levels, years or rates.
-  const rest = [plan.name, ...products.map((item) => item.name)].reduce(
+  const named = [plan.name, ...products.map((item) => item.name)].reduce(
     (words, name) => words.replace(new RegExp(name.replace(/[^A-Za-z0-9 ]/g, '.'), 'gi'), ' '),
     withoutDates(text),
   );
+  const confirmed = named.includes(CONFIRMED);
+  const corrected = /.*\bmake it (\d+(?:\.\d+)?)%/is.exec(named)?.[1];
+  // A rate given as an answer takes the place of the one it corrects.
+  const rest = corrected
+    ? `${named
+        .replaceAll(OTHER_RATE, ' ')
+        .replace(/\bmake it\b/gi, ' ')
+        .replace(
+          /(?:\bfrom\s+\d+(?:\.\d+)?\s*%?\s+)?(?:\bto\s+)?\d+(?:\.\d+)?\s*(?:%|percent)/gi,
+          ' ',
+        )} to ${corrected}%`
+    : named.replaceAll(CONFIRMED, ' ');
   const limit =
     /\b(under|over|above|below|ages?|aged|older than|younger than)\s+\$?\d+|\bface amounts?\b|\b(new|existing|top) producers\b/i.exec(
       rest,
@@ -625,7 +645,10 @@ const planRate = (text: string, setup: Setup): Part => {
     return {
       question: `Which level should change: ${levels.map((level) => setup.names[level] ?? level).join(', ')}, or all levels?`,
     };
-  if (wishes.some((wish) => wish.by === null && wish.value === null))
+  if (
+    (!corrected && rest.includes(OTHER_RATE)) ||
+    wishes.some((wish) => wish.by === null && wish.value === null)
+  )
     return { question: `What should the new rate be for ${plan.name}?` };
   // Every amount has to land somewhere, or pay would differ from what was typed.
   const amounts = [...rest.matchAll(/\d+(?:\.\d+)?\s*(?:%|percent)/gi)].map(([amount]) => amount);
@@ -644,7 +667,7 @@ const planRate = (text: string, setup: Setup): Part => {
   }
   const states = findStates(rest);
   const effectiveFrom = findDate(text, setup.today) ?? firstOfNextMonth(setup.today);
-  const changes: DraftChange[] = [];
+  const worded: Worded[] = [];
   for (const wish of wishes)
     for (const level of wish.levels)
       for (const state of states.length > 0 ? states : [null])
@@ -652,17 +675,11 @@ const planRate = (text: string, setup: Setup): Part => {
           ? products.map((item) => item.code)
           : [null]) {
           const [from] = wish.years ?? [null];
-          const matching = rows.filter(
-            (row) =>
-              row.level === level &&
-              (from === null || (row.yearFrom <= from && from <= row.yearTo)),
+          const base = nearestRates(
+            setup.rates,
+            { planCode: plan.code, level, state, productCode },
+            from,
           );
-          // The closest rate there is: for this state and product, then for one of them, then the general one.
-          const near = (row: Setup['rates'][number]): number =>
-            (row.state === state ? 2 : row.state === null ? 0 : -9) +
-            ((row.productCode ?? null) === productCode ? 1 : row.productCode ? -9 : 0);
-          const best = Math.max(...matching.map(near));
-          const base = best < 0 ? [] : matching.filter((row) => near(row) === best);
           const name = setup.names[level] ?? level;
           if (base.length > 1 && wish.by === null)
             return {
@@ -678,8 +695,8 @@ const planRate = (text: string, setup: Setup): Part => {
                     .toNumber();
             if (value < 0)
               return { question: `That would take ${name} below zero. What rate did you mean?` };
-            changes.push({
-              type: 'SET_RATE',
+            const change = {
+              type: 'SET_RATE' as const,
               planCode: plan.code,
               productCode,
               state,
@@ -688,9 +705,21 @@ const planRate = (text: string, setup: Setup): Part => {
               yearTo: row.yearTo,
               value,
               effectiveFrom,
-            });
+            };
+            // A step such as "by 2 points" always goes the way it says.
+            worded.push({ change, direction: wish.by === null ? wish.direction : null });
           }
         }
+  const places = worded.map(({ change }) =>
+    [change.level, change.state, change.productCode, change.yearFrom].join(),
+  );
+  if (new Set(places).size < places.length)
+    return {
+      question: `You gave ${amounts.join(' and ')}. Say which level each one is for, such as "80% for producers and 90% for general agencies".`,
+    };
+  const doubt = confirmed ? null : againstTheWords(worded, setup);
+  if (doubt) return { question: doubt };
+  const changes = worded.map(({ change }) => change);
   return changes.length > 0
     ? { changes }
     : { question: `${plan.name} has no rate for that level and year. Which one did you mean?` };
@@ -721,11 +750,17 @@ const NEVER = [
 
 /** A short answer in the words the question needs: "85" to a rate is "to 85%". */
 const asAnswer = (question: string, answer: string): string => {
+  const direction = answerToDirection(question, answer);
+  if (direction) return direction;
   const bare = /^\$?\s?\d[\d,.]*\s*%?$/.test(answer) ? answer.replace(/[%$\s]/g, '') : null;
   if (/be called/.test(question))
     return /called|named|["“]/i.test(answer) ? answer : `called ${answer}`;
   if (/How many months/.test(question) && bare) return `${bare} months`;
-  if (/new rate|What rate|should .* pay, and/.test(question) && bare) return `to ${bare}%`;
+  if (/new rate/.test(question)) {
+    const rate = bare ?? /(\d+(?:\.\d+)?)\s*(?:%|percent)/i.exec(answer)?.[1];
+    if (rate) return `make it ${rate}%`;
+  }
+  if (/What rate|should .* pay, and/.test(question) && bare) return `to ${bare}%`;
   if (/first year or renewals/.test(question) && /^(the )?first$/i.test(answer))
     return 'first year';
   if (/^Do you mean/.test(question))
@@ -786,19 +821,23 @@ export const planByRules = (
     }
     let text = request;
     let part = planOne(text, known);
+    let asked = part?.question ?? NOT_UNDERSTOOD;
     for (const answer of answers) {
       if (part?.changes) break;
-      const asked = part?.question ?? NOT_UNDERSTOOD;
       const next = `${text.replace(EXCEPT, '')}, ${asAnswer(asked, inDigits(answer))}`;
       const again = planOne(next, known);
       // The same question twice helps nobody. Say what is wrong with the answer instead.
-      const stuck = again?.question === part?.question && !again?.changes;
+      const stuck = !again?.changes && (again?.question ?? NOT_UNDERSTOOD) === asked;
       part = stuck
         ? {
             question: `I could not use "${answer}" to answer that. Say the whole change again in one sentence, or make it on its own page.`,
           }
         : again;
-      text = stuck ? text : next;
+      // An answer that did not help leaves the question open for the next one.
+      if (!stuck) {
+        text = next;
+        asked = part?.question ?? NOT_UNDERSTOOD;
+      }
     }
     if (part?.changes) {
       changes.push(...part.changes);
@@ -832,6 +871,7 @@ const ACTION =
 export const startsFresh = (text: string, setup: Setup): boolean => {
   const alone = planByRules(text, setup);
   if (alone.changes.length > 0 || alone.refused.length > 0) return true;
+  if (/^\s*(yes|yeah|yep|no|nope|nah|ok|okay|sure|correct|right)\b/i.test(text)) return false;
   return (
     ACTION.test(text) && text.trim().split(/\s+/).length >= 5 && !/\b(it|that|them)\b/i.test(text)
   );

@@ -11,6 +11,7 @@ import { listPayments, nextPay } from '../modules/runs.js';
 import { listPolicies } from '../modules/sales.js';
 import { listWorkItems } from '../modules/work-items.js';
 import { answerFromContract } from './contract-answers.js';
+import { namesPeriod, periodIn } from './period.js';
 import type { Question } from './question.js';
 
 export { partsOf, understand } from './question.js';
@@ -127,21 +128,6 @@ const HOW_TO: readonly (readonly [RegExp, string, string, string])[] = [
   [/\binvite\b/i, 'Open My team. An agency can invite producers there.', 'My team', '/team'],
 ];
 
-const months = [
-  'january',
-  'february',
-  'march',
-  'april',
-  'may',
-  'june',
-  'july',
-  'august',
-  'september',
-  'october',
-  'november',
-  'december',
-];
-
 const pastPay = async (ctx: Ctx, subject: Subject, text: string): Promise<Answer> => {
   const source = {
     label: 'Pay',
@@ -154,35 +140,32 @@ const pastPay = async (ctx: Ctx, subject: Subject, text: string): Promise<Answer
       `No payment has been made to ${subject.self ? 'you' : subject.name} yet.`,
       source,
     );
-  const year = ctx.today.slice(0, 4);
-  const total = (rows: typeof payments): string =>
-    formatMoney(rows.reduce((sum, row) => sum.plus(row.paid), dec(0)));
-  const month = months.findIndex((name) => new RegExp(`\\bin ${name}\\b`, 'i').test(text));
-  if (month >= 0) {
-    const asked = /\b(20\d{2})\b/.exec(text)?.[1];
-    const key = String(month + 1).padStart(2, '0');
-    const found = payments.filter(
-      (row) =>
-        row.periodEnd.slice(5, 7) === key &&
-        (asked
-          ? row.periodEnd.startsWith(asked)
-          : row.periodEnd > `${Number(year) - 1}${ctx.today.slice(4)}`),
+  if (namesPeriod(text)) {
+    const period = periodIn(text, ctx.today);
+    if (!period || /\bweek\b/i.test(text))
+      return unsure(
+        !subject.self,
+        'I can add up payments for a month, a quarter or a year, but not for the time you named. The Pay page lists every payment.',
+      );
+    const rows = payments.filter(
+      (row) => row.periodEnd >= period.from && row.periodEnd <= period.to,
     );
-    const name = `${(months[month] ?? '').replace(/^./, (letter) => letter.toUpperCase())}${asked ? ` ${asked}` : ''}`;
+    const sum = formatMoney(rows.reduce((all, row) => all.plus(row.paid), dec(0)));
+    if (period.label.endsWith('so far'))
+      return answer(
+        `${sum} has been paid so far in ${period.from.slice(0, 4)}, in ${rows.length} ${rows.length === 1 ? 'payment' : 'payments'}.`,
+        source,
+      );
     return answer(
-      found.length > 0
-        ? `${total(found)} was paid for ${name}, in ${found.length === 1 ? 'one payment' : `${found.length} payments`}.`
-        : `I found no payment for ${name}.`,
+      rows.length > 0
+        ? `${sum} was paid for ${period.label}, in ${rows.length === 1 ? 'one payment' : `${rows.length} payments`}.`
+        : `I found no payment for ${period.label}.`,
       source,
     );
   }
-  if (/\b(this year|so far|year to date|ytd)\b/i.test(text)) {
-    const rows = payments.filter((row) => row.periodEnd.startsWith(year));
-    return answer(
-      `${total(rows)} has been paid so far in ${year}, in ${rows.length} ${rows.length === 1 ? 'payment' : 'payments'}.`,
-      source,
-    );
-  }
+  // "The last three payments" is a list, and one of them is not the answer.
+  if (/\b(last|latest|recent|previous) (\d+|two|three|four|five|six|few|several)\b/i.test(text))
+    return unsure(!subject.self);
   return answer(
     `The last payment was ${formatMoney(last.paid)}, for the period to ${formatDate(last.periodEnd)}.${last.holdReason ? ` It is held: ${last.holdReason}` : ''}`,
     source,
@@ -355,6 +338,32 @@ const earn = async (ctx: Ctx, subject: Subject, question: Question): Promise<Ans
   );
 };
 
+/** These answers cover every product at once, so they are no answer about one of them. */
+const WHOLE_PAY: ReadonlySet<Question['intent']> = new Set([
+  'NEXT_PAY',
+  'PAST_PAY',
+  'PAY_TERMS',
+  'HELD',
+  'ADVANCES',
+  'BONUS',
+  'POLICIES',
+]);
+const namesProduct = async (ctx: Ctx, text: string): Promise<boolean> =>
+  (
+    await ctx.tx.query(
+      'SELECT 1 FROM product WHERE position(lower(name) IN lower($1)) > 0 LIMIT 1',
+      [text],
+    )
+  ).length > 0;
+
+/** The state and line a question names, so the answer says what it counted. */
+const place = ({ state, productLine }: Question): { state: string; line: string } => ({
+  state: state ? ` in ${state}` : '',
+  line: productLine
+    ? ` ${{ PC: 'P&C', LIFE: 'life', ANNUITY: 'annuity', GROUP: 'group' }[productLine]}`
+    : '',
+});
+
 export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => {
   const staff = isOperations(ctx);
   if (question.intent === 'MY_WORK' && staff) {
@@ -378,6 +387,8 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
       suggestions: [],
     };
   if (question.intent === 'UNKNOWN' || question.intent === 'MY_WORK') return unsure(staff);
+  if (WHOLE_PAY.has(question.intent) && (await namesProduct(ctx, question.text)))
+    return unsure(staff);
   const who = subject.self ? 'You' : subject.name;
   const have = subject.self ? 'have' : 'has';
   const pay = {
@@ -421,45 +432,73 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
         label: 'Business',
         path: subject.self ? '/business' : `/production/producers/${subject.id}`,
       };
-      const year = ctx.today.slice(0, 4);
-      const all = await listPolicies(ctx, { partyIds: [subject.id], limit: 5000 });
+      const all = (await listPolicies(ctx, { partyIds: [subject.id], limit: 5000 })).filter(
+        (item) =>
+          (!question.state || item.state === question.state) &&
+          (!question.productLine || item.productLine === question.productLine),
+      );
+      const which = place(question);
       if (/\b(laps\w*|cancel\w*|ended|lost|surrender\w*)\b/i.test(question.text)) {
+        const period = periodIn(
+          namesPeriod(question.text) ? question.text : 'this year',
+          ctx.today,
+        );
+        if (!period) return unsure(staff);
         const rows = all.filter(
           (item) =>
-            item.endedOn?.startsWith(year) &&
+            item.endedOn !== null &&
+            item.endedOn >= period.from &&
+            item.endedOn <= period.to &&
             (!/\blaps/i.test(question.text) || item.endReason === 'LAPSED'),
         );
+        const time = period.label.replace(/ so far$/, '');
         return answer(
           rows.length > 0
-            ? `${rows.length} in ${year}: ${rows
+            ? `${rows.length} in ${time}: ${rows
                 .slice(0, 8)
-                .map((row) => `${row.number} (${formatDate(row.endedOn ?? year)})`)
+                .map((row) => `${row.number} (${formatDate(row.endedOn ?? ctx.today)})`)
                 .join(', ')}${rows.length > 8 ? ' and more' : ''}.`
-            : `None in ${year}.`,
+            : `None in ${time}.`,
           business,
         );
       }
+      // How many there are now is no answer about another time.
+      if (namesPeriod(question.text)) return unsure(staff);
       const active = all.filter((item) => item.status === 'IN_FORCE').length;
-      return answer(`${who} ${have} ${active} policies in force, of ${all.length} sold.`, business);
+      return answer(
+        `${who} ${have} ${active}${which.line} policies${which.state} in force, of ${all.length} sold.`,
+        business,
+      );
     }
     case 'PRODUCTION': {
-      const year = ctx.today.slice(0, 4);
-      if (
-        /\b(last|previous) (year|month|quarter|week)|\bin (20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(
-          question.text,
-        )
-      )
+      const period = periodIn(namesPeriod(question.text) ? question.text : 'this year', ctx.today);
+      if (!period)
         return unsure(
           staff,
-          'I can only add up this year. The Business page shows every policy with its date.',
+          'I can add up sales for a month, a quarter or a year, but not for the time you named. The Business page shows every policy with its date.',
         );
+      const lower = question.text.toLowerCase();
+      const [product] = (
+        await ctx.tx.query<{ id: string; name: string }>('SELECT id, name FROM product')
+      ).filter((item) => lower.includes(item.name.toLowerCase()));
       const [row] = await ctx.tx.query<{ premium: string; policies: number }>(
         `SELECT coalesce(sum(y.annual_premium * s.credit_pct / 100), 0)::numeric(14,2)::text AS premium, count(DISTINCT y.id)::int AS policies
-         FROM policy_seller s JOIN policy y ON y.id = s.policy_id WHERE s.party_id = $1 AND y.sale_date BETWEEN $2 AND $3`,
-        [subject.id, `${year}-01-01`, ctx.today],
+         FROM policy_seller s JOIN policy y ON y.id = s.policy_id JOIN product d ON d.id = y.product_id
+         WHERE s.party_id = $1 AND y.sale_date BETWEEN $2 AND $3
+           AND ($4::text IS NULL OR y.state = $4) AND ($5::text IS NULL OR d.product_line = $5) AND ($6::uuid IS NULL OR d.id = $6)`,
+        [
+          subject.id,
+          period.from,
+          period.to,
+          question.state,
+          product ? null : question.productLine,
+          product?.id ?? null,
+        ],
       );
+      const count = row?.policies ?? 0;
+      const which = place(question);
       return answer(
-        `${who} sold ${formatMoney(row?.premium ?? 0)} of yearly premium in ${year} so far, on ${row?.policies ?? 0} policies.`,
+        `${who} sold ${formatMoney(row?.premium ?? 0)} of yearly premium${which.state} ${period.label.includes(' to ') ? 'from' : 'in'} ${period.label}, on ${count}${product ? ` ${product.name}` : which.line} ${count === 1 ? 'policy' : 'policies'}.`,
         {
           label: 'Business',
           path: subject.self ? '/business' : `/production/producers/${subject.id}`,
