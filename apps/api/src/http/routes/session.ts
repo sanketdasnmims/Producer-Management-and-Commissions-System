@@ -180,7 +180,8 @@ export const sessionRoutes = (
 
   app.get('/api/session', async (request) => {
     const { actor, tenant, email } = requireSignIn(request);
-    const { levels, party, logo } = await services.db.tenant(tenant.id, async (tx) => ({
+    const { levels, party, logo, ownKey } = await services.db.tenant(tenant.id, async (tx) => ({
+      ownKey: (await tx.query('SELECT 1 FROM ai_connection')).length > 0,
       levels: await levelNames({ tx, actor, today: services.today(), via: 'PERSON' }),
       logo: (await livePortal({ tx, actor, today: services.today(), via: 'PERSON' })).brand.logo,
       party: actor.partyId
@@ -211,7 +212,7 @@ export const sessionRoutes = (
         usesSampleData: tenant.usesSampleData,
       },
       today: services.today(),
-      aiModel: services.model !== null,
+      aiModel: ownKey || services.model !== null,
     };
   });
 

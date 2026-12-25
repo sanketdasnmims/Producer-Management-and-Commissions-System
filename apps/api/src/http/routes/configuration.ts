@@ -1,3 +1,12 @@
+import { orByRules } from '../../ai/language-model.js';
+import {
+  aiKeyInput,
+  checkKey,
+  mayChangeAi,
+  readAi,
+  removeKey,
+  saveKey,
+} from '../../modules/ai-connection.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { draftPlan, finishPlan, loadAgentSetup } from '../../ai/agent.js';
@@ -35,8 +44,16 @@ import {
 } from '../../modules/workflows.js';
 import { tryPlan } from '../../modules/what-if.js';
 import { loadPlans, loadRates } from '../../modules/terms.js';
-import { forbidden } from '../errors.js';
-import { type Services, byId, requireSignIn, routesFor, withCtx } from '../route.js';
+import { forbidden, invalid } from '../errors.js';
+import {
+  type Services,
+  byId,
+  requireSignIn,
+  routesFor,
+  withCtx,
+  type Run,
+  modelOf,
+} from '../route.js';
 import { percent, positiveAmount, state, upload } from '../schemas.js';
 
 const readConfiguration = async (ctx: Ctx) => {
@@ -175,8 +192,10 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     for: 'OPERATIONS',
     body: upload,
     handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
-    after: (minimumConfidence, body) =>
-      readRateSchedule(body, services.today(), { model: services.model, minimumConfidence }),
+    after: async (minimumConfidence, body, run) =>
+      orByRules(await modelOf(services, run), (model) =>
+        readRateSchedule(body, services.today(), { model, minimumConfidence }),
+      ),
   });
   route('GET', '/api/workflows', {
     for: 'OPERATIONS',
@@ -247,6 +266,25 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
       ),
   });
 
+  route('GET', '/api/ai-connection', {
+    for: 'OPERATIONS',
+    handle: (ctx) => readAi(ctx, services.model !== null),
+  });
+  // Tried first and saved after, so a key that does not work never replaces one that does.
+  app.put(
+    '/api/ai-connection',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request) => {
+      if (requireSignIn(request).actor.role !== 'OPERATIONS') throw forbidden();
+      const { key } = aiKeyInput.parse(request.body);
+      const run: Run = (work) => withCtx(services, request, work);
+      await run(async (ctx) => mayChangeAi(ctx));
+      await checkKey(services.connectModel, key);
+      await run((ctx) => saveKey(ctx, services.ports.files, key));
+      return { ok: true };
+    },
+  );
+  route('DELETE', '/api/ai-connection', { for: 'OPERATIONS', handle: removeKey });
   const aiLimit = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
 
   /** Plans only. The browser then carries out each step through the routes above (ADR-005). */
@@ -265,8 +303,16 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
       })
       .parse(request.body);
     const setup = await withCtx(services, request, loadAgentSetup);
-    const drafted = await draftPlan(ask, setup, services.model);
-    return finishPlan(setup, drafted);
+    const model = await modelOf(services, (work) => withCtx(services, request, work));
+    // The rules step in when the model cannot be reached. A plan it got wrong is refused, not replaced.
+    return orByRules(model, async (chosen) => {
+      const drafted = await draftPlan(ask, setup, chosen).catch((failure: unknown) => {
+        if (failure instanceof z.ZodError)
+          throw invalid('No safe plan could be made from that. Say it another way.');
+        throw failure;
+      });
+      return finishPlan(setup, drafted);
+    });
   });
 
   app.post('/api/assistant', aiLimit, async (request) => {
@@ -274,10 +320,8 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
       .object({ question: z.string().trim().min(2).max(1000) })
       .parse(request.body);
     // Signed-out callers are refused before any text reaches a model.
-    await withCtx(services, request, async () => undefined);
-    const parts = await Promise.all(
-      partsOf(question).map((part) => understand(part, services.model)),
-    );
+    const model = await modelOf(services, (work) => withCtx(services, request, work));
+    const parts = await Promise.all(partsOf(question).map((part) => understand(part, model)));
     return withCtx(services, request, async (ctx) => {
       const answers = [];
       for (const part of parts) answers.push(await respond(ctx, part));

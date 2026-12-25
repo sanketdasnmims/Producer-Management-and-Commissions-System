@@ -38,6 +38,7 @@ const app = await createServer(
     monitor,
     today,
     demo: config.DEMO_MODE,
+    connectModel: (key) => anthropicModel(key, config.ANTHROPIC_MODEL),
     model: config.ANTHROPIC_API_KEY
       ? anthropicModel(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL)
       : null,

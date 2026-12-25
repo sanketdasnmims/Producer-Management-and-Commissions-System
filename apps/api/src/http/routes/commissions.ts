@@ -1,3 +1,4 @@
+import { orByRules } from '../../ai/language-model.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { readSale } from '../../ai/read-sale.js';
@@ -41,7 +42,7 @@ import {
 import { loadPlans } from '../../modules/terms.js';
 import { previewTransfer, transferBook } from '../../modules/transfers.js';
 import { sendFile } from '../files.js';
-import { type Services, byId, routesFor } from '../route.js';
+import { type Services, byId, routesFor, modelOf } from '../route.js';
 import {
   amount,
   date,
@@ -146,7 +147,10 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
         'SELECT code, name FROM product',
       ),
     }),
-    after: (known, body) => readSale(body, { ...known, today: services.today() }, services.model),
+    after: async (known, body, run) =>
+      orByRules(await modelOf(services, run), (model) =>
+        readSale(body, { ...known, today: services.today() }, model),
+      ),
   });
   route('POST', '/api/policies', {
     for: 'OPERATIONS',

@@ -17,12 +17,13 @@ import '@pmc/ui/styles.css';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
 import { CoursesPage } from './configuration/courses.js';
 import { InactivePage } from './preview/inactive.js';
 import { WorkflowPage, WorkflowsPage } from './configuration/workflows.js';
 import { AccessPage, ConnectionsPage } from './configuration/access.js';
+import { AiPage } from './configuration/ai.js';
 import { SignInSettingsPage } from './configuration/sign-in.js';
 import { ChangePage, ChangesPage, HistoryPage } from './configuration/changes.js';
 import { DraftProvider } from './configuration/draft.js';
@@ -98,6 +99,7 @@ const CONFIGURATION: readonly NavGroup[] = [
       { to: '/configuration/history', label: 'History' },
       { to: '/configuration/access', label: 'People and access' },
       { to: '/configuration/sign-in', label: 'Sign-in' },
+      { to: '/configuration/ai', label: 'AI' },
       { to: '/configuration/connections', label: 'Connections' },
     ],
   },
@@ -241,6 +243,11 @@ const Operations = () => {
                 </button>
               }
             >
+              {session.aiModel ? null : (
+                <p className="quiet small panel-note">
+                  Using built-in rules. <Link to="/configuration/ai">Connect Claude</Link>
+                </p>
+              )}
               {asking ? (
                 <Questions
                   intro="Ask about your work, or name a producer in full and ask about their pay, advances or where they can sell."
@@ -272,6 +279,7 @@ const Operations = () => {
             <Route path="history" element={<HistoryPage />} />
             <Route path="access" element={<AccessPage />} />
             <Route path="sign-in" element={<SignInSettingsPage />} />
+            <Route path="ai" element={<AiPage />} />
             <Route path="connections" element={<ConnectionsPage />} />
           </Route>
           <Route path="production">

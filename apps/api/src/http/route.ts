@@ -1,3 +1,4 @@
+import { type ConnectModel, modelFor } from '../modules/ai-connection.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { LanguageModel } from '../ai/language-model.js';
@@ -14,7 +15,9 @@ export interface Services {
   readonly db: Database;
   readonly ports: Ports;
   readonly monitor: ServiceMonitor;
+  /** From the server's settings. A carrier's own key comes first: use `modelOf`. */
   readonly model: LanguageModel | null;
+  readonly connectModel: ConnectModel;
   readonly today: () => string;
   readonly demo: boolean;
 }
@@ -28,6 +31,27 @@ declare module 'fastify' {
 export const requireSignIn = (request: FastifyRequest): SignedIn => {
   if (!request.signedIn) throw new AppError(401, 'SIGNED_OUT', 'Sign in to continue.');
   return request.signedIn;
+};
+
+/** Runs work as the person asking, with only their carrier's records in reach. */
+export type Run = <T>(work: (ctx: Ctx) => Promise<T>) => Promise<T>;
+
+/** The language model of the carrier that work belongs to, or null to use the rules. */
+export const modelOf = async (services: Services, run: Run): Promise<LanguageModel | null> => {
+  const [tenant] = await run((ctx) =>
+    ctx.tx.query<{ id: string }>(`SELECT current_setting('app.tenant_id') AS id`),
+  );
+  return tenant
+    ? modelFor(
+        {
+          db: services.db,
+          files: services.ports.files,
+          connect: services.connectModel,
+          shared: services.model,
+        },
+        tenant.id,
+      )
+    : null;
 };
 
 const VIEW_AS = 'x-view-as';
@@ -113,11 +137,7 @@ interface RouteOptions<P extends z.ZodType, Q extends z.ZodType, B extends z.Zod
     reply: FastifyReply,
   ) => Promise<R>;
   /** Slow work, such as a language model, that must not hold the transaction open. */
-  readonly after?: (
-    value: R,
-    body: z.output<B>,
-    run: <T>(work: (ctx: Ctx) => Promise<T>) => Promise<T>,
-  ) => Promise<unknown>;
+  readonly after?: (value: R, body: z.output<B>, run: Run) => Promise<unknown>;
 }
 
 export type DefineRoute = <

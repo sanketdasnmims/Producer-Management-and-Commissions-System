@@ -1,3 +1,4 @@
+import { orByRules } from '../../ai/language-model.js';
 import type { FastifyInstance } from 'fastify';
 import { progressFor, scorecardFor, setGoal } from '../../modules/scorecard.js';
 import { z } from 'zod';
@@ -93,7 +94,7 @@ import { loadParameters } from '../../modules/parameters.js';
 import { listWorkItems } from '../../modules/work-items.js';
 import { invalid } from '../errors.js';
 import { sendFile } from '../files.js';
-import { type Services, byId, routesFor } from '../route.js';
+import { type Services, byId, routesFor, modelOf } from '../route.js';
 import {
   goal,
   arrival,
@@ -182,8 +183,12 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
   ) => ({
     id,
     reading:
-      (await readAdded({ ...file, id }, { run, model: services.model, today: services.today() }))
-        ?.kept ?? null,
+      (
+        await readAdded(
+          { ...file, id },
+          { run, model: await modelOf(services, run), today: services.today() },
+        )
+      )?.kept ?? null,
   });
 
   route('GET', '/api/home', { for: ops, handle: homeFigures });
@@ -386,12 +391,14 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       for: role,
       body: upload,
       handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
-      after: (minimumConfidence, body) =>
-        readDocument('VOIDED_CHECK', body, {
-          model: services.model,
-          today: services.today(),
-          minimumConfidence,
-        }),
+      after: async (minimumConfidence, body, run) =>
+        orByRules(await modelOf(services, run), (model) =>
+          readDocument('VOIDED_CHECK', body, {
+            model,
+            today: services.today(),
+            minimumConfidence,
+          }),
+        ),
     });
   route('POST', '/api/documents/:id/review', {
     for: ops,

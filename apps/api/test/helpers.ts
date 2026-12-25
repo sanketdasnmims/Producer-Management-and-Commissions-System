@@ -1,3 +1,4 @@
+import type { ConnectModel } from '../src/modules/ai-connection.js';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -52,7 +53,13 @@ const openTestDatabase = async (): Promise<Database> => {
 };
 
 /** A full server with the same migrations and security as production. */
-export const createWorld = async (model: LanguageModel | null = null): Promise<World> => {
+export const createWorld = async (
+  model: LanguageModel | null = null,
+  /** Stands in for Anthropic. Without one, no key works. */
+  connectModel: ConnectModel = () => ({
+    extract: () => Promise.reject(new Error('Tests never call a real model.')),
+  }),
+): Promise<World> => {
   const db = await openTestDatabase();
   const { ports, monitor } = guardPorts(
     samplePorts(() => TODAY),
@@ -62,7 +69,7 @@ export const createWorld = async (model: LanguageModel | null = null): Promise<W
   await seedDemo(db, ports, TODAY);
   const config = loadConfig({ NODE_ENV: 'test', DEMO_MODE: '1' });
   const app = await createServer(
-    { db, ports, monitor, model, demo: true, today: () => TODAY },
+    { db, ports, monitor, model, connectModel, demo: true, today: () => TODAY },
     config,
   );
   const as = async (email: string): Promise<Client> => {

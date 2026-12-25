@@ -9,6 +9,7 @@ import {
   Table,
   api,
   showDate,
+  useSession,
   useToast,
 } from '@pmc/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -602,8 +603,13 @@ export const StatementPage = () => {
 export const AssistantPage = () => {
   const { settings, change } = useEditor();
   const { assistant } = settings;
+  const { aiModel } = useSession();
   return (
     <Editing title="Assistant" lead="The AI that answers producers about their own records.">
+      <p className="note">
+        {aiModel ? 'Claude reads each question. ' : 'Built-in rules read each question. '}
+        <a href="/operations/configuration/ai">{aiModel ? 'AI settings' : 'Connect Claude'}</a>
+      </p>
       <label className="check">
         <input
           type="checkbox"

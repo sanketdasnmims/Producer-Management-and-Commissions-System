@@ -27,6 +27,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 - **017** removes extra contacts, birth dates, policy service details, the course list, hours by type, approval conditions and updates sent to the registry.
 - **018** removes goals, dashboards and reports people built, and the schedule and sharing of saved reports.
 - **019** removes the check on signatures in another name, and who may have a restricted task. Earlier contracts stay marked as replaced.
+- **020** removes the Claude keys carriers added on screen. The assistants go back to built-in rules.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -79,17 +80,26 @@ erDiagram
 
 Carriers and the people who sign in.
 
-| Table            | What it holds                                                                  |
-| ---------------- | ------------------------------------------------------------------------------ |
-| `api_key`        | A key another system uses to send policies and premium. Only a hash is kept.   |
-| `app_user`       | Someone who signs in: a producer or agency, or an operations person.           |
-| `password_reset` | Links to choose a new password. Each works once and only a hash is kept.       |
-| `session`        | Open sign-ins. Only a hash of each token is kept.                              |
-| `single_sign_on` | How a carrier's own people sign in with their work account, by OpenID Connect. |
-| `tenant`         | An insurance carrier. Every other business row belongs to one.                 |
+| Table            | What it holds                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `ai_connection`  | The carrier's own key for a language model. Without a row, built-in rules do the work. |
+| `api_key`        | A key another system uses to send policies and premium. Only a hash is kept.           |
+| `app_user`       | Someone who signs in: a producer or agency, or an operations person.                   |
+| `password_reset` | Links to choose a new password. Each works once and only a hash is kept.               |
+| `session`        | Open sign-ins. Only a hash of each token is kept.                                      |
+| `single_sign_on` | How a carrier's own people sign in with their work account, by OpenID Connect.         |
+| `tenant`         | An insurance carrier. Every other business row belongs to one.                         |
 
 ```mermaid
 erDiagram
+  ai_connection {
+    bytea api_key
+    text key_ending
+    text added_by
+    timestamptz added_at
+    text problem
+    timestamptz problem_at
+  }
   api_key {
     uuid id PK
     text name
