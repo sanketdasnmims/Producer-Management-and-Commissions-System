@@ -1,6 +1,15 @@
-import { type IsoDate, addDays, addMonths, isIsoDate } from '@pmc/domain';
+import { type IsoDate, addDays, addMonths, dec } from '@pmc/domain';
 import { PARAMETERS, type ParameterKey } from '../modules/parameters.js';
 import type { DraftChange, DraftPlan } from './plan-schema.js';
+import {
+  findDate,
+  findLine,
+  findState,
+  findStates,
+  firstOfNextMonth,
+  inDigits,
+  withoutDates,
+} from './words.js';
 
 export interface Setup {
   readonly today: IsoDate;
@@ -9,11 +18,13 @@ export interface Setup {
     readonly planCode: string;
     readonly level: string;
     readonly state: string | null;
+    readonly productCode?: string | null;
     readonly yearFrom: number;
     readonly yearTo: number;
     readonly value: string;
     readonly effectiveTo: IsoDate | null;
   }[];
+  readonly parties?: readonly { readonly name: string }[];
   readonly levels: readonly string[];
   readonly names: Readonly<Record<string, string>>;
   readonly products: readonly {
@@ -28,126 +39,75 @@ export interface Setup {
   }[];
 }
 
-const STATES: Record<string, string> = {
-  alabama: 'AL',
-  alaska: 'AK',
-  arizona: 'AZ',
-  arkansas: 'AR',
-  california: 'CA',
-  colorado: 'CO',
-  connecticut: 'CT',
-  delaware: 'DE',
-  florida: 'FL',
-  georgia: 'GA',
-  hawaii: 'HI',
-  idaho: 'ID',
-  illinois: 'IL',
-  indiana: 'IN',
-  iowa: 'IA',
-  kansas: 'KS',
-  kentucky: 'KY',
-  louisiana: 'LA',
-  maine: 'ME',
-  maryland: 'MD',
-  massachusetts: 'MA',
-  michigan: 'MI',
-  minnesota: 'MN',
-  mississippi: 'MS',
-  missouri: 'MO',
-  montana: 'MT',
-  nebraska: 'NE',
-  nevada: 'NV',
-  'new hampshire': 'NH',
-  'new jersey': 'NJ',
-  'new mexico': 'NM',
-  'new york': 'NY',
-  'north carolina': 'NC',
-  'north dakota': 'ND',
-  ohio: 'OH',
-  oklahoma: 'OK',
-  oregon: 'OR',
-  pennsylvania: 'PA',
-  'rhode island': 'RI',
-  'south carolina': 'SC',
-  'south dakota': 'SD',
-  tennessee: 'TN',
-  texas: 'TX',
-  utah: 'UT',
-  vermont: 'VT',
-  virginia: 'VA',
-  washington: 'WA',
-  'west virginia': 'WV',
-  wisconsin: 'WI',
-  wyoming: 'WY',
+type Part = {
+  readonly changes?: DraftChange[];
+  readonly question?: string;
+  /** Something asked for that could not be kept. */
+  readonly note?: string;
+} | null;
+
+const amountOf = (digits: string, unit = ''): number =>
+  Number(digits.replaceAll(',', '')) *
+  ({ k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 }[unit.toLowerCase()] ?? 1);
+
+const mentions = (text: string, words: string): boolean =>
+  new RegExp(
+    `(?<!\\w)${words.replace(/[^A-Za-z0-9 ]/g, '.').replaceAll('_', '[ _]')}s?(?!\\w)`,
+    'i',
+  ).test(text);
+
+/** Words many plans share say nothing about which one is meant. */
+const COMMON = new Set('life level group annuity plan per and new renewal scale single'.split(' '));
+/** By code, by name, or by a word only that plan has, so "the heaped plan" is enough. */
+const plansNamed = (text: string, setup: Setup): Setup['plans'][number][] => {
+  const exact = setup.plans.filter(
+    (plan) => mentions(text, plan.code) || mentions(text, plan.name),
+  );
+  if (exact.length > 0) return exact;
+  const words = (name: string): string[] =>
+    name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word.length > 3);
+  const loose = setup.plans.filter((plan) =>
+    words(plan.name).some(
+      (word) =>
+        !COMMON.has(word) &&
+        mentions(text, word) &&
+        setup.plans.every((other) => other === plan || !words(other.name).includes(word)),
+    ),
+  );
+  if (loose.length > 0) return loose;
+  // "Level life" is Life level in another order.
+  return setup.plans.filter(
+    (plan) =>
+      words(plan.name).length > 1 &&
+      new RegExp(`\\b${plan.name.split(' ').reverse().join(' ')}\\b`, 'i').test(text),
+  );
 };
-const CODES = new Set(Object.values(STATES));
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const LINES = [
-  [/\bannuit/i, 'ANNUITY'],
-  [/\blife\b/i, 'LIFE'],
-  [/\b(p&c|p and c|property|casualty|home|auto)\b/i, 'PC'],
-  [/\bgroup\b/i, 'GROUP'],
+const planNamed = (text: string, setup: Setup): Setup['plans'][number] | null => {
+  const [only, another] = plansNamed(text, setup);
+  return only && !another ? only : null;
+};
+
+const MOVES = [
+  /\b(?:move|put|place)\s+(?<who>.+?)\s+(?:under|to|below|beneath)\s+(?<upline>.+?)(?=\s+(?:from|starting|effective|on|for|as of|in)\b|[.,;]|$)/i,
+  /(?:^|,\s*)(?<who>[A-Z][\w&'’. ]+?)\s+(?:should|will|must|now|needs to)\s+(?:now\s+)?(?:be under|reports? to|sit under|work under)\s+(?<upline>.+?)(?=\s+(?:from|starting|effective|on|for|as of|in|now)\b|[.,;]|$)/i,
+  /\bmake\s+(?<upline>.+?)\s+(?:the\s+)?upline\s+(?:of|for)\s+(?<who>.+?)(?=\s+(?:from|starting|effective|on|for|as of|in)\b|[.,;]|$)/i,
 ] as const;
 
-/** Finds a state by name anywhere, or by a capital code, so "in" and "or" are never states. */
-export const findState = (text: string): string | null => {
-  const lower = text.toLowerCase();
-  const named = Object.keys(STATES)
-    .sort((a, b) => b.length - a.length)
-    .find((name) => new RegExp(`\\b${name}\\b`).test(lower));
-  if (named) return STATES[named] ?? null;
-  return (text.match(/\b[A-Z]{2}\b/g) ?? []).find((code) => CODES.has(code)) ?? null;
-};
-
-export const findLine = (text: string): 'PC' | 'LIFE' | 'ANNUITY' | 'GROUP' | null =>
-  LINES.find(([pattern]) => pattern.test(text))?.[1] ?? null;
-
-/** Understands 2027-03-01, 3/1/2027, March 1 (2027), today, and next month. */
-export const findDate = (text: string, today: IsoDate): IsoDate | null => {
-  const iso = text.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
-  if (iso && isIsoDate(iso)) return iso;
-  const pad = (value: number | string): string => String(value).padStart(2, '0');
-  const slash = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
-  if (slash) {
-    const date = `${slash[3]}-${pad(slash[1] ?? '')}-${pad(slash[2] ?? '')}`;
-    return isIsoDate(date) ? date : null;
-  }
-  const named = text.match(
-    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i,
-  );
-  if (named) {
-    const monthAndDay = `${pad(MONTHS.indexOf((named[1] ?? '').toLowerCase()) + 1)}-${pad(named[2] ?? '')}`;
-    const thisYear = `${today.slice(0, 4)}-${monthAndDay}`;
-    const date = named[3]
-      ? `${named[3]}-${monthAndDay}`
-      : thisYear >= today
-        ? thisYear
-        : `${Number(today.slice(0, 4)) + 1}-${monthAndDay}`;
-    return isIsoDate(date) ? date : null;
-  }
-  if (/\btoday\b/i.test(text)) return today;
-  if (/\bnext month\b/i.test(text)) return addMonths(`${today.slice(0, 7)}-01`, 1);
-  return null;
-};
-
-const firstOfNextMonth = (today: IsoDate): IsoDate => addMonths(`${today.slice(0, 7)}-01`, 1);
-
-type Part = { readonly changes?: DraftChange[]; readonly question?: string } | null;
-
 const planMove = (text: string, setup: Setup): Part => {
-  const match = text.match(
-    /\bmove\s+(.+?)\s+(?:under|to|below|beneath)\s+(.+?)(?=\s+(?:from|starting|effective|on|for|as of)\b|[.,;]|$)/i,
-  );
-  if (!match?.[1] || !match[2]) return null;
-  const target = match[2].toLowerCase().replace(/^the\s+|\s+plan$/g, '');
-  if (setup.plans.some((plan) => plan.name.toLowerCase() === target)) return null;
+  const found = MOVES.map((pattern) => pattern.exec(text)).find((match) => match);
+  const { who, upline } = found?.groups ?? {};
+  if (!found || !who || !upline) return null;
+  if (/%|\bpercent\b/i.test(who + upline) || planNamed(upline, setup)) return null;
   return {
     changes: [
       {
         type: 'MOVE_PRODUCER',
-        partyName: match[1].trim(),
-        uplineName: match[2].trim(),
-        productLine: findLine(text.replace(match[0], '')),
+        partyName: who.trim(),
+        uplineName: upline.trim(),
+        productLine: findLine(text.replace(found[0], '')),
         effectiveFrom: findDate(text, setup.today) ?? firstOfNextMonth(setup.today),
       },
     ],
@@ -156,80 +116,116 @@ const planMove = (text: string, setup: Setup): Part => {
 
 const planStateRule = (text: string, setup: Setup): Part => {
   if (!/\bappoint/i.test(text)) return null;
-  const state = findState(text);
-  if (!state) return { question: 'Which state should this appointment rule cover?' };
-  const rule = /\b(no|not|without|don't)\b.*\b(need|require|appoint)/i.test(text)
-    ? 'NONE'
-    : /\bfirst (business|sale)|just.in.time|with the first\b/i.test(text)
+  const states = findStates(text);
+  if (states.length === 0) return { question: 'Which state should this appointment rule cover?' };
+  const rule = /\bbefore\b/i.test(text)
+    ? 'BEFORE_SALE'
+    : /\bfirst (business|sale|policy)|just.in.time|with the first\b/i.test(text)
       ? 'FIRST_BUSINESS'
-      : /\bbefore\b/i.test(text)
-        ? 'BEFORE_SALE'
+      : /\b(no|not|without|don[’']?t|doesn[’']?t|stop|drop)\b.*\b(need\w*|requir\w*|appoint\w*)|\bnot at all\b|\bno longer\b/i.test(
+            text,
+          )
+        ? 'NONE'
         : null;
   const fee = /\bfee\b/i.test(text) ? text.match(/\$\s?(\d+(?:\.\d{1,2})?)/)?.[1] : undefined;
-  const now = setup.stateRules.find((item) => item.state === state);
-  const days = text.match(/\b(\d{1,2})\s*(?:-\s*)?days?\b/i)?.[1];
-  // A fee or a number of days alone leaves the rule itself as it is.
-  const appointmentRule = rule ?? (fee || days ? now?.appointmentRule : undefined);
-  if (!appointmentRule) {
-    return {
-      question: `Should ${state} appoint before the sale, with the first sale, or not at all?`,
-    };
+  const days = withoutDates(text).match(/\b(\d{1,2})\s*(?:-\s*)?days?\b/i)?.[1];
+  const changes: DraftChange[] = [];
+  for (const state of states) {
+    const now = setup.stateRules.find((item) => item.state === state);
+    // A fee or a number of days alone leaves the rule itself as it is.
+    const appointmentRule = rule ?? (fee || days ? now?.appointmentRule : undefined);
+    if (!appointmentRule)
+      return {
+        question: `Should ${state} appoint before the sale, with the first sale, or not at all?`,
+      };
+    changes.push({
+      type: 'SET_STATE_RULE',
+      state,
+      appointmentRule,
+      filingDays: Number(days ?? now?.filingDays ?? 15),
+      ...(fee
+        ? /\brenew/i.test(text)
+          ? { renewalFee: Number(fee) }
+          : { appointmentFee: Number(fee) }
+        : {}),
+    });
   }
-  return {
-    changes: [
-      {
-        type: 'SET_STATE_RULE',
-        state,
-        appointmentRule,
-        filingDays: Number(days ?? now?.filingDays ?? 15),
-        ...(fee
-          ? /\brenew/i.test(text)
-            ? { renewalFee: Number(fee) }
-            : { appointmentFee: Number(fee) }
-          : {}),
-      },
-    ],
-  };
+  return { changes };
 };
 
 const planTraining = (text: string): Part => {
-  const match = text.match(
-    /\b(stop requiring|no longer require|require)\s+(?:the\s+)?["“]?(.+?)["”]?\s+(?:course|training|certification)\b/i,
-  );
+  let match =
+    text.match(
+      /\b(stop requiring|no longer require|don[’']t require|drop|require)\s+(?:the\s+)?["“]?(.+?)["”]?\s+(?:course|training|certification)\b/i,
+    ) ??
+    text.match(
+      /\b(must|ha(?:s|ve) to|should|needs? to|no longer needs? to|do(?:es)?n[’']t (?:need|have) to)\s+(?:take|complete|finish|do|pass|have)\s+(?:the\s+|an?\s+)?["“]?(.+?)["”]?\s+(?:course|training|certification)\b/i,
+    );
+  const gone =
+    /\b(remove|end|drop)\s+(?:the\s+)?["“]?(.+?)["”]?\s+(?:course|training|certification)\b/i.exec(
+      text,
+    );
+  match ??= gone;
   if (!match?.[1] || !match[2]) return null;
-  const productLine = findLine(text.replace(match[2], '')) ?? findLine(text);
+  const around = text.replace(match[2], '');
+  const productLine = findLine(around) ?? findLine(text);
   if (!productLine) return { question: 'Which product line needs this training?' };
+  const states = findStates(around);
+  const required = !/^(stop|no longer|don|do|drop|remove|end)/i.test(match[1]);
   return {
-    changes: [
-      {
-        type: 'SET_TRAINING_RULE',
-        productLine,
-        state: findState(text.replace(match[2], '')),
-        course: `${match[2].charAt(0).toUpperCase()}${match[2].slice(1)}`,
-        required: /^require/i.test(match[1]),
-      },
-    ],
+    changes: (states.length > 0 ? states : [null]).map((state) => ({
+      type: 'SET_TRAINING_RULE',
+      productLine,
+      state,
+      course: `${(match[2] ?? '').charAt(0).toUpperCase()}${(match[2] ?? '').slice(1)}`,
+      required,
+    })),
   };
 };
 
 const PARAMETER_WORDS: readonly (readonly [RegExp, ParameterKey])[] = [
-  [/\b(minimum|smallest|min)\s+pay/i, 'min_payment'],
-  [/\bbank\b.*\b(hold|days?)\b|\bhold\b.*\bbank\b/i, 'bank_change_hold_days'],
+  [
+    /\b(minimum|smallest|min)\s+pay|\b(pay|paying|payments?|paychecks?)\b.*\b(under|below|less than|smaller than|at least)\s+\$/i,
+    'min_payment',
+  ],
+  [/\bbank\b.*\b(hold|days?)\b|\b(hold|days?)\b.*\bbank\b/i, 'bank_change_hold_days'],
   [/\b(errors and omissions|e&o)\b/i, 'eo_limit_min'],
   [/\b(ai|assistant)\b.*\b(correct|dispute|post)/i, 'auto_adjust_limit'],
-  [/\bdisputes?\b.*\b(answer|respond|due)/i, 'dispute_due_days'],
+  [/\bdisputes?\b.*\b(answer|respond|due|days?)|\banswer\b.*\bdisputes?\b/i, 'dispute_due_days'],
   [/\bunusual\b.*\bpay/i, 'unusual_payment_factor'],
+  [/\bwithhold/i, 'withholding_pct'],
+  [/\b(review|decide)\b.*\bapplications?\b|\bapplications?\b.*\breview/i, 'review_days'],
 ];
 
-const planParameter = (text: string): Part => {
-  const key = PARAMETER_WORDS.find(([pattern]) => pattern.test(text))?.[1];
+const parameterIn = (text: string): ParameterKey | undefined =>
+  PARAMETER_WORDS.find(([pattern]) => pattern.test(text))?.[1];
+
+const planParameter = (text: string, setup: Setup): Part => {
+  if (/\bauto(?:matic(?:ally)?)?[- ]?approv/i.test(text))
+    return {
+      changes: [
+        {
+          type: 'SET_PARAMETER',
+          key: 'auto_approve_clean_cases',
+          value: !/\b(off|stop|no|never|don[’']t|disable)\b/i.test(text),
+        },
+      ],
+    };
+  const key = parameterIn(text);
   if (!key) return null;
-  const number = text.match(/\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|m|million)?\b/i);
+  const amounts = withoutDates(text).replace(/\bw-?9s?\b/gi, '');
+  const number =
+    /\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|m|million)?\b/i.exec(amounts) ??
+    /(?<![\w-])(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|m|million)?\b/i.exec(amounts);
   if (!number?.[1]) return { question: `What should "${PARAMETERS[key].label}" be?` };
-  const scale =
-    { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 }[(number[2] ?? '').toLowerCase()] ?? 1;
   return {
-    changes: [{ type: 'SET_PARAMETER', key, value: Number(number[1].replaceAll(',', '')) * scale }],
+    changes: [{ type: 'SET_PARAMETER', key, value: amountOf(number[1], number[2]) }],
+    // Silence here would let someone believe their date was kept.
+    ...(findDate(text, setup.today)
+      ? {
+          note: `The start date was left out. "${PARAMETERS[key].label}" has no dates and applies once it is live, so put it live on that day.`,
+        }
+      : {}),
   };
 };
 
@@ -239,7 +235,7 @@ const NAME_END =
 const findName = (text: string): string | null => {
   const quoted = /["“]([^"”]{2,60})["”]/.exec(text)?.[1];
   if (quoted) return quoted.trim();
-  const after = /\b(?:called|named)\s+(.+)$/i.exec(text)?.[1];
+  const after = /\b(?:called|named|call it|name it)\s+(.+)$/i.exec(text)?.[1];
   const name = after?.split(NAME_END)[0]?.trim();
   return name && name.length >= 2 ? name.slice(0, 60) : null;
 };
@@ -250,28 +246,43 @@ const codeFrom = (name: string): string =>
     .replace(/^_+|_+$/g, '')
     .slice(0, 20);
 
-const number = (digits: string, unit = ''): number =>
-  Number(digits.replaceAll(',', '')) *
-  ({ k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 }[unit.toLowerCase()] ?? 1);
-
-const mentions = (text: string, words: string): boolean =>
-  new RegExp(`\\b${words.replace(/[^A-Za-z0-9 ]/g, '.').replaceAll('_', '[ _]')}\\b`, 'i').test(
-    text,
-  );
 const levelsIn = (text: string, setup: Setup, all: readonly string[]): string[] => {
-  if (/\b(all|every|each) levels?\b|\beveryone\b|\bacross the board\b/i.test(text)) return [...all];
-  const named = all.filter(
-    (level) => mentions(text, level) || mentions(text, setup.names[level] ?? level),
-  );
-  return named.length > 0 || all.length !== 1 ? named : [...all];
+  if (
+    /\b(all|every|each) (of the )?levels?\b|\b(everyone|everybody|all of them)\b|\bacross the board\b/i.test(
+      text,
+    )
+  )
+    return [...all];
+  let rest = text;
+  // Longest names first, so "general agency" is not also "agency".
+  const named = [...all]
+    .sort((a, b) => (setup.names[b] ?? b).length - (setup.names[a] ?? a).length)
+    .filter((level) => {
+      const name = setup.names[level] ?? level;
+      const plural = name.replace(/y$/i, 'ies');
+      const found = [name, plural, level].filter((words) => mentions(rest, words));
+      for (const words of found)
+        rest = rest.replace(new RegExp(`\\b${words.replaceAll('_', '[ _]')}s?\\b`, 'gi'), ' ');
+      return found.length > 0;
+    });
+  // "Producers at the brokerage agency level" is about that level, not two of them.
+  const people = named.filter((level) => /^producer$/i.test(setup.names[level] ?? ''));
+  const others = named.filter((level) => !people.includes(level));
+  const chosen =
+    people.length > 0 && others.length > 0 && !/\bproducers? and\b|\band producers?\b/i.test(text)
+      ? others
+      : named;
+  return all.filter((level) => chosen.includes(level)).length > 0 || all.length !== 1
+    ? all.filter((level) => chosen.includes(level))
+    : [...all];
 };
 
 const YEARS =
-  /\b(?:the\s+)?(first.year|years?\s+\d{1,2}(?:\s*(?:-|to|through)\s*\d{1,2}|\s*(?:\+|on(?:ward)?s?\b|and later))?|renewals?|every year|all years)\b/i;
+  /\b(?:the\s+)?(first.(?:policy.)?year|1st year|year one|after (?:the )?first year|(?:second|2nd) year (?:on\w*|and (?:later|after|beyond))|years?\s+\d{1,2}(?:\s*(?:-|to|through)\s*\d{1,2}|\s*(?:\+|on(?:ward)?s?\b|and (?:later|after|beyond|up)))?|renewals?|(?:there)?after(?:wards?)?\s*$|every year|all years|each year)\b/i;
 const yearsOf = (words: string): readonly [number, number] => {
+  if (/renewal|after|second|2nd/i.test(words) && !/^years?\s+\d/i.test(words)) return [2, 99];
+  if (/first|1st|year one/i.test(words)) return [1, 1];
   const found = /years?\s+(\d{1,2})(?:\s*(?:-|to|through)\s*(\d{1,2}))?(.*)/i.exec(words);
-  if (/first.year/i.test(words)) return [1, 1];
-  if (/renewal/i.test(words)) return [2, 99];
   if (!found?.[1]) return [1, 99];
   return [Number(found[1]), found[2] ? Number(found[2]) : found[3]?.trim() ? 99 : Number(found[1])];
 };
@@ -410,8 +421,8 @@ const planBonus = (text: string, setup: Setup): Part => {
       {
         name: `Level ${index + 1}`,
         bonusPct: percent ? pay : '0',
-        flatAmount: percent ? null : String(number(pay, payUnit)),
-        gates: [{ measure, atLeast: String(number(goal, goalUnit)) }],
+        flatAmount: percent ? null : String(amountOf(pay, payUnit)),
+        gates: [{ measure, atLeast: String(amountOf(goal, goalUnit)) }],
       },
     ];
   });
@@ -443,13 +454,14 @@ const planBonus = (text: string, setup: Setup): Part => {
 
 const planAssign = (text: string, setup: Setup): Part => {
   const found =
-    /\b(?:put|pay|move|switch)\s+(.+?)\s+(?:on|onto|to)\s+(?:the\s+)?(.+?)(?:\s+plan)?(?=\s+(?:from|starting|for|as of)\b|[.,;]|$)/i.exec(
+    /\b(?:put|pay|move|switch)\s+(.+?)\s+(?:on|onto|to|under)\s+(?:the\s+)?(.+?)(?:\s+plan)?(?=\s+(?:from|starting|for|as of|in|next)\b|[.,;]|$)/i.exec(
+      text,
+    ) ??
+    /(?:^|,\s*)([A-Z][\w&'’. ]+?)\s+(?:should|will|must)\s+(?:be|go|get paid|be paid)\s+(?:on|onto|under)\s+(?:the\s+)?(.+?)(?:\s+plan)?(?=\s+(?:from|starting|for|as of|in|next)\b|[.,;]|$)/i.exec(
       text,
     );
-  const wanted = found?.[2]?.toLowerCase();
-  const plan = setup.plans.find((item) =>
-    [item.name.toLowerCase(), item.code.toLowerCase().replaceAll('_', ' ')].includes(wanted ?? ''),
-  );
+  const plan =
+    found?.[2] && !/%|\d/.test(`${found[1] ?? ''}${found[2]}`) ? planNamed(found[2], setup) : null;
   if (!found?.[1] || !plan) return null;
   const productLine = findLine(text.replace(found[0], '')) ?? findLine(plan.name);
   if (!productLine)
@@ -468,12 +480,12 @@ const planAssign = (text: string, setup: Setup): Part => {
 };
 
 const planAdvance = (text: string, setup: Setup): Part => {
-  if (!/\b(advance|early|ahead)\b/i.test(text)) return null;
+  if (!/\b(advanc\w*|early|ahead|up.?front)\b/i.test(text)) return null;
   const product = setup.products.find(
     (item) => mentions(text, item.name) || mentions(text, item.code),
   );
   const months = /\b(\d{1,2})\s*months?\b/i.exec(text)?.[1];
-  const never = /\b(never|no|stop|don't|do not)\b/i.test(text);
+  const never = /\b(never|no|stop|don[’']t|do not)\b/i.test(text);
   if (!product) return { question: 'Which product should this cover?' };
   if (!months && !never)
     return { question: `How many months of ${product.name} may be paid early?` };
@@ -489,82 +501,206 @@ const planAdvance = (text: string, setup: Setup): Part => {
   };
 };
 
+const UP = /^(raise|increase|add|bump|lift|up|more|extra|additional|higher)/i;
+/** "By 2 points", "2 points more" and "bump up 2 points" all move the rate that is there now. */
+const moveBy = (text: string): number | null => {
+  const found =
+    /\b(raise|increase|add|bump|lift|up|lower|decrease|cut|reduce|drop|trim)\b(?!.*\bto\s+\d)[^\d]*?(\d+(?:\.\d+)?)\s*(?:%|percent|points?)?/i.exec(
+      text,
+    ) ??
+    /\b(more|extra|additional)\s+(\d+(?:\.\d+)?)\s*points?\b/i.exec(text) ??
+    /(?<by>\d+(?:\.\d+)?)\s*(?:%|percent|points?)\s*(?<way>more|extra|higher|less|lower)\b/i.exec(
+      text,
+    );
+  if (!found) return null;
+  const way = found.groups?.['way'] ?? found[1] ?? '';
+  const by = Number(found.groups?.['by'] ?? found[2]);
+  // "Raise ... 85%" without "by" or "points" is the new rate, not a step.
+  if (!found.groups?.['way'] && !/\bby\b|\bpoints?\b/i.test(text)) return null;
+  return UP.test(way) ? by : -by;
+};
+/** The new rate itself. In "from 80% to 85%" that is the second one. */
+const rateIn = (text: string): number | null => {
+  const after =
+    /\b(?:to|at|of)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)?(?!\s*(?:years?|months?|days?))/i.exec(
+      text,
+    )?.[1];
+  const any = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent)/gi)].at(-1)?.[1];
+  // A plan that pays by the member, or a list of amounts, is often typed without a sign.
+  const bare = /(?<![\w-])\$?\s?(\d+(?:\.\d+)?)(?!\s*(?:years?|months?|days?))/i.exec(
+    text.replace(new RegExp(YEARS.source, 'gi'), ' '),
+  )?.[1];
+  const value = after ?? any ?? bare;
+  return value === undefined ? null : Number(value);
+};
+
+interface Wanted {
+  readonly levels: readonly string[];
+  readonly years: readonly [number, number] | null;
+  readonly by: number | null;
+  readonly value: number | null;
+}
+/** One wish for each amount, so "80% first year and 6% on renewals" is two and nothing is lost. */
+const wishesIn = (text: string, setup: Setup, levels: readonly string[]): Wanted[] => {
+  const all = levelsIn(text, setup, levels);
+  const wish = (part: string, from: Wanted | null): Wanted => {
+    const own = levelsIn(part, setup, levels);
+    const years = YEARS.exec(part)?.[1];
+    return {
+      levels: own.length > 0 && levels.length > 1 ? own : (from?.levels ?? all),
+      years: years ? yearsOf(years) : (from?.years ?? null),
+      by: moveBy(part),
+      value: rateIn(part),
+    };
+  };
+  const whole = { ...wish(text, null), levels: all };
+  // Years said once, after the last amount, are meant for every amount.
+  const said = [...text.matchAll(new RegExp(YEARS.source, 'gi'))];
+  const shared = said.length === 1 ? whole.years : null;
+  const parts = text
+    .split(/[,;]|\band\b/i)
+    .filter((part) => /\d/.test(part.replace(new RegExp(YEARS.source, 'gi'), ' ')));
+  if (parts.length < 2) return [whole];
+  const verb = /\b(raise|increase|add|bump|lift|lower|decrease|cut|reduce|drop|trim)\b/i.exec(
+    text,
+  )?.[1];
+  // Each amount needs its own level or years. Without them the two amounts cannot be told apart.
+  const own = parts.map((part) => {
+    const distinct = levelsIn(part, setup, levels).length > 0 || YEARS.test(part);
+    const words =
+      verb && /\b(by|points?)\b/i.test(part) && !part.toLowerCase().includes(verb.toLowerCase())
+        ? `${verb} ${part}`
+        : part;
+    return distinct ? wish(words, { ...whole, years: shared }) : null;
+  });
+  return own.every((item) => item !== null) ? own : [whole];
+};
+
 const planRate = (text: string, setup: Setup): Part => {
+  let plans = plansNamed(text, setup);
   if (
-    !/\b(rate|commission|pay|percent|points?|raise|lower|increase|decrease|cut)\b|%/i.test(text)
-  ) {
+    plans.length === 0 &&
+    !/\b(rates?|commissions?|pay|paid|pays|percent|points?|raise|lower|increase|decrease|cut|bump)\b|%/i.test(
+      text,
+    )
+  )
     return null;
-  }
-  const flat = text.toLowerCase().replaceAll('_', ' ');
-  const plans = setup.plans.filter(
-    (plan) =>
-      flat.includes(plan.code.toLowerCase().replaceAll('_', ' ')) ||
-      flat.includes(plan.name.toLowerCase()),
+  const products = setup.products.filter(
+    (item) => mentions(text, item.name) || mentions(text, item.code),
   );
+  const someone = setup.parties?.find((party) => mentions(text, party.name));
+  if (someone)
+    return {
+      question: `Rates belong to a level, not to one producer. Which plan should ${someone.name} be on instead?`,
+    };
+  const line = products[0]?.productLine ?? findLine(text);
+  const likely = setup.plans.filter((item) => line === null || findLine(item.name) === line);
+  // With one plan for that line of business there is nothing to ask.
+  if (plans.length === 0 && line !== null && likely.length === 1) plans = likely;
   const [plan] = plans;
   if (!plan || plans.length > 1) {
     return {
-      question: `Which plan should change: ${setup.plans.map((item) => item.name).join(', ')}?`,
+      question: `Which plan should change: ${(plans.length > 1 ? plans : likely.length > 0 ? likely : setup.plans).map((item) => item.name).join(', ')}?`,
     };
   }
-  const state = findState(text);
+  // Names and dates can hold words and numbers that look like levels, years or rates.
+  const rest = [plan.name, ...products.map((item) => item.name)].reduce(
+    (words, name) => words.replace(new RegExp(name.replace(/[^A-Za-z0-9 ]/g, '.'), 'gi'), ' '),
+    withoutDates(text),
+  );
+  const limit =
+    /\b(under|over|above|below|ages?|aged|older than|younger than)\s+\$?\d+|\bface amounts?\b|\b(new|existing|top) producers\b/i.exec(
+      rest,
+    )?.[0];
+  // Leaving the limit out would change pay for everyone.
+  if (limit)
+    return {
+      question: `I cannot limit a rate to "${limit}". Set ages and amounts on the Rates page, or say who should get it by level, state or product.`,
+    };
   const rows = setup.rates.filter((row) => row.planCode === plan.code && row.effectiveTo === null);
   if (rows.length === 0) return planFirstRates(text, plan, setup);
   const levels = [...new Set(rows.map((row) => row.level))];
-  const chosen = levelsIn(text, setup, levels);
-  if (chosen.length === 0) {
+  const wishes = wishesIn(rest, setup, levels);
+  if (wishes.some((wish) => wish.levels.length === 0))
     return {
       question: `Which level should change: ${levels.map((level) => setup.names[level] ?? level).join(', ')}, or all levels?`,
     };
+  if (wishes.some((wish) => wish.by === null && wish.value === null))
+    return { question: `What should the new rate be for ${plan.name}?` };
+  // Every amount has to land somewhere, or pay would differ from what was typed.
+  const amounts = [...rest.matchAll(/\d+(?:\.\d+)?\s*(?:%|percent)/gi)].map(([amount]) => amount);
+  if (amounts.length > wishes.length && !/\bfrom\s+\d+(?:\.\d+)?\s*%?\s+to\b/i.test(rest))
+    return {
+      question: `You gave ${amounts.join(' and ')}. Say which years or level each one is for, such as "80% first year and 5% on renewals".`,
+    };
+  const share = /\bby\s+(\d+(?:\.\d+)?)\s*(?:%|percent)/i.exec(rest)?.[1];
+  const ofTheRate = share !== undefined && /\bof the rate\b/i.test(rest);
+  if (share && !ofTheRate && !/\bpoints?\b/i.test(rest)) {
+    const after = (value: number): string => dec(80).plus(value).toString();
+    const sign = wishes.some((wish) => (wish.by ?? 0) < 0) ? -1 : 1;
+    return {
+      question: `Do you mean ${share} points, so 80% becomes ${after(sign * Number(share))}%, or ${share}% of the rate, so 80% becomes ${after((sign * Number(share) * 80) / 100)}%?`,
+    };
   }
-  const yearMatch = text.match(/\byears?\s+(\d{1,2})(?:\s*(?:-|to|through)\s*(\d{1,2}))?/i);
-  const renewal = /\brenewals?\b/i.test(text);
-  const first = /\bfirst.year\b/i.test(text);
-  const wantedYear = yearMatch?.[1] ? Number(yearMatch[1]) : renewal ? 2 : first ? 1 : null;
-  const value = text.match(/\b(?:to|at|of)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)?/i)?.[1];
-  const change = text.match(
-    /\b(raise|increase|add|lower|decrease|cut|reduce)\b.*?\bby\s+(\d+(?:\.\d+)?)\s*(?:%|percent|points?)?/i,
-  );
+  const states = findStates(rest);
   const effectiveFrom = findDate(text, setup.today) ?? firstOfNextMonth(setup.today);
   const changes: DraftChange[] = [];
-  for (const level of chosen) {
-    const own = rows.filter((row) => row.level === level);
-    const matching = own.filter(
-      (row) => wantedYear === null || (row.yearFrom <= wantedYear && wantedYear <= row.yearTo),
-    );
-    const scoped = matching.filter((row) => row.state === state);
-    const base = scoped.length > 0 ? scoped : matching.filter((row) => row.state === null);
-    if (base.length > 1 && !change) {
-      return { question: `Which years should change for ${level}: the first year or renewals?` };
-    }
-    for (const row of base) {
-      const signed = change?.[2]
-        ? Number(row.value) +
-          (/^(raise|increase|add)$/i.test(change[1] ?? '') ? 1 : -1) * Number(change[2])
-        : null;
-      const next = signed ?? (value ? Number(value) : null);
-      if (next === null) return { question: `What should the new rate be for ${plan.name}?` };
-      if (next < 0)
-        return { question: `That would take ${level} below zero. What rate did you mean?` };
-      changes.push({
-        type: 'SET_RATE',
-        planCode: plan.code,
-        productCode: null,
-        state,
-        level,
-        yearFrom: row.yearFrom,
-        yearTo: row.yearTo,
-        value: next,
-        effectiveFrom,
-      });
-    }
-  }
+  for (const wish of wishes)
+    for (const level of wish.levels)
+      for (const state of states.length > 0 ? states : [null])
+        for (const productCode of products.length > 0
+          ? products.map((item) => item.code)
+          : [null]) {
+          const [from] = wish.years ?? [null];
+          const matching = rows.filter(
+            (row) =>
+              row.level === level &&
+              (from === null || (row.yearFrom <= from && from <= row.yearTo)),
+          );
+          // The closest rate there is: for this state and product, then for one of them, then the general one.
+          const near = (row: Setup['rates'][number]): number =>
+            (row.state === state ? 2 : row.state === null ? 0 : -9) +
+            ((row.productCode ?? null) === productCode ? 1 : row.productCode ? -9 : 0);
+          const best = Math.max(...matching.map(near));
+          const base = best < 0 ? [] : matching.filter((row) => near(row) === best);
+          const name = setup.names[level] ?? level;
+          if (base.length > 1 && wish.by === null)
+            return {
+              question: `Which years should change for ${name}: the first year or renewals?`,
+            };
+          for (const row of base) {
+            const value =
+              wish.by === null
+                ? (wish.value ?? 0)
+                : dec(row.value)
+                    .plus(ofTheRate ? dec(row.value).times(wish.by).div(100) : wish.by)
+                    .toDecimalPlaces(4)
+                    .toNumber();
+            if (value < 0)
+              return { question: `That would take ${name} below zero. What rate did you mean?` };
+            changes.push({
+              type: 'SET_RATE',
+              planCode: plan.code,
+              productCode,
+              state,
+              level,
+              yearFrom: row.yearFrom,
+              yearTo: row.yearTo,
+              value,
+              effectiveFrom,
+            });
+          }
+        }
   return changes.length > 0
     ? { changes }
     : { question: `${plan.name} has no rate for that level and year. Which one did you mean?` };
 };
 
 const NEVER = [
+  [
+    /\b(delete|remove)\b.*\bplan\b/i,
+    'The agent cannot delete a plan, because pay already made rests on it. End its assignments instead.',
+  ],
   [
     /\b(release|send|pay out|pay)\b.*\b(payment|run|file)\b/i,
     'Releasing payments is always done by a person in Finance.',
@@ -583,51 +719,120 @@ const NEVER = [
   ],
 ] as const;
 
+/** A short answer in the words the question needs: "85" to a rate is "to 85%". */
+const asAnswer = (question: string, answer: string): string => {
+  const bare = /^\$?\s?\d[\d,.]*\s*%?$/.test(answer) ? answer.replace(/[%$\s]/g, '') : null;
+  if (/be called/.test(question))
+    return /called|named|["“]/i.test(answer) ? answer : `called ${answer}`;
+  if (/How many months/.test(question) && bare) return `${bare} months`;
+  if (/new rate|What rate|should .* pay, and/.test(question) && bare) return `to ${bare}%`;
+  if (/first year or renewals/.test(question) && /^(the )?first$/i.test(answer))
+    return 'first year';
+  if (/^Do you mean/.test(question))
+    return /\bpoints?\b|^(the )?first/i.test(answer) ? 'points' : 'of the rate';
+  if (/Which level/.test(question) && /^(all|every|everyone|any|both)\b/i.test(answer))
+    return 'all levels';
+  return answer;
+};
+
+const EXCEPT = /\b(except|excluding|apart from|other than|but not)\b[^,;]*/i;
+
+const planOne = (text: string, setup: Setup): Part => {
+  if (EXCEPT.test(text))
+    return { question: 'I cannot leave some out. Which ones should change? Name each of them.' };
+  return (
+    planMove(text, setup) ??
+    planTraining(text) ??
+    planStateRule(text, setup) ??
+    planBonus(text, setup) ??
+    planNewPlan(text, setup) ??
+    planAssign(text, setup) ??
+    planAdvance(text, setup) ??
+    planParameter(text, setup) ??
+    planRate(text, setup)
+  );
+};
+const NOT_UNDERSTOOD = 'I could not match';
+
+/** Splits one message into the changes it asks for. */
+const requestsIn = (prompt: string): string[] =>
+  inDigits(prompt)
+    .split(/\n+|;\s*|\.\s+(?=[A-Z])|,?\s+(?:and then|then|and also|also)\s+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 2);
+
 /**
  * Plans without a language model. It covers the common requests and asks when unsure, so the agent
  * works in tests, offline and for carriers that do not allow an outside model.
+ *
+ * Answers go only to the part of the request that was asked about, never to the rest.
  */
-export const planByRules = (prompt: string, setup: Setup): DraftPlan => {
+export const planByRules = (
+  prompt: string,
+  setup: Setup,
+  answers: readonly string[] = [],
+): DraftPlan => {
   const changes: DraftChange[] = [];
   const questions: string[] = [];
   const refused: string[] = [];
   let known = setup;
-  const requests = prompt
-    .split(/\n+|;\s*|\.\s+(?=[A-Z])|,?\s+(?:and then|then|and also|also)\s+/)
-    .map((item) => item.trim())
-    .filter((item) => item.length > 2);
-  for (const text of requests) {
-    const never = NEVER.find(([pattern]) => pattern.test(text));
+  for (const request of requestsIn(prompt)) {
+    const never = parameterIn(request)
+      ? undefined
+      : NEVER.find(([pattern]) => pattern.test(request));
     if (never) {
       refused.push(never[1]);
       continue;
     }
-    const part =
-      planMove(text, known) ??
-      planTraining(text) ??
-      planStateRule(text, known) ??
-      planBonus(text, known) ??
-      planNewPlan(text, known) ??
-      planAssign(text, known) ??
-      planAdvance(text, known) ??
-      planParameter(text) ??
-      planRate(text, known);
+    let text = request;
+    let part = planOne(text, known);
+    for (const answer of answers) {
+      if (part?.changes) break;
+      const asked = part?.question ?? NOT_UNDERSTOOD;
+      const next = `${text.replace(EXCEPT, '')}, ${asAnswer(asked, inDigits(answer))}`;
+      const again = planOne(next, known);
+      // The same question twice helps nobody. Say what is wrong with the answer instead.
+      const stuck = again?.question === part?.question && !again?.changes;
+      part = stuck
+        ? {
+            question: `I could not use "${answer}" to answer that. Say the whole change again in one sentence, or make it on its own page.`,
+          }
+        : again;
+      text = stuck ? text : next;
+    }
     if (part?.changes) {
       changes.push(...part.changes);
+      if (part.note) refused.push(part.note);
       // Later sentences can talk about a plan this one makes.
       for (const change of part.changes)
         if (change.type === 'CREATE_PLAN')
           known = { ...known, plans: [...known.plans, { code: change.code, name: change.name }] };
     } else
       questions.push(
-        part?.question ?? `I could not match "${text}" to a setting. Can you say it another way?`,
+        part?.question ??
+          `${NOT_UNDERSTOOD} "${request}" to a setting. Can you say it another way?`,
       );
   }
   const title = prompt.trim().replace(/\s+/g, ' ');
   return {
     title: title.length > 70 ? `${title.slice(0, 67)}...` : title,
     changes,
-    questions,
-    refused,
+    questions: [...new Set(questions)],
+    refused: [...new Set(refused)],
   };
+};
+
+const ACTION =
+  /\b(set|raise|increase|lower|decrease|cut|reduce|bump|change|move|put|pay|give|create|add|start|stop|launch|make|require|switch|need|needs|must|should|require[sd]?|no longer|from now on)\b/i;
+
+/**
+ * Whether a message typed after a question is a wish of its own. An answer is short, or speaks of
+ * "it". A new wish names what to do, and never joins the one before (FIX-38).
+ */
+export const startsFresh = (text: string, setup: Setup): boolean => {
+  const alone = planByRules(text, setup);
+  if (alone.changes.length > 0 || alone.refused.length > 0) return true;
+  return (
+    ACTION.test(text) && text.trim().split(/\s+/).length >= 5 && !/\b(it|that|them)\b/i.test(text)
+  );
 };

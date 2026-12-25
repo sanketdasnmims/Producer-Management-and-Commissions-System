@@ -13,7 +13,7 @@ import { AUTHORITY, LINE_LABELS } from './clearance.js';
 import type { Ctx } from './context.js';
 import { moveProducer } from './hierarchy.js';
 import { profitRules } from './profit.js';
-import { PARAMETERS } from './parameters.js';
+import { PARAMETERS, type ParameterKey } from './parameters.js';
 import type { Terms } from './terms.js';
 
 const date = z.string().refine(isIsoDate, 'Use a date like 2026-03-01.');
@@ -244,6 +244,16 @@ const years = (from: number, to: number): string =>
       ? `year ${from}`
       : `years ${from} to ${to}`;
 
+/** "$50" and "5 days", so nobody has to know the unit of a setting. */
+const settingText = (key: ParameterKey, value: number | boolean | number[]): string => {
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (Array.isArray(value)) return `${value.join(', ')} days`;
+  const { unit } = PARAMETERS[key];
+  if (unit === '$') return formatMoney(value);
+  if (unit === 'percent') return `${value}%`;
+  return unit === '0 to 1' ? String(value) : `${value} ${unit}`;
+};
+
 type RateChange = Extract<Change, { type: 'SET_RATE' }>;
 const bandText = (change: RateChange): string =>
   [
@@ -274,7 +284,7 @@ export const describeChange = (
 ): string => {
   switch (change.type) {
     case 'SET_RATE':
-      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}${bandText(change)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
+      return `${names[change.planCode] ?? change.planCode}, ${names[change.level] ?? change.level}, ${change.state ?? 'all states'}${change.productCode ? `, ${names[change.productCode] ?? change.productCode}` : ''}, ${years(change.yearFrom, change.yearTo)}${bandText(change)}: ${change.value} from ${formatDate(change.effectiveFrom)}`;
     case 'CREATE_PLAN':
       return `New plan ${change.code}, ${change.name}`;
     case 'SET_STATE_RULE':
@@ -282,7 +292,7 @@ export const describeChange = (
     case 'SET_TRAINING_RULE':
       return `${change.required ? 'Require' : 'Stop requiring'} ${change.course} for ${LINE_LABELS[change.productLine]} in ${change.state ?? 'all states'}`;
     case 'SET_PARAMETER':
-      return `${PARAMETERS[change.key].label}: ${Array.isArray(change.value) ? change.value.join(', ') : String(change.value)}`;
+      return `${PARAMETERS[change.key].label}: ${settingText(change.key, change.value)}`;
     case 'CREATE_INCENTIVE':
       return `New bonus program ${change.name}, ${formatDate(change.periodStart)} to ${formatDate(change.periodEnd)}, ${change.levels.length} level${change.levels.length === 1 ? '' : 's'}, paid ${{ ONCE: 'once at the end', MONTHLY: 'every month', QUARTERLY: 'every quarter' }[change.paySchedule]}${change.finalAfterDays > 0 ? `, final ${change.finalAfterDays} days after` : ''}${Object.values(change.filters).some((list) => list.length > 0) ? ', for some producers or products' : ''}`;
     case 'SET_ENTITY':

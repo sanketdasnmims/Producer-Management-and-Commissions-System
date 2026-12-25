@@ -1482,6 +1482,12 @@ dialog.centered {
   overflow-y: auto;
   padding: 1rem;
 }
+/* A sample request is a sentence, so it wraps. */
+.panel .talk .button.text {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
 .panel form {
   display: grid;
   gap: 0.6rem;

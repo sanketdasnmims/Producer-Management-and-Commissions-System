@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { LanguageModel } from './language-model.js';
 import { textInPdf } from './pdf-text.js';
 import { type ReadableFile, warningsFor } from './read-document.js';
-import { findDate, findState } from './rule-planner.js';
+import { findDate, findState } from './words.js';
 
 interface Known {
   readonly today: string;

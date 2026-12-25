@@ -16,6 +16,11 @@ export const namesByCode = async (ctx: Ctx): Promise<Record<string, string>> => 
       await ctx.tx.query<{ code: string; name: string }>('SELECT code, name FROM commission_plan')
     ).map((row) => [row.code, row.name]),
   ),
+  ...Object.fromEntries(
+    (await ctx.tx.query<{ code: string; name: string }>('SELECT code, name FROM product')).map(
+      (row) => [row.code, row.name],
+    ),
+  ),
   ...(await levelNames(ctx)),
 });
 

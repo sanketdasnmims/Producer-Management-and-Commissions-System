@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { LanguageModel } from './language-model.js';
 import { textInPdf } from './pdf-text.js';
-import { findDate } from './rule-planner.js';
+import { findDate } from './words.js';
 
 /** Every kind of paper the reader knows, and what it looks for in each. */
 export const READABLE = {

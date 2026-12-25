@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { LanguageModel } from './language-model.js';
-import { findLine, findState } from './rule-planner.js';
+import { findLine, findState } from './words.js';
 
 const INTENTS = [
   'NEXT_PAY',

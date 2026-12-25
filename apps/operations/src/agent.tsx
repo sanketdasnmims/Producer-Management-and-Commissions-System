@@ -97,11 +97,14 @@ export const Agent = () => {
     control.current.resume();
   };
 
+  const open = plan !== null && plan.questions.length > 0 && phase === 'PLANNED';
+  const startOver = (): void => {
+    setPlan(null);
+    setAsked('');
+    setPhase('IDLE');
+  };
   const makePlan = async (text: string): Promise<void> => {
-    // An answer to a question joins the first request, so the whole wish is planned together.
-    const whole =
-      plan && plan.questions.length > 0 && phase === 'PLANNED' ? `${asked} ${text}` : text;
-    setAsked(whole);
+    setAsked(text);
     setPrompt('');
     setError(null);
     setSet(null);
@@ -109,8 +112,13 @@ export const Agent = () => {
     setDone(0);
     setPhase('PLANNING');
     try {
-      const made = await post<AgentPlan>('/agent/plan', { prompt: whole });
+      const made = await post<AgentPlan>('/agent/plan', {
+        prompt: text,
+        // The server decides whether this answers the question or is a new wish.
+        earlier: open ? { request: plan.request, answers: plan.answers } : null,
+      });
       setPlan(made);
+      setAsked([made.request, ...made.answers].join('\n'));
       setPhase('PLANNED');
       if (made.steps.length > 0)
         setEffect(
@@ -217,7 +225,11 @@ export const Agent = () => {
             </ul>
           </>
         ) : null}
-        {asked ? <p className="said">{asked}</p> : null}
+        {asked ? (
+          <p className="said" style={{ whiteSpace: 'pre-line' }}>
+            {asked}
+          </p>
+        ) : null}
         {phase === 'PLANNING' ? <p className="quiet">Planning</p> : null}
         {plan && phase !== 'PLANNING' ? (
           <>
@@ -322,11 +334,11 @@ export const Agent = () => {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (prompt.trim().length > 2) void makePlan(prompt.trim());
+          if (prompt.trim()) void makePlan(prompt.trim());
         }}
       >
         <label className="field">
-          What should change?
+          {open ? 'Your answer, or a new request' : 'What should change?'}
           <textarea
             rows={3}
             value={prompt}
@@ -357,6 +369,11 @@ export const Agent = () => {
         <button className="button main" disabled={busy}>
           Make a plan
         </button>
+        {open ? (
+          <button type="button" className="button text" onClick={startOver}>
+            Start over
+          </button>
+        ) : null}
       </form>
     </>
   );

@@ -440,6 +440,9 @@ export interface AgentPlan {
   readonly questions: string[];
   readonly refused: string[];
   readonly plannedBy: 'MODEL' | 'RULES';
+  /** The wish that was planned, with the answers given to questions about it. */
+  readonly request: string;
+  readonly answers: string[];
 }
 
 export interface Assignment {

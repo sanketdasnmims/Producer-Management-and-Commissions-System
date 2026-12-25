@@ -252,9 +252,20 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
   /** Plans only. The browser then carries out each step through the routes above (ADR-005). */
   app.post('/api/agent/plan', aiLimit, async (request) => {
     if (requireSignIn(request).actor.role !== 'OPERATIONS') throw forbidden();
-    const { prompt } = z.object({ prompt: z.string().trim().min(3).max(4000) }).parse(request.body);
+    const ask = z
+      .object({
+        prompt: z.string().trim().min(1).max(4000),
+        earlier: z
+          .object({
+            request: z.string().max(4000),
+            answers: z.array(z.string().max(4000)).max(20),
+          })
+          .nullable()
+          .default(null),
+      })
+      .parse(request.body);
     const setup = await withCtx(services, request, loadAgentSetup);
-    const drafted = await draftPlan(prompt, setup, services.model);
+    const drafted = await draftPlan(ask, setup, services.model);
     return finishPlan(setup, drafted);
   });
 
