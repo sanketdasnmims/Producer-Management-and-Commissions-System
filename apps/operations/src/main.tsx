@@ -117,10 +117,16 @@ const production = (tasks: number): readonly NavGroup[] => [
       { to: '/production/producers', label: 'All producers' },
       { to: '/production/onboarding', label: 'Onboarding' },
       { to: '/production/hierarchy', label: 'Hierarchy' },
+      { to: '/production/inactive', label: 'Not selling' },
+    ],
+  },
+  {
+    title: 'Licensing',
+    icon: 'shield',
+    links: [
       { to: '/production/filings', label: 'State filings' },
       { to: '/production/expiring', label: 'Expiring soon' },
       { to: '/production/education', label: 'Education' },
-      { to: '/production/inactive', label: 'Not selling' },
       { to: '/production/documents', label: 'Documents' },
     ],
   },

@@ -100,7 +100,9 @@ const ConfigurePortal = () => (
 );
 
 const LivePortal = () => (
-  <Load<PortalSettings> path="/me/portal">{(settings) => <PortalPages settings={settings} />}</Load>
+  <Load<PortalSettings> path="/me/portal" whole>
+    {(settings) => <PortalPages settings={settings} />}
+  </Load>
 );
 
 const Portal = () => {

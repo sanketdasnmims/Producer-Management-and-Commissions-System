@@ -62,7 +62,11 @@ const useInvitation = (slug: string, token: string) =>
 const answersOf = (view: Application, step: Step): ReactNode => {
   switch (step.key) {
     case 'licenses':
-      return `${view.lines.map((line) => LINE_NAMES[line]).join(', ')} in ${view.states.join(', ')}`;
+      return view.states.length === 0
+        ? view.licenses.length === 0
+          ? `We found no active license for NPN ${view.npn} yet.`
+          : 'Choose where you want to sell.'
+        : `${view.lines.map((line) => LINE_NAMES[line]).join(', ')} in ${view.states.join(', ')}`;
     case 'details':
       return [
         view.name,
@@ -234,7 +238,8 @@ const Guided = ({
   const correcting = view.corrections.length > 0;
   const steps = view.steps.filter(
     (step) =>
-      (step.who === 'PRODUCER' || step.key === 'training') &&
+      // A W-9 being checked can still be replaced.
+      (step.who === 'PRODUCER' || step.key === 'training' || step.key === 'tax') &&
       step.key !== 'signature' &&
       (correcting
         ? view.corrections.some((item) => item.step === step.key)

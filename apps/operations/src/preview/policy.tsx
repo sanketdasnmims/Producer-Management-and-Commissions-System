@@ -20,7 +20,7 @@ import {
   useToast,
   words,
 } from '@pmc/ui';
-import type { ProductLine } from '@pmc/domain';
+import { type ProductLine, spokenText } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
@@ -407,7 +407,7 @@ const TABS: Record<
         rows={policy.activity.map((row, index) => ({ ...row, key: String(index) }))}
         rowKey={(row) => row.key}
         columns={[
-          { name: 'What', show: (row) => words(row.summary) },
+          { name: 'What', tall: true, show: (row) => spokenText(row.summary) },
           { name: 'Who', show: (row) => row.actor },
           { name: 'When', show: (row) => showDate(row.at) },
         ]}

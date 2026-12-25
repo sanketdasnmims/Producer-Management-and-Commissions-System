@@ -1,3 +1,4 @@
+import { spokenText } from '@pmc/domain';
 import {
   Load,
   Page,
@@ -141,7 +142,7 @@ export const HistoryPage = () => {
             rows={rows}
             rowKey={(row) => String(row.id)}
             columns={[
-              { name: 'What', show: (row) => row.summary },
+              { name: 'What', tall: true, show: (row) => spokenText(row.summary) },
               { name: 'Kind', show: (row) => words(row.action) },
               {
                 name: 'Who',

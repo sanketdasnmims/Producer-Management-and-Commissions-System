@@ -11,7 +11,7 @@ import { payProgramsDue } from './incentives.js';
 import { sendDueReports } from './saved-reports.js';
 import { catchMissed } from './just-in-time.js';
 import { sendRegistryUpdates } from './person-record.js';
-import { lookUpAllTraining, screenWaiting, settleConditions } from './onboarding.js';
+import { byToken, lookUpAllTraining, screenWaiting, settleConditions } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 import { closeWorkItem, openWorkItem } from './work-items.js';
 
@@ -371,4 +371,11 @@ export const simulate = async (
     summary: `Simulator: ${change.action.toLowerCase().replaceAll('_', ' ')}`,
     after: change,
   });
+};
+
+/** UX-01: a new license can take days to show. The applicant asks again without calling anyone. */
+export const lookAgain = async (ctx: Ctx, ports: Ports, token: string): Promise<void> => {
+  const row = await byToken(ctx, token);
+  if (row.status !== 'IN_PROGRESS') throw conflict('This application can no longer be changed.');
+  await syncProducer(ctx, ports, row.party_id);
 };

@@ -326,6 +326,8 @@ export interface Column<T> {
   readonly means?: string | undefined;
   /** For words that need more than one line. */
   readonly tall?: boolean;
+  /** Never cut, because it is what a row is known by. Other columns give way. */
+  readonly whole?: boolean;
   /** Takes the room the other columns leave, and is cut there. */
   readonly fill?: boolean;
   /** Left out where the table is narrow, because another column or a filter says it too. */
@@ -390,7 +392,13 @@ export const Table = <T,>({
             >
               {columns.map((column, index) =>
                 index === 0 ? (
-                  <th key={column.name} scope="row" role="rowheader" onPointerEnter={showWhole}>
+                  <th
+                    key={column.name}
+                    scope="row"
+                    role="rowheader"
+                    className={column.whole ? 'whole' : column.tall ? 'tall' : undefined}
+                    onPointerEnter={showWhole}
+                  >
                     {open ? (
                       <button
                         type="button"
@@ -414,13 +422,15 @@ export const Table = <T,>({
                     className={
                       column.number
                         ? 'number'
-                        : column.tall
-                          ? 'tall'
-                          : column.fill
-                            ? 'fill'
-                            : column.extra
-                              ? 'extra'
-                              : undefined
+                        : column.whole
+                          ? 'whole'
+                          : column.tall
+                            ? 'tall'
+                            : column.fill
+                              ? 'fill'
+                              : column.extra
+                                ? 'extra'
+                                : undefined
                     }
                     onPointerEnter={showWhole}
                   >
@@ -633,9 +643,12 @@ export const Problem = ({ error }: { readonly error: unknown }) =>
 /** Loads one address and shows what came back, or says plainly why it did not. */
 export const Load = <T,>({
   path,
+  whole = false,
   children,
 }: {
   readonly path: string;
+  /** The whole page waits for this, so what it says meanwhile is the page. */
+  readonly whole?: boolean;
   readonly children: (data: T) => ReactNode;
 }) => {
   const { data, error, refetch, isFetching } = useQuery({
@@ -645,8 +658,10 @@ export const Load = <T,>({
     placeholderData: (before, query) =>
       String(query?.queryKey[0]).split('?')[0] === path.split('?')[0] ? before : undefined,
   });
+  const place = (content: ReactNode): ReactNode =>
+    whole ? <main className="door">{content}</main> : content;
   if (error)
-    return (
+    return place(
       <div className="note debit stack tight" role="alert">
         <p>
           {error instanceof ApiError && error.status >= 500
@@ -663,15 +678,15 @@ export const Load = <T,>({
             Try again
           </button>
         </div>
-      </div>
+      </div>,
     );
   if (data === undefined)
-    return (
+    return place(
       <div className="skeleton" role="status" aria-label="Loading">
         <i />
         <i />
         <i />
-      </div>
+      </div>,
     );
   return <>{children(data)}</>;
 };

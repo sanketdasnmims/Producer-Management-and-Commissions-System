@@ -9,13 +9,20 @@ import { samplePorts } from './ports/sample.js';
 import { seedDemo } from './seed/demo.js';
 
 const config = loadConfig(process.env);
+// Never the port that is taken: following the advice must work the first time.
+const otherPort = config.PORT === 4100 ? 4200 : 4100;
 // Checked before the database starts, so a copy that is already running is left alone.
 if (config.DEMO_MODE && !(await isFree(config.PORT))) {
   console.error(`
 Port ${config.PORT} is already in use, so the demo did not start.
 It may be running in another window: open http://localhost:${config.PORT} to see.
-To use another port in PowerShell:  $env:PORT="4100"; npm.cmd run demo
-On a Mac or Linux:                  PORT=4100 npm run demo
+
+To stop that one first, in PowerShell:
+  Get-NetTCPConnection -LocalPort ${config.PORT} -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess }
+Or use another port, in PowerShell:
+  $env:PORT="${otherPort}"; npm.cmd run demo
+On a Mac or Linux:
+  PORT=${otherPort} npm run demo
 `);
   process.exit(1);
 }

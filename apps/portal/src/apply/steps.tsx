@@ -105,6 +105,17 @@ const Licenses = (props: StepProps) => {
       ),
     onSuccess: props.restart,
   });
+  const client = useQueryClient();
+  const again = useMutation({
+    mutationFn: () =>
+      api<Application>(
+        'POST',
+        `/public/${props.slug}/application/look-again`,
+        {},
+        { 'x-application-token': props.token },
+      ),
+    onSuccess: (found) => client.setQueryData(['application', props.token], found),
+  });
   const states = [...new Set([...view.licenses.map((item) => item.state), ...view.states])].sort();
   const covered = new Set(view.licenses.flatMap((item) => LINES_FOR[item.authority] ?? []));
   const lines = carrier.lines.filter((line) => covered.has(line) || view.lines.includes(line));
@@ -116,19 +127,33 @@ const Licenses = (props: StepProps) => {
           license may be too new to show yet, or it may have ended.
         </p>
         <p>
-          Check the number first. If it is right, contact us and we will look again. Your answers so
-          far are saved.
+          Check the number first. If it is right, look again in a day or two. You can fill in the
+          rest now and sign once we find your license. Your answers are saved.
         </p>
+        {again.data ? (
+          <p role="status" className="note">
+            We looked again just now and still found no active license.
+          </p>
+        ) : null}
+        <Problem error={again.error} />
         <button
           type="button"
           className="button main"
+          disabled={again.isPending}
+          onClick={() => again.mutate()}
+        >
+          {again.isPending ? 'Looking' : 'Look again'}
+        </button>
+        <button
+          type="button"
+          className="button"
           disabled={wrong.isPending}
           onClick={() => wrong.mutate()}
         >
           Start with another number
         </button>
         <button type="button" className="button" onClick={props.next}>
-          Go on and sort this out later
+          Fill in the rest first
         </button>
       </div>
     );

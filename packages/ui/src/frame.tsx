@@ -90,15 +90,22 @@ const NavItem = ({ link }: { readonly link: NavLinkItem }) => (
   </li>
 );
 
-/** Opens by itself when it holds the current page, and otherwise stays as the person left it. */
-const Group = ({ group }: { readonly group: NavGroup }) => {
+const holdsPage = (group: NavGroup, path: string): boolean =>
+  group.links.some((link) => path.startsWith(link.to.split('?')[0] ?? link.to));
+
+/** One group is open at a time, so the whole menu fits on a small laptop. */
+const Group = ({
+  group,
+  open,
+  toggle,
+}: {
+  readonly group: NavGroup;
+  readonly open: boolean;
+  readonly toggle: () => void;
+}) => {
   const { pathname } = useLocation();
-  const holds = group.links.some((link) => pathname.startsWith(link.to.split('?')[0] ?? link.to));
-  const [open, setOpen] = useState(holds);
+  const holds = holdsPage(group, pathname);
   const id = useId();
-  useEffect(() => {
-    if (holds) setOpen(true);
-  }, [holds]);
   if (!group.title) {
     return (
       <ul>
@@ -110,7 +117,7 @@ const Group = ({ group }: { readonly group: NavGroup }) => {
   }
   return (
     <div className={holds ? 'group holds' : 'group'}>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={toggle}>
         {group.icon ? <Icon name={group.icon} /> : null}
         <span>{group.title}</span>
         <Icon name="down" />
@@ -165,7 +172,12 @@ export const Frame = ({
   const [menu, setMenu] = useState(false);
   const { pathname } = useLocation();
   const button = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => setMenu(false), [pathname]);
+  const here = groups.find((group) => group.title && holdsPage(group, pathname))?.title ?? null;
+  const [opened, setOpened] = useState(here);
+  // Going to a page opens its group.
+  useEffect(() => setOpened(here), [here]);
   useEffect(() => {
     if (!menu) return;
     const close = (event: KeyboardEvent): void => {
@@ -181,6 +193,16 @@ export const Frame = ({
       className={`shell ${panel ? 'with-panel' : ''}`}
       style={(color ? { '--accent': color } : {}) as CSSProperties}
     >
+      <a
+        className="skip"
+        href="#content"
+        onClick={(event) => {
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <header className="phone-bar">
         <button
           ref={button}
@@ -222,7 +244,12 @@ export const Frame = ({
             </ul>
           ) : null}
           {groups.map((group, index) => (
-            <Group key={group.title ?? index} group={group} />
+            <Group
+              key={group.title ?? index}
+              group={group}
+              open={group.title !== undefined && opened === group.title}
+              toggle={() => setOpened(opened === group.title ? null : (group.title ?? null))}
+            />
           ))}
         </nav>
         <div className="side-foot">
@@ -236,7 +263,9 @@ export const Frame = ({
           {bare ? null : <AccountMenu />}
         </div>
       </div>
-      <main className={full ? 'full' : undefined}>{children}</main>
+      <main id="content" ref={main} tabIndex={-1} className={full ? 'full' : undefined}>
+        {children}
+      </main>
       {panel}
     </div>
   );

@@ -7,6 +7,7 @@ import {
   dec,
   evaluateProgram,
   money,
+  formatDate,
 } from '@pmc/domain';
 import { z } from 'zod';
 import { invalid, notFound } from '../http/errors.js';
@@ -116,7 +117,7 @@ export const createScenario = async (
   await audit(ctx, {
     action: 'SCENARIO_CREATED',
     subject: ['scenario', row?.id ?? ''],
-    summary: `${input.name}, ${input.periodFrom} to ${input.periodTo}`,
+    summary: `${input.name}, ${formatDate(input.periodFrom)} to ${formatDate(input.periodTo)}`,
   });
   return row?.id ?? '';
 };

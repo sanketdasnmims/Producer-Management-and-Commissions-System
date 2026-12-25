@@ -11,3 +11,4 @@ export * from './agreements.js';
 export * from './profit.js';
 export * from './score.js';
 export * from './names.js';
+export * from './history.js';

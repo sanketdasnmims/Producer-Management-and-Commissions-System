@@ -534,7 +534,7 @@ const describe = (row: CaseRow): Omit<OnboardingView, 'steps' | 'waitingOn' | 'n
   corrections: row.corrections,
 });
 
-const byToken = async (ctx: Ctx, token: string): Promise<CaseRow> => {
+export const byToken = async (ctx: Ctx, token: string): Promise<CaseRow> => {
   const [row] = await ctx.tx.query<CaseRow>(
     `${CASE} WHERE c.access_hash = $1 OR c.resume_hash = $1`,
     [hash(token)],

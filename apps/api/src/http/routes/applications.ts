@@ -1,3 +1,4 @@
+import { lookAgain } from '../../modules/sync.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readAdded } from '../../modules/document-reading.js';
@@ -192,6 +193,12 @@ export const applicationRoutes = (
     forCarrier(request, async (ctx) => {
       await abandonCase(ctx, tokenOf(request));
       return { ok: true };
+    }),
+  );
+  app.post('/api/public/:slug/application/look-again', limited, (request) =>
+    forCarrier(request, async (ctx) => {
+      await lookAgain(ctx, services.ports, tokenOf(request));
+      return viewByToken(ctx, tokenOf(request));
     }),
   );
   app.post('/api/public/:slug/application/tax-id', limited, (request) => {

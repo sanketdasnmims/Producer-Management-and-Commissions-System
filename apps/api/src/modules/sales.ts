@@ -4,6 +4,7 @@ import {
   type PremiumEventKind,
   type ProductLine,
   splitTotalsWhole,
+  formatDate,
 } from '@pmc/domain';
 import { conflict, invalid, notFound } from '../http/errors.js';
 import type { Ports } from '../ports/registry.js';
@@ -255,7 +256,7 @@ export const recordEvent = async (
     await audit(ctx, {
       action: 'POLICY_ENDED',
       subject: ['policy', policy.id],
-      summary: `${input.reason.toLowerCase().replace('_', ' ')} on ${input.date}`,
+      summary: `${input.reason.toLowerCase().replace('_', ' ')} on ${formatDate(input.date)}`,
     });
   } else {
     await postEvent(ctx, event, inForce);

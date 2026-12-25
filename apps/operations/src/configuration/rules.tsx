@@ -6,7 +6,7 @@ import {
   Load,
   Money,
   Section,
-  StandingNote,
+  StandingLine,
   Table,
   Tag,
   showDate,
@@ -600,7 +600,8 @@ export const ProgramsPage = () => {
                               { name: 'Producer', show: (row) => row.partyName },
                               {
                                 name: 'Standing',
-                                show: (row) => <StandingNote standing={row} named={false} />,
+                                tall: true,
+                                show: (row) => <StandingLine standing={row} />,
                               },
                               {
                                 name: 'Bonus so far',

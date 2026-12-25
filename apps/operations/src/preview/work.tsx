@@ -560,8 +560,8 @@ export const TasksPage = () => {
                 rowKey={(item) => item.id}
                 open={(item) => open(item.id)}
                 columns={[
-                  { name: 'Task', show: (item) => item.title },
-                  { name: 'Why now', show: (item) => item.why },
+                  { name: 'Task', whole: true, show: (item) => item.title },
+                  { name: 'Why now', whole: true, show: (item) => item.why },
                   { name: 'With', show: (item) => item.assignee ?? 'No one yet' },
                   { name: 'Detail', fill: true, show: (item) => item.detail },
                   {

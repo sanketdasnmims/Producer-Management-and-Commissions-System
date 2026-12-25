@@ -11,7 +11,8 @@ import {
   showDate,
   useAct,
 } from '@pmc/ui';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { changedValues } from '@pmc/domain';
+import { useEffect, useRef, useState } from 'react';
 
 export const Sim = () => (
   <span className="sim" title="Sample answers. No outside service is called.">
@@ -184,24 +185,20 @@ export const Notes = ({
 };
 
 /** Old and new values of one change, shown only when something was replaced. */
-const shown = (value: unknown): string =>
-  value === null || value === undefined
-    ? 'nothing'
-    : typeof value === 'object'
-      ? JSON.stringify(value)
-      : String(value);
-export const changedValues = (
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-): ReactNode =>
-  before && after
-    ? Object.keys(after)
-        .filter((key) => key in before && shown(before[key]) !== shown(after[key]))
-        .slice(0, 6)
-        .map((key) => (
-          <div key={key} className="quiet small">
-            {key.replace(/([A-Z])/g, ' $1').toLowerCase()}: {shown(before[key])} to{' '}
-            {shown(after[key])}
-          </div>
-        ))
-    : null;
+export const Changed = ({
+  before,
+  after,
+}: {
+  readonly before: Record<string, unknown> | null;
+  readonly after: Record<string, unknown> | null;
+}) => (
+  <>
+    {changedValues(before, after)
+      .slice(0, 6)
+      .map(({ name, from, to }) => (
+        <div key={name} className="quiet small">
+          {name}: {from} to {to}
+        </div>
+      ))}
+  </>
+);

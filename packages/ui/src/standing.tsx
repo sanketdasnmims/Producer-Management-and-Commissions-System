@@ -52,3 +52,20 @@ export const StandingNote = ({
     )}
   </div>
 );
+
+/** The same in one or two lines of a table. The bonus has its own column there. */
+export const StandingLine = ({ standing }: { readonly standing: Standing }) => (
+  <>
+    {standing.level ?? 'No level yet'}.{' '}
+    <span className="quiet">
+      {standing.next
+        ? `To reach ${standing.next.name}: ${standing.next.missing
+            .map(
+              (gate) =>
+                `${(MEASURE_NAMES[gate.measure] ?? '').toLowerCase()} ${showMeasure(gate.measure, gate.actual).toLowerCase()} of ${showMeasure(gate.measure, gate.atLeast)}`,
+            )
+            .join(', ')}.`
+        : 'That is the top level.'}
+    </span>
+  </>
+);

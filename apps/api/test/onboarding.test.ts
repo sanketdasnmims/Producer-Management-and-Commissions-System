@@ -301,6 +301,37 @@ describe('the application (FIX-04 to FIX-09, UX-01)', () => {
     await expect(applicant(world, { npn: '70000134' })).rejects.toThrow('already open');
   });
 
+  it('lets someone without a license look again, and finds it once it shows (UX-01)', async () => {
+    const registry = (record: object) =>
+      world.db.system((tx) =>
+        tx.query(
+          `INSERT INTO simulated_registry (tenant_id, npn, record)
+           SELECT id, '70000960', $1 FROM tenant WHERE slug = 'northfield'
+           ON CONFLICT (tenant_id, npn) DO UPDATE SET record = EXCLUDED.record`,
+          [JSON.stringify({ name: 'Nina New', regulatoryActions: [], contact: null, ...record })],
+        ),
+      );
+    await registry({ licenses: [] });
+    const person = await applicant(world, { npn: '70000960', name: 'Nina New' });
+    expect((await person.view()).licenses).toEqual([]);
+    const nothing = await person.send('/application/look-again', {});
+    expect(nothing).toMatchObject({ status: 200, body: { licenses: [] } });
+    await registry({
+      licenses: [
+        {
+          state: 'OH',
+          number: 'OH-1',
+          lineOfAuthority: 'LIFE',
+          status: 'ACTIVE',
+          effectiveFrom: '2026-12-20',
+          expiresOn: '2028-12-31',
+        },
+      ],
+    });
+    const found = await person.send('/application/look-again', {});
+    expect(found.body).toMatchObject({ licenses: [{ state: 'OH' }] });
+  });
+
   it('asks a business for its principal, who can then invite and follow producers', async () => {
     await expect(applicant(world, { npn: '70000135', kind: 'BUSINESS' })).rejects.toThrow(
       'principal',

@@ -7,6 +7,7 @@ import {
   downline,
   findLinkProblems,
   isActiveOn,
+  formatDate,
 } from '@pmc/domain';
 import { conflict, notFound } from '../http/errors.js';
 import { type Ctx, audit } from './context.js';
@@ -222,7 +223,7 @@ export const moveProducer = async (ctx: Ctx, request: MoveRequest): Promise<Move
   await audit(ctx, {
     action: 'MOVED',
     subject: ['party', request.partyId],
-    summary: `New ${request.kind.toLowerCase()} upline from ${request.effectiveFrom}: ${request.reason}`,
+    summary: `New ${request.kind.toLowerCase()} upline from ${formatDate(request.effectiveFrom)}: ${request.reason}`,
     before: current ?? null,
     after: request,
   });

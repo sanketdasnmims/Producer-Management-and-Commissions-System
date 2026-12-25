@@ -1112,6 +1112,9 @@ a.figure:hover {
   max-width: 34rem;
   white-space: normal;
 }
+.table tbody .whole {
+  max-width: none;
+}
 .table tbody td.fill {
   width: 100%;
   max-width: 0;
@@ -1283,6 +1286,8 @@ a.figure:hover {
 /* Clearance map */
 .map {
   width: 100%;
+  /* Equal columns, so every line of business shows on a phone without scrolling sideways. */
+  table-layout: fixed;
   border-collapse: collapse;
 }
 .map th,
@@ -1295,6 +1300,9 @@ a.figure:hover {
   text-align: left;
   font-weight: 600;
 }
+.map thead th:first-child {
+  width: 3.4rem;
+}
 .map button {
   width: 100%;
   min-height: 2.6rem;
@@ -1303,6 +1311,24 @@ a.figure:hover {
   background: none;
   text-align: left;
   cursor: pointer;
+}
+.map .tag {
+  white-space: normal;
+}
+@media (max-width: 480px) {
+  .map th {
+    padding-inline: 0.35rem;
+    font-size: 0.8rem;
+  }
+  .map thead th:first-child {
+    width: 2.6rem;
+  }
+  .map button {
+    padding-inline: 0.3rem;
+  }
+  .map .tag {
+    padding-inline: 0.35rem;
+  }
 }
 .map button:hover {
   background: var(--wash);
@@ -1813,8 +1839,8 @@ dialog.centered.small {
   z-index: 3;
 }
 @container table (max-width: 68rem) {
-  .table.stacks tbody th,
-  .table.stacks tbody td:not(.tall, .fill) {
+  .table.stacks tbody th:not(.tall, .whole),
+  .table.stacks tbody td:not(.tall, .fill, .whole) {
     max-width: 10rem;
   }
   .table.stacks :is(th, td) {
@@ -1822,8 +1848,8 @@ dialog.centered.small {
   }
 }
 @container table (max-width: 52rem) {
-  .table.stacks tbody th,
-  .table.stacks tbody td:not(.tall, .fill) {
+  .table.stacks tbody th:not(.tall, .whole),
+  .table.stacks tbody td:not(.tall, .fill, .whole) {
     max-width: 7.75rem;
   }
   .table.stacks :is(th, td) {
@@ -1989,4 +2015,34 @@ table.plain .number {
   border-left: 3px solid var(--accent);
   white-space: pre-line;
   font-size: 0.93em;
+}
+
+/* The first stop for a keyboard, seen only while it has the focus. */
+.skip {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 60;
+  padding: 0.6rem 1rem;
+  border-radius: var(--corner);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  translate: 0 -200%;
+}
+.skip:focus {
+  translate: 0 0;
+}
+main:focus {
+  outline: none;
+}
+
+/* A finger needs more room than a pointer. */
+@media (max-width: 860px) {
+  .table .link-button,
+  .rows .link-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+  }
 }

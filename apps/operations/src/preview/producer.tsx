@@ -42,7 +42,7 @@ import {
   words,
   authorityName,
 } from '@pmc/ui';
-import { type ProductLine, type Score, formatMoney } from '@pmc/domain';
+import { type ProductLine, type Score, formatMoney, spokenText } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -51,7 +51,7 @@ import { EditButton, useNextMonth } from '../configuration/shared.js';
 import { DebtDrawer } from './balances.js';
 import { DocumentTable } from './credentials.js';
 import { type Filing, FilingTable } from './filings.js';
-import { LineTable, Notes, Sim, changedValues } from './parts.js';
+import { LineTable, Notes, Sim, Changed } from './parts.js';
 import { Agreements } from './agreements.js';
 import { type Opened, ProducerDrawer, TAX_NAMES } from './producer-drawers.js';
 import { StatusTag } from './producers.js';
@@ -943,8 +943,8 @@ const Activity = ({ producer }: TabProps) => (
         tall: true,
         show: (event) => (
           <>
-            {event.summary}
-            {changedValues(event.before, event.after)}
+            {spokenText(event.summary)}
+            <Changed before={event.before} after={event.after} />
           </>
         ),
       },

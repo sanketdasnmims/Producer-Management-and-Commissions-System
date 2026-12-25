@@ -191,12 +191,17 @@ export const RunPage = () => {
             rowKey={(row) => row.id}
             open={(row) => setOpen(row.id)}
             columns={[
-              { name: 'Producer', show: (row) => row.partyName },
+              { name: 'Producer', whole: true, show: (row) => row.partyName },
               {
                 name: 'Look at',
+                tall: true,
                 show: (row) => (
                   <>
-                    {row.holdReason ? <Tag tone="wait">Held: {row.holdReason}</Tag> : null}
+                    {row.holdReason ? (
+                      <>
+                        <Tag tone="wait">Held</Tag> <span className="small">{row.holdReason}</span>
+                      </>
+                    ) : null}
                     {row.unusual ? <span className="tag wait">{row.unusual}</span> : null}
                   </>
                 ),

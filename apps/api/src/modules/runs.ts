@@ -312,7 +312,7 @@ export const prepareRun = async (
   await audit(ctx, {
     action: 'RUN_PREPARED',
     subject: ['commission_run', run.id],
-    summary: `${input.frequency.toLowerCase()} run to ${input.periodEnd}, ${parties.length} people`,
+    summary: `${input.frequency.toLowerCase()} run to ${formatDate(input.periodEnd)}, ${parties.length} ${parties.length === 1 ? 'person' : 'people'}`,
   });
   return run.id;
 };
@@ -358,7 +358,7 @@ export const approveRun = async (ctx: Ctx, id: string): Promise<void> => {
   await audit(ctx, {
     action: 'RUN_APPROVED',
     subject: ['commission_run', id],
-    summary: `${formatMoney(run.paid)} to ${run.people - run.held} people`,
+    summary: `${formatMoney(run.paid)} to ${run.people - run.held} ${run.people - run.held === 1 ? 'person' : 'people'}`,
   });
 };
 
