@@ -100,6 +100,12 @@ export const addDocument = async (
     input.partyId,
   ]);
   if (!party) throw notFound('That producer');
+  // A contract signed again takes the place of the earlier one, which was accepted by itself.
+  if (input.kind === 'SIGNED_CONTRACT' || input.kind === 'SIGNATURE')
+    await ctx.tx.query(
+      "UPDATE document SET status = 'REPLACED' WHERE party_id = $1 AND kind = $2 AND status = 'ACCEPTED'",
+      [input.partyId, input.kind],
+    );
   // A newer file of the same kind takes the place of one still waiting or turned down.
   if (input.kind !== 'OTHER' && input.kind !== 'TRAINING') {
     const replaced = await ctx.tx.query<{ id: string }>(
@@ -138,7 +144,10 @@ export const addDocument = async (
       title: `Review ${label}: ${party.name}`,
       detail: 'Open it, then accept it or say what is wrong.',
       subject: ['document', row.id],
-      dueInDays: 5,
+      restricted: sensitive,
+      // An application cannot be approved before its W-9 is accepted (FIX-49).
+      blocksProducer: input.kind === 'W9',
+      dueInDays: input.kind === 'W9' ? 2 : 5,
     });
   }
   return row.id;

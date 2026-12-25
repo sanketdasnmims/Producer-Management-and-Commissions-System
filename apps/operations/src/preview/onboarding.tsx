@@ -500,6 +500,11 @@ interface CaseDetail extends OnboardingView {
   readonly needsPerson: string[];
   readonly nameProblem: { readonly invited: string; readonly found: string } | null;
   readonly nameConfirmed: boolean;
+  readonly signature: {
+    readonly signed: string;
+    readonly legal: string;
+    readonly reason: string;
+  } | null;
   readonly disclosures: {
     readonly question: string;
     readonly answer: boolean;
@@ -598,7 +603,9 @@ export const ApplicationPage = () => {
   return (
     <Load<CaseDetail> path={`/applications/${id}`}>
       {(row) => {
-        const done = row.steps.filter((step) => step.state === 'DONE' || step.optional).length;
+        const done = row.steps.filter((step) => step.state === 'DONE').length;
+        const canWait = row.steps.filter((step) => step.state !== 'DONE' && step.optional);
+        const noTaxForm = row.steps.some((step) => step.key === 'tax' && step.state !== 'DONE');
         const left = row.steps.filter((step) => step.state !== 'DONE' && !step.optional);
         const later = left.filter((step) => MAY_FOLLOW.has(step.key));
         return (
@@ -639,7 +646,7 @@ export const ApplicationPage = () => {
                       Appoint before approval
                     </button>
                   ) : null}
-                  {done < row.steps.length && later.length === left.length ? (
+                  {left.length > 0 && later.length === left.length ? (
                     <button
                       type="button"
                       className="button"
@@ -651,8 +658,8 @@ export const ApplicationPage = () => {
                   <button
                     type="button"
                     className="button main"
-                    disabled={act.isPending || done < row.steps.length}
-                    title={done === row.steps.length ? undefined : row.nextAction}
+                    disabled={act.isPending || left.length > 0}
+                    title={left.length === 0 ? undefined : row.nextAction}
                     onClick={() =>
                       act.mutate({ path: `/onboarding/${id}/approve`, said: 'Approved' })
                     }
@@ -677,6 +684,13 @@ export const ApplicationPage = () => {
                   : 'The applicant has not answered yet.'}
               </p>
             ) : null}
+            {row.signature ? (
+              <p className="note hold">
+                <strong>Check the signature.</strong> The contract is signed as{' '}
+                {row.signature.signed}, but the application is for {row.signature.legal}. They say:{' '}
+                {row.signature.reason} <Link to="/production/tasks">Decide in Tasks</Link>
+              </p>
+            ) : null}
             <Section title="Progress" icon="chart">
               <Stages stages={row.stages} />
               {isOpen(row) ? (
@@ -695,7 +709,7 @@ export const ApplicationPage = () => {
                 <Section
                   title="Checklist"
                   icon="tasks"
-                  about={`${done} of ${plural(row.steps.length, 'step')} done`}
+                  about={`${done} of ${plural(row.steps.length, 'step')} done${canWait.length > 0 ? `. ${canWait.map((step) => step.label).join(', ')} can follow` : ''}`}
                 >
                   <ul className="rows">
                     {row.steps.map((step) => (
@@ -816,6 +830,7 @@ export const ApplicationPage = () => {
                       step: step.key,
                       dueOn: form.text(step.key),
                     })),
+                    reason: form.optional('reason') ?? '',
                   });
                   return 'Approved. We remind you if something is late.';
                 }}
@@ -829,6 +844,14 @@ export const ApplicationPage = () => {
                     <input name={step.key} type="date" required />
                   </Field>
                 ))}
+                {noTaxForm ? (
+                  <Field
+                    label="Why it cannot wait for the W-9"
+                    hint="Nobody has accepted it yet. Your reason is kept in History."
+                  >
+                    <textarea name="reason" rows={2} required minLength={5} maxLength={400} />
+                  </Field>
+                ) : null}
               </FormDrawer>
             ) : null}
             {closing === 'TERMS' ? (

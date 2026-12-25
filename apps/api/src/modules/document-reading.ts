@@ -18,7 +18,7 @@ import {
   mayOpen,
   reviewDocument,
 } from './documents.js';
-import { addTraining } from './onboarding.js';
+import { advanceCase, addTraining } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 import { openWorkItem } from './work-items.js';
 
@@ -264,6 +264,7 @@ export const confirmReading = async (
     title: `Review ${DOCUMENT_KINDS[found.kind].label}: ${found.partyName}`,
     detail: `${taskFor(checked)}${changed.length > 0 ? ` ${ctx.actor.name} corrected: ${changed.map((name) => NAMES[name] ?? name).join(', ')}.` : ''}`,
     subject: ['document', id],
+    restricted: found.sensitive,
     dueInDays: 5,
   });
 };
@@ -290,6 +291,9 @@ export const decideDocument = async (
     ...decision,
     expiresOn: decision.expiresOn ?? (found.kind === 'INSURANCE' ? value('expiresOn') : undefined),
   });
+  // The W-9 or certificate can be the last thing an application was waiting for.
+  if (decision.accept && (found.kind === 'W9' || found.kind === 'INSURANCE'))
+    await advanceCase(ctx, ports, found.partyId);
   if (!kept) return;
   await ctx.tx.query('UPDATE document SET reading = $2 WHERE id = $1', [id, JSON.stringify(kept)]);
   if (found.kind !== 'TRAINING') return;

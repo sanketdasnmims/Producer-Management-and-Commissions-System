@@ -354,7 +354,7 @@ const Progress = (props: {
       </div>
     );
   if (!view) return <p role="status">Opening your application</p>;
-  const signed = view.steps.find((step) => step.key === 'signature')?.state === 'DONE';
+  const signed = view.steps.find((step) => step.key === 'signature')?.state !== 'TODO';
   const theirs = view.steps.some(
     (step) => step.who === 'PRODUCER' && step.state === 'TODO' && !step.optional,
   );

@@ -99,6 +99,7 @@ const answer = z.discriminatedUnion('step', [
   z.object({
     step: z.literal('signature'),
     signedName: z.string().trim().min(3).max(120),
+    nameReason: z.string().trim().max(400).optional(),
     initials: z.string().trim().max(6).optional(),
     picture: z
       .object({

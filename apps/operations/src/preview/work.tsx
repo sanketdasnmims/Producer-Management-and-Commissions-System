@@ -23,6 +23,7 @@ import { RepairForm } from './unmatched.js';
 interface Colleague {
   readonly id: string;
   readonly name: string;
+  readonly seesSensitive: boolean;
 }
 
 /** The one thing that finishes this task, with everything needed to decide already on the page. */
@@ -72,10 +73,14 @@ const Decision = ({
     </div>
   );
   const action = (): ReactNode => {
+    if (item.restricted && !seesSensitive)
+      return (
+        <p className="note">
+          Only a colleague who may open sensitive records can decide this. Pass it on below.
+        </p>
+      );
     switch (item.type) {
       case 'COMPLIANCE_REVIEW': {
-        if (!seesSensitive)
-          return <p className="note">Only a colleague who may see this record can decide.</p>;
         const kind = item.title.startsWith('Sanctions') ? 'SANCTIONS' : 'BACKGROUND';
         const path = `/producers/${item.subjectId}/checks`;
         const { noticeOn, refuseFrom } = evidence;
@@ -183,6 +188,26 @@ const Decision = ({
                   main: false,
                   needsReason: true,
                 },
+              )}
+            </div>
+          </>
+        );
+      case 'SIGNATURE_REVIEW':
+        return (
+          <>
+            {why('Reason for your decision', 'If they must sign again, they see this.')}
+            <div className="row">
+              {send(
+                'Accept the signature',
+                `/onboarding/${item.subjectId}/signature`,
+                'Signature accepted',
+                { body: { accept: true, reason }, needsReason: true },
+              )}
+              {send(
+                'Ask them to sign again',
+                `/onboarding/${item.subjectId}/signature`,
+                'Asked to sign again',
+                { body: { accept: false, reason }, main: false, needsReason: true },
               )}
             </div>
           </>
@@ -384,6 +409,7 @@ const WorkDrawer = ({
   readonly close: () => void;
 }) => {
   const assign = useAct();
+  const { seesSensitive } = useSession();
   return (
     <Drawer title={item.title} close={close}>
       <p>{item.detail}</p>
@@ -393,7 +419,7 @@ const WorkDrawer = ({
             {evidence.facts.length > 0 ? (
               <Details rows={evidence.facts.map(({ label, value }) => [label, value] as const)} />
             ) : null}
-            {evidence.documentId ? (
+            {evidence.documentId && (seesSensitive || !item.restricted) ? (
               <div>
                 <a
                   className="button"
@@ -422,11 +448,13 @@ const WorkDrawer = ({
                       }
                     >
                       {item.assigneeId ? null : <option value="">No one yet</option>}
-                      {people.map((person) => (
-                        <option key={person.id} value={person.id}>
-                          {person.name}
-                        </option>
-                      ))}
+                      {people
+                        .filter((person) => person.seesSensitive || !item.restricted)
+                        .map((person) => (
+                          <option key={person.id} value={person.id}>
+                            {person.name}
+                          </option>
+                        ))}
                     </select>
                   </Field>
                 )}
@@ -451,6 +479,7 @@ const GROUPS = {
     types: [
       'ONBOARDING_REVIEW',
       'COMPLIANCE_REVIEW',
+      'SIGNATURE_REVIEW',
       'INSURANCE_REVIEW',
       'AUTHORITY',
       'SETUP',

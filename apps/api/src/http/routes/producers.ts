@@ -23,6 +23,7 @@ import {
   lookUpTraining,
   sendFirstNotice,
   approveCase,
+  decideSignature,
   preAppoint,
   decideCheck,
   listCases,
@@ -250,8 +251,18 @@ export const producerRoutes = (app: FastifyInstance, services: Services): void =
         .array(z.object({ step: z.string().max(41), dueOn: date }))
         .max(10)
         .default([]),
+      reason: z.string().trim().max(400).default(''),
     }),
-    handle: (ctx, { params, body }) => approveCase(ctx, services.ports, params.id, body.conditions),
+    handle: (ctx, { params, body }) => approveCase(ctx, services.ports, params.id, body),
+  });
+  route('POST', '/api/onboarding/:id/signature', {
+    for: 'OPERATIONS',
+    params: byId,
+    body: z.object({
+      accept: z.boolean(),
+      reason: z.string().trim().min(5, 'Say why in a few words.').max(400),
+    }),
+    handle: (ctx, { params, body }) => decideSignature(ctx, services.ports, params.id, body),
   });
   route('POST', '/api/onboarding/:id/pre-appoint', {
     for: 'OPERATIONS',

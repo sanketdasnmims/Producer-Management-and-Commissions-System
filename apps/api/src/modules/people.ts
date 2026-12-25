@@ -1,5 +1,6 @@
 import { type IsoDate, addDays, addMonths, dec, sum } from '@pmc/domain';
 import { conflict, forbidden, notFound } from '../http/errors.js';
+import { passOnRestricted } from './work-items.js';
 import { startWorkflows } from './workflows.js';
 import type { Ports } from '../ports/registry.js';
 import { type Ctx, audit, seesSensitive } from './context.js';
@@ -314,6 +315,7 @@ export const setSensitiveAccess = async (ctx: Ctx, id: string, allow: boolean): 
     [id, allow],
   );
   if (!row) throw notFound('That person');
+  if (!allow) await passOnRestricted(ctx, id);
   await audit(ctx, {
     action: 'ACCESS_CHANGED',
     subject: ['user', id],

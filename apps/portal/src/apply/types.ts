@@ -65,6 +65,8 @@ export interface Application extends OnboardingView {
   readonly outcome: { readonly state: string; readonly text: string }[];
   readonly hasSignIn: boolean;
   /** Set until the applicant says which of the two names is right. */
+  /** The name the contract must be signed in: the applicant's, or an agency principal's. */
+  readonly signer: string;
   readonly nameProblem: { readonly invited: string; readonly found: string } | null;
 }
 export type Step = Application['steps'][number];

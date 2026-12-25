@@ -564,6 +564,8 @@ export interface WorkItem {
   readonly dueOn: string;
   readonly assignee: string | null;
   readonly assigneeId: string | null;
+  /** Only people who may open sensitive records can have it. */
+  readonly restricted: boolean;
   readonly why: string;
 }
 

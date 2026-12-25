@@ -193,6 +193,10 @@ describe('onboarding stages (FIX-19)', () => {
     await person.sign();
     const approve = (body: object) => grace.send('POST', `/api/onboarding/${id}/approve`, body);
     expect((await approve({})).status).toBe(409);
+    // Nobody has accepted the W-9, so the approver has to say why they go ahead (FIX-49).
+    const both = ['training', 'tax'].map((step) => ({ step, dueOn: '2027-01-15' }));
+    expect((await approve({ conditions: both })).status).toBe(422);
+    await person.acceptTaxForm();
     expect(
       (await approve({ conditions: [{ step: 'training', dueOn: '2026-01-01' }] })).status,
     ).toBe(422);
@@ -239,6 +243,7 @@ describe('onboarding stages (FIX-19)', () => {
         { step: 'tax', dueOn: '2027-01-15' },
         { step: 'signature', dueOn: '2027-01-15' },
       ],
+      reason: 'In a hurry this week',
     });
     expect(answer.status).toBe(409);
   });

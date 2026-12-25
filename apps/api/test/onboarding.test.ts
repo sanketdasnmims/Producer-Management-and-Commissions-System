@@ -150,7 +150,7 @@ describe('approval (FIX-02, FIX-07)', () => {
     const record = await producer('70000111');
     expect(record.status).toBe('ACTIVE');
     const approval = record.timeline.find((item) => item.action === 'ONBOARDING_APPROVED');
-    expect(approval?.after?.rules).toContain('W-9 on file');
+    expect(approval?.after?.rules).toContain('W-9 checked');
     // Nobody set an upline or a plan, so someone is asked to.
     const [setup] = await tasksFor('70000111');
     expect(setup).toMatchObject({ type: 'SETUP' });
@@ -165,6 +165,7 @@ describe('approval (FIX-02, FIX-07)', () => {
     await person.cover(null);
     await person.answer({ step: 'consent', agreed: true });
     expect((await person.sign()).status).toBe('IN_PROGRESS');
+    await person.acceptTaxForm();
     await grace.post(`/api/producers/${await partyFor('70000112')}/insurance`, {
       accept: true,
       reason: 'Called insurer',
@@ -353,6 +354,7 @@ describe('sending an application back (FIX-39)', () => {
     // Everything else stays closed, because it was signed for.
     expect((await person.details()).status).toBe(409);
     await person.taxForm();
+    await person.acceptTaxForm();
     await person.answer({
       step: 'payment',
       bankName: 'Sample Bank',
@@ -374,7 +376,21 @@ describe('sending an application back (FIX-39)', () => {
     });
     await person.details('Legal Name 70000141');
     expect(stepOf(await person.view(), 'signature')).toBe('TODO');
-    expect((await person.sign()).status).toBe('REVIEW');
+    // The new name is the one to sign in now.
+    expect((await person.answer({ step: 'signature', signedName: 'Test 70000141' })).status).toBe(
+      422,
+    );
+    expect((await person.sign('Legal Name 70000141')).status).toBe('REVIEW');
+    // The contract signed first no longer counts.
+    const files = await grace.get<{ kind: string; status: string }[]>(
+      `/api/documents?partyId=${await partyFor('70000141')}`,
+    );
+    expect(
+      files
+        .filter((file) => file.kind === 'SIGNED_CONTRACT')
+        .map((file) => file.status)
+        .sort(),
+    ).toEqual(['ACCEPTED', 'REPLACED']);
   });
 });
 
@@ -432,8 +448,8 @@ describe('ways to sign (FIX-20)', () => {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
     await person.answer({
       step: 'signature',
-      signedName: 'Test Person',
-      initials: 'TP',
+      signedName: 'Test 70000160',
+      initials: 'T',
       picture: { kind: 'DRAWN', mediaType: 'image/png', base64: png },
     });
     const files = await grace.get<{ id: string; kind: string }[]>(
@@ -443,7 +459,7 @@ describe('ways to sign (FIX-20)', () => {
     const contract = files.find((file) => file.kind === 'SIGNED_CONTRACT');
     const { text } = await grace.raw(`/api/documents/${contract?.id}/file`);
     expect(text).toContain('by drawing');
-    expect(text).toContain('Initials beside the line above: TP');
+    expect(text).toContain('Initials beside the line above: T');
   });
 });
 

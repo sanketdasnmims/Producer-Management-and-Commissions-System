@@ -1,5 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { type IsoDate, type ProductLine, addDays, formatDate, plusWorkingDays } from '@pmc/domain';
+import {
+  type IsoDate,
+  type ProductLine,
+  addDays,
+  formatDate,
+  initialsFit,
+  isSignedAs,
+  plusWorkingDays,
+} from '@pmc/domain';
 import { AppError, conflict, forbidden, invalid, notFound } from '../http/errors.js';
 import type { Ports, RegistryRecord } from '../ports/registry.js';
 import { giveAuthority } from './authority.js';
@@ -83,6 +91,9 @@ interface CaseRow {
   requested_lines: ProductLine[];
   consent_at: string | null;
   signed_at: string | null;
+  signed_name: string | null;
+  signature_note: string | null;
+  signature_review: 'NONE' | 'WAITING' | 'ACCEPTED';
   source: 'LINK' | 'INVITATION';
   owner_id: string | null;
   owner: string | null;
@@ -356,14 +367,21 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     {
       key: 'tax',
       label: 'W-9 tax form',
-      who: 'PRODUCER',
-      state: taxForm && taxForm.status !== 'REJECTED' ? 'DONE' : 'TODO',
+      who: taxForm?.status === 'WAITING' ? 'CARRIER' : 'PRODUCER',
+      state:
+        taxForm?.status === 'ACCEPTED'
+          ? 'DONE'
+          : taxForm?.status === 'WAITING'
+            ? 'WAITING'
+            : 'TODO',
       detail:
         taxForm?.status === 'REJECTED'
           ? `Add it again: ${taxForm.reason ?? ''}`
-          : taxForm
-            ? 'Added.'
-            : 'Add your signed W-9.',
+          : taxForm?.status === 'ACCEPTED'
+            ? 'Checked.'
+            : taxForm
+              ? 'Added. The carrier is checking it.'
+              : 'Add your signed W-9.',
     },
     {
       key: 'payment',
@@ -427,9 +445,13 @@ const buildSteps = async (ctx: Ctx, row: CaseRow): Promise<OnboardingStep[]> => 
     {
       key: 'signature',
       label: 'Contract signature',
-      who: 'PRODUCER',
-      state: row.signed_at ? 'DONE' : 'TODO',
-      detail: row.signed_at ? 'Signed.' : 'Review and sign the producer contract.',
+      who: row.signed_at && row.signature_review === 'WAITING' ? 'CARRIER' : 'PRODUCER',
+      state: !row.signed_at ? 'TODO' : row.signature_review === 'WAITING' ? 'WAITING' : 'DONE',
+      detail: !row.signed_at
+        ? 'Review and sign the producer contract.'
+        : row.signature_review === 'WAITING'
+          ? `Signed as ${row.signed_name ?? ''}. The carrier is checking the name.`
+          : 'Signed.',
     },
   ];
   const answers = new Map(
@@ -579,6 +601,7 @@ export const viewByToken = async (ctx: Ctx, token: string) => {
         )
       )[0] ?? null,
     signedName: found?.signed_name ?? null,
+    signer: signerOf(row),
     nameProblem: row.name_confirmed_at ? null : nameProblem(row),
     contract: contractText(row, null, ctx.today, await describeTerms(ctx, row)),
     terms: await describeTerms(ctx, row),
@@ -723,6 +746,12 @@ export interface CaseDetail extends OnboardingView {
   /** The invitation and the license record name different people. */
   readonly nameProblem: { readonly invited: string; readonly found: string } | null;
   readonly nameConfirmed: boolean;
+  /** Set while a signature in another name waits for a decision. */
+  readonly signature: {
+    readonly signed: string;
+    readonly legal: string;
+    readonly reason: string;
+  } | null;
   readonly stages: Stage[];
   readonly answers: { readonly question: string; readonly answer: string }[];
 }
@@ -737,6 +766,14 @@ export const getCase = async (ctx: Ctx, id: string): Promise<CaseDetail> => {
     terms: row.terms,
     nameProblem: nameProblem(row),
     nameConfirmed: row.name_confirmed_at !== null,
+    signature:
+      row.signature_review === 'WAITING'
+        ? {
+            signed: row.signed_name ?? '',
+            legal: signerOf(row),
+            reason: row.signature_note ?? '',
+          }
+        : null,
     disclosures: await ctx.tx.query(
       `SELECT question, answer, CASE WHEN $2 THEN explanation ELSE '' END AS explanation,
               CASE WHEN $2 THEN details ELSE '{}' END AS details
@@ -984,6 +1021,8 @@ export type OnboardingAnswer =
   | {
       readonly step: 'signature';
       readonly signedName: string;
+      /** Why the name differs from the application, such as a marriage. */
+      readonly nameReason?: string | undefined;
       readonly initials?: string | undefined;
       /** A drawn signature, or a picture of one. */
       readonly picture?:
@@ -1085,11 +1124,29 @@ export const answerStep = async (
       );
       if (open.length > 0)
         throw conflict(`Finish this first: ${open.map((step) => step.label).join(', ')}.`);
+      const { legal, differs } = checkSignature(row, answer);
       await tx.query(
-        `UPDATE onboarding_case SET signed_name = $2, signed_at = now(), signature_kind = $3, initials = $4
-         WHERE id = $1`,
-        [row.id, answer.signedName, answer.picture?.kind ?? 'TYPED', answer.initials ?? null],
+        `UPDATE onboarding_case SET signed_name = $2, signed_at = now(), signature_kind = $3, initials = $4,
+           signature_review = $5, signature_note = $6 WHERE id = $1`,
+        [
+          row.id,
+          answer.signedName,
+          answer.picture?.kind ?? 'TYPED',
+          answer.initials ?? null,
+          differs ? 'WAITING' : 'NONE',
+          differs ? answer.nameReason : null,
+        ],
       );
+      if (differs)
+        await openWorkItem(ctx, {
+          type: 'SIGNATURE_REVIEW',
+          title: `Check the signature: ${row.name}`,
+          detail: `Signed as ${answer.signedName}. The application is for ${legal}. They say: ${answer.nameReason ?? ''}`,
+          subject: ['onboarding_case', row.id],
+          blocksProducer: true,
+          dueInDays: 1,
+        });
+      else await closeWorkItem(ctx, 'SIGNATURE_REVIEW', row.id, 'Signed again');
       if (answer.picture) {
         await addDocument(ctx, ports, {
           partyId: row.party_id,
@@ -1119,6 +1176,63 @@ export const answerStep = async (
   if (asked) await settleCorrection(ctx, row, key);
   await advanceCase(ctx, ports, row.party_id);
   return viewByToken(ctx, token);
+};
+
+/** Who has to sign: the applicant, or an agency's principal. */
+const signerOf = (row: CaseRow): string =>
+  row.kind === 'BUSINESS' ? (row.principal_name ?? row.name) : row.name;
+
+/**
+ * FIX-48: the name must be the signer's own. Another name is taken only with a reason, and then a
+ * person decides. The initials must fit the name that was signed.
+ */
+const checkSignature = (
+  row: CaseRow,
+  answer: Extract<OnboardingAnswer, { step: 'signature' }>,
+): { readonly legal: string; readonly differs: boolean } => {
+  const legal = signerOf(row);
+  const differs = !isSignedAs(answer.signedName, legal);
+  if (differs && (answer.nameReason ?? '').trim().length < 5) {
+    const message = `Sign as ${legal}. If your legal name is different now, tell us why.`;
+    throw invalid(message, [{ path: ['signedName'], message }]);
+  }
+  if (
+    answer.initials !== undefined &&
+    !initialsFit(answer.initials, answer.signedName) &&
+    !initialsFit(answer.initials, legal)
+  ) {
+    const message = `These initials do not fit ${answer.signedName}.`;
+    throw invalid(message, [{ path: ['initials'], message }]);
+  }
+  return { legal, differs };
+};
+
+/** A person compares both names. Turned down, the applicant signs again and every other answer stays. */
+export const decideSignature = async (
+  ctx: Ctx,
+  ports: Ports,
+  id: string,
+  decision: { readonly accept: boolean; readonly reason: string },
+): Promise<void> => {
+  const row = await caseById(ctx, id);
+  if (CLOSED.has(row.status) || row.signature_review !== 'WAITING')
+    throw conflict('No signature is waiting for a decision.');
+  if (ctx.via === 'AGENT') throw forbidden('A person decides about a signature.');
+  if (decision.accept) {
+    await ctx.tx.query("UPDATE onboarding_case SET signature_review = 'ACCEPTED' WHERE id = $1", [
+      id,
+    ]);
+    await audit(ctx, {
+      action: 'SIGNATURE_ACCEPTED',
+      subject: ['party', row.party_id],
+      summary: `Signature as ${row.signed_name ?? ''} accepted for ${signerOf(row)}: ${decision.reason}`,
+    });
+  } else {
+    await returnCase(ctx, ports, id, [{ step: 'signature', note: decision.reason }]);
+    await ctx.tx.query("UPDATE onboarding_case SET signature_review = 'NONE' WHERE id = $1", [id]);
+  }
+  await closeWorkItem(ctx, 'SIGNATURE_REVIEW', id, decision.accept ? 'Accepted' : 'Sign again');
+  if (decision.accept) await advanceCase(ctx, ports, row.party_id);
 };
 
 const keepTaxId = async (ctx: Ctx, ports: Ports, row: CaseRow, taxId: string): Promise<void> => {
@@ -1190,7 +1304,7 @@ export const returnCase = async (
 ): Promise<void> => {
   const row = await caseById(ctx, id);
   if (CLOSED.has(row.status)) throw conflict('This application is already closed.');
-  if (!row.submitted)
+  if (!row.submitted && !row.signed_at)
     throw conflict('They have not finished it yet, so there is nothing to send back.');
   const steps = await buildSteps(ctx, row);
   const labels = corrections.map(({ step }) => {
@@ -1384,7 +1498,7 @@ export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Prom
   if ((await openWorkflows(ctx, partyId, 'APPROVAL')).length > 0) return;
   const reasons = await reasonsForPerson(ctx, row);
   if (reasons.length === 0) {
-    await approveCase(ctx, ports, row.id);
+    await approveCase(ctx, ports, row.id, { automatic: true });
     return;
   }
   await ctx.tx.query("UPDATE onboarding_case SET status = 'REVIEW' WHERE id = $1", [row.id]);
@@ -1400,7 +1514,7 @@ export const advanceCase = async (ctx: Ctx, ports: Ports, partyId: string): Prom
 const CLEAN_RULES = [
   'Automatic approval is on',
   'E&O certificate matched what was typed',
-  'W-9 on file',
+  'W-9 checked',
   'No background finding, match or disclosure',
 ] as const;
 
@@ -1410,7 +1524,7 @@ const reasonsForPerson = async (ctx: Ctx, row: CaseRow): Promise<string[]> => {
   const [facts] = await ctx.tx.query<{ proven: boolean; taxed: boolean; finding: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM credential_check c JOIN document d ON d.party_id = c.party_id AND d.kind = 'INSURANCE'
               AND d.status = 'ACCEPTED' WHERE c.party_id = $1 AND c.kind = 'INSURANCE' AND c.result = 'CLEAR') AS proven,
-            EXISTS (SELECT 1 FROM document WHERE party_id = $1 AND kind = 'W9' AND status IN ('WAITING', 'ACCEPTED')) AS taxed,
+            EXISTS (SELECT 1 FROM document WHERE party_id = $1 AND kind = 'W9' AND status = 'ACCEPTED') AS taxed,
             EXISTS (SELECT 1 FROM work_item WHERE subject_id = $1 AND type = 'COMPLIANCE_REVIEW')
               OR EXISTS (SELECT 1 FROM onboarding_disclosure WHERE case_id = $2 AND answer) AS finding`,
     [row.party_id, row.id],
@@ -1418,7 +1532,8 @@ const reasonsForPerson = async (ctx: Ctx, row: CaseRow): Promise<string[]> => {
   return [
     ...(automatic ? [] : ['Automatic approval is off.']),
     ...(facts?.proven ? [] : ['There is no checked E&O certificate.']),
-    ...(facts?.taxed ? [] : ['There is no W-9.']),
+    ...(facts?.taxed ? [] : ['There is no checked W-9.']),
+    ...(row.signature_review === 'NONE' ? [] : ['The contract is signed in another name.']),
     ...(nameProblem(row)
       ? [
           `They were invited as ${row.invited_name}, but the license record says ${row.found.name ?? ''}.`,
@@ -1469,12 +1584,20 @@ export const preAppoint = async (
   return results;
 };
 
+export interface Approval {
+  /** Steps that may be finished later, each with a last day. */
+  readonly conditions?: readonly { readonly step: string; readonly dueOn: IsoDate }[];
+  /** Why it cannot wait for the W-9 to be checked (FIX-49). */
+  readonly reason?: string;
+  /** Every rule was met, so nobody pressed Approve. */
+  readonly automatic?: boolean;
+}
+
 export const approveCase = async (
   ctx: Ctx,
   ports: Ports,
   id: string,
-  /** Steps that may be finished later, each with a last day. */
-  conditions: readonly { readonly step: string; readonly dueOn: IsoDate }[] = [],
+  { conditions = [], reason = '', automatic = false }: Approval = {},
 ): Promise<void> => {
   const { tx } = ctx;
   const [row] = await tx.query<CaseRow>(`${CASE} WHERE c.id = $1 FOR UPDATE OF c`, [id]);
@@ -1485,10 +1608,11 @@ export const approveCase = async (
   if (open.length > 0 && conditions.length === 0) {
     throw conflict(`Not ready: ${open.map((step) => step.label.toLowerCase()).join(', ')}.`);
   }
+  if (open.some((step) => step.key === 'tax') && reason.trim().length < 5)
+    throw invalid('The W-9 has not been accepted. Say why you approve before that.');
   await saveConditions(ctx, { caseId: id, partyId: row.party_id }, open, conditions);
   const unfinished = await openWorkflows(ctx, row.party_id, 'APPROVAL');
   if (unfinished.length > 0) throw conflict(`Finish these steps first: ${unfinished.join(', ')}.`);
-  const automatic = ctx.via === 'SYSTEM' && ctx.actor.role === 'PRODUCER';
   const missing = await applyTerms(ctx, row);
   await tx.query(
     "UPDATE party SET status = 'ACTIVE', ended_on = NULL, ended_reason = NULL, vested_pct = NULL, renewals_end_on = NULL WHERE id = $1",
@@ -1518,10 +1642,13 @@ export const approveCase = async (
     subject: ['party', row.party_id],
     summary: automatic
       ? 'Approved automatically, because every rule was met'
-      : 'Approved and ready to sell where every rule is met',
+      : reason
+        ? `Approved before the W-9 was accepted: ${reason}`
+        : 'Approved and ready to sell where every rule is met',
     after: {
       states: row.requested_states,
       lines: row.requested_lines,
+      ...(reason ? { beforeW9: reason } : {}),
       ...(automatic ? { rules: CLEAN_RULES } : {}),
     },
   });

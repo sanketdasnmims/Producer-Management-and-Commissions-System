@@ -26,6 +26,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 - **016** removes vesting, profit programs, loans and guarantees. It stops if a loan or guarantee is in the ledger.
 - **017** removes extra contacts, birth dates, policy service details, the course list, hours by type, approval conditions and updates sent to the registry.
 - **018** removes goals, dashboards and reports people built, and the schedule and sharing of saved reports.
+- **019** removes the check on signatures in another name, and who may have a restricted task. Earlier contracts stay marked as replaced.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -354,6 +355,8 @@ erDiagram
     text initials
     text invited_name
     timestamptz name_confirmed_at
+    text signature_note
+    text signature_review
   }
   onboarding_disclosure {
     uuid case_id PK
@@ -979,6 +982,7 @@ erDiagram
     uuid assignee_id
     text outcome
     timestamptz created_at
+    boolean restricted
   }
   workflow {
     uuid id PK

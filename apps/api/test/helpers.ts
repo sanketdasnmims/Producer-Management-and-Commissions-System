@@ -222,8 +222,18 @@ export const applicant = async (
         expiresOn: '2027-12-31',
       });
     },
-    sign: async () =>
-      (await answer({ step: 'signature', signedName: 'Test Person' })).body as {
+    acceptTaxForm: async () => {
+      const grace = await world.as(people.operations);
+      const application = await grace.get<{ partyId: string }>(`/api/applications/${id}`);
+      const file = (
+        await grace.get<{ id: string; kind: string; status: string }[]>(
+          `/api/documents?partyId=${application.partyId}`,
+        )
+      ).find((item) => item.kind === 'W9' && item.status === 'WAITING');
+      if (file) await grace.post(`/api/documents/${file.id}/review`, { accept: true });
+    },
+    sign: async (signedName = start.principal?.name ?? start.name ?? `Test ${start.npn}`) =>
+      (await answer({ step: 'signature', signedName })).body as {
         status: string;
         message?: string;
         steps: { key: string; state: string; detail: string }[];
@@ -239,5 +249,7 @@ export const finishApplication = async (person: Applicant) => {
   await person.taxForm();
   await person.cover();
   await person.answer({ step: 'consent', agreed: true });
-  return person.sign();
+  const signed = await person.sign();
+  await person.acceptTaxForm();
+  return { ...signed, ...((await person.view()) as typeof signed) };
 };

@@ -23,7 +23,8 @@ export type WorkItemType =
   | 'WORKFLOW_STEP'
   | 'AGREEMENT_APPROVAL'
   | 'PROFIT_APPROVAL'
-  | 'CONDITION_LATE';
+  | 'CONDITION_LATE'
+  | 'SIGNATURE_REVIEW';
 
 export interface WorkItem {
   readonly id: string;
@@ -37,6 +38,8 @@ export interface WorkItem {
   readonly dueOn: IsoDate;
   readonly assignee: string | null;
   readonly assigneeId: string | null;
+  /** Only people who may open sensitive records can have it (FIX-50). */
+  readonly restricted: boolean;
   /** Why it sits where it does in the list (INB-3). */
   readonly why: string;
 }
@@ -52,6 +55,8 @@ export const openWorkItem = async (
     readonly amount?: string;
     readonly blocksProducer?: boolean;
     readonly dueInDays?: number;
+    /** It needs a sensitive record to be opened, so it goes only to people who may. */
+    readonly restricted?: boolean;
     /** Someone who may not do this one, such as the person who asked for it. */
     readonly notFor?: string;
     /** The person a carrier named for this step. Left out, it goes to whoever has the least work. */
@@ -60,10 +65,10 @@ export const openWorkItem = async (
 ): Promise<void> => {
   await ctx.tx.query(
     `INSERT INTO work_item (type, title, detail, subject_type, subject_id, amount,
-                            blocks_producer, due_on, assignee_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                            blocks_producer, due_on, restricted, assignee_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
        -- Whoever has the least open work gets it, among the people allowed to do it.
-       coalesce($11::uuid, (SELECT u.id FROM app_user u WHERE u.role = 'OPERATIONS' AND (NOT $9 OR u.sees_sensitive)
+       coalesce((SELECT u.id FROM app_user u WHERE u.id = $11 AND (NOT $9 OR u.sees_sensitive)), (SELECT u.id FROM app_user u WHERE u.role = 'OPERATIONS' AND (NOT $9 OR u.sees_sensitive)
           AND u.id::text IS DISTINCT FROM $10
         ORDER BY (SELECT count(*) FROM work_item w WHERE w.assignee_id = u.id AND w.status = 'OPEN'), u.name LIMIT 1)))
      ON CONFLICT (tenant_id, type, subject_id) WHERE status = 'OPEN'
@@ -77,7 +82,7 @@ export const openWorkItem = async (
       item.amount ?? '0',
       item.blocksProducer ?? false,
       addDays(ctx.today, item.dueInDays ?? 3),
-      item.type === 'COMPLIANCE_REVIEW',
+      item.restricted ?? item.type === 'COMPLIANCE_REVIEW',
       item.notFor ?? null,
       item.ownerId ?? null,
     ],
@@ -109,6 +114,7 @@ interface ItemRow {
   due_on: IsoDate;
   assignee: string | null;
   assignee_id: string | null;
+  restricted: boolean;
 }
 
 const explainOrder = (row: ItemRow, today: IsoDate): string => {
@@ -133,7 +139,7 @@ export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
     title: row.title,
     // The finding itself is for people allowed to see sensitive records.
     detail:
-      row.type === 'COMPLIANCE_REVIEW' && !seesSensitive(ctx)
+      row.restricted && !seesSensitive(ctx)
         ? 'Restricted. Someone with access to sensitive records decides this.'
         : row.detail,
     subjectType: row.subject_type,
@@ -143,14 +149,15 @@ export const listWorkItems = async (ctx: Ctx): Promise<WorkItem[]> => {
     dueOn: row.due_on,
     assignee: row.assignee,
     assigneeId: row.assignee_id,
+    restricted: row.restricted,
     why: explainOrder(row, ctx.today),
   }));
 };
 
 /** Gives a task to a colleague, or to yourself. */
 export const assignWorkItem = async (ctx: Ctx, id: string, userId: string): Promise<void> => {
-  const [item] = await ctx.tx.query<{ type: WorkItemType; title: string }>(
-    "SELECT type, title FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
+  const [item] = await ctx.tx.query<{ restricted: boolean; title: string }>(
+    "SELECT restricted, title FROM work_item WHERE id = $1 AND status = 'OPEN' FOR UPDATE",
     [id],
   );
   if (!item) throw notFound('That task');
@@ -159,7 +166,7 @@ export const assignWorkItem = async (ctx: Ctx, id: string, userId: string): Prom
     [userId],
   );
   if (!user) throw notFound('That person');
-  if (item.type === 'COMPLIANCE_REVIEW' && !user.sees_sensitive)
+  if (item.restricted && !user.sees_sensitive)
     throw conflict(`${user.name} may not open sensitive records, so cannot decide this.`);
   await ctx.tx.query('UPDATE work_item SET assignee_id = $2 WHERE id = $1', [id, userId]);
   await audit(ctx, {
@@ -167,6 +174,16 @@ export const assignWorkItem = async (ctx: Ctx, id: string, userId: string): Prom
     subject: ['work_item', id],
     summary: `${item.title}: given to ${user.name}`,
   });
+};
+
+/** Someone who may no longer open sensitive records passes those tasks on to a person who may. */
+export const passOnRestricted = async (ctx: Ctx, userId: string): Promise<void> => {
+  await ctx.tx.query(
+    `UPDATE work_item SET assignee_id = (SELECT id FROM app_user WHERE role = 'OPERATIONS' AND sees_sensitive
+       AND id <> $1 ORDER BY name LIMIT 1)
+     WHERE assignee_id = $1 AND restricted AND status = 'OPEN'`,
+    [userId],
+  );
 };
 
 /** Tasks that only need someone to look. Every other kind closes when its own work is done. */

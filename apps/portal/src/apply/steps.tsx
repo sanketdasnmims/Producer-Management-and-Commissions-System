@@ -11,7 +11,7 @@ import {
   readUpload,
   showDate,
 } from '@pmc/ui';
-import type { ProductLine } from '@pmc/domain';
+import { type ProductLine, isSignedAs } from '@pmc/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Fragment,
@@ -931,6 +931,8 @@ export const Sign = (props: Omit<StepProps, 'step'>) => {
   const [way, setWay] = useState<Way>('TYPED');
   const [drawn, setDrawn] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [left, setLeft] = useState(false);
+  const differs = left && name.trim().length > 2 && !isSignedAs(name, view.signer);
   const file = `data:text/plain;charset=utf-8,${encodeURIComponent(view.contract)}`;
   const send = async (form: FormData): Promise<void> => {
     const chosenFile = chosen(form, 'picture');
@@ -944,6 +946,7 @@ export const Sign = (props: Omit<StepProps, 'step'>) => {
       step: 'signature',
       signedName: text(form, 'signedName'),
       initials: text(form, 'initials'),
+      ...(differs ? { nameReason: text(form, 'nameReason') } : {}),
       ...(picture ? { picture } : {}),
     });
   };
@@ -968,7 +971,11 @@ export const Sign = (props: Omit<StepProps, 'step'>) => {
           />
         </Field>
       </div>
-      <Field label="Your full name" name="signedName">
+      <Field
+        label="Your full name"
+        name="signedName"
+        hint={`As on this application: ${view.signer}`}
+      >
         <input
           name="signedName"
           required
@@ -977,8 +984,26 @@ export const Sign = (props: Omit<StepProps, 'step'>) => {
           title="Type your full name."
           value={name}
           onChange={(event) => setName(event.target.value)}
+          onBlur={() => setLeft(true)}
         />
       </Field>
+      {differs ? (
+        <div className="note hold stack tight" role="status">
+          <p>
+            This is not the name on the application, <strong>{view.signer}</strong>. Correct it, or
+            tell us why it is different. Someone checks it before you are approved.
+          </p>
+          <Field label="Why your legal name is different" name="nameReason">
+            <input
+              name="nameReason"
+              required
+              minLength={5}
+              maxLength={400}
+              title="Say why in a few words, such as: I married in June."
+            />
+          </Field>
+        </div>
+      ) : null}
       <fieldset className="choices">
         <legend>Your signature</legend>
         {(Object.entries(WAYS) as [Way, string][]).map(([value, label]) => (

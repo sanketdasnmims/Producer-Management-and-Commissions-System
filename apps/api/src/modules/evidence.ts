@@ -5,6 +5,7 @@ import { notFound } from '../http/errors.js';
 import { LINE_LABELS, eligibilityFor } from './clearance.js';
 import { type Ctx, seesSensitive } from './context.js';
 import type { ScreeningFinding } from '../ports/registry.js';
+import { getCase } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 
 export interface Evidence {
@@ -134,6 +135,18 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
           { label: 'Account', value: `${row.bank}, ending ${row.ending}` },
           { label: 'Added', value: `${formatDate(row.on)} by ${row.by}` },
           { label: 'In our records', value: row.match ?? 'No producer has that name' },
+        ],
+      };
+    }
+    case 'SIGNATURE_REVIEW': {
+      const row = await getCase(ctx, id);
+      return {
+        ...EMPTY,
+        partyId: row.partyId,
+        facts: [
+          { label: 'On the application', value: row.signature?.legal ?? row.name },
+          { label: 'Signed as', value: row.signature?.signed ?? '' },
+          { label: 'Their reason', value: row.signature?.reason ?? '' },
         ],
       };
     }
