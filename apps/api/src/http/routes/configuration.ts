@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { draftPlan, finishPlan, loadAgentSetup } from '../../ai/agent.js';
-import { respond, understand } from '../../ai/assistant.js';
+import { partsOf, respond, together, understand } from '../../ai/assistant.js';
 import { readRateSchedule } from '../../ai/documents.js';
 import { changeSchema } from '../../modules/changes.js';
 import {
@@ -264,7 +264,13 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
       .parse(request.body);
     // Signed-out callers are refused before any text reaches a model.
     await withCtx(services, request, async () => undefined);
-    const understood = await understand(question, services.model);
-    return withCtx(services, request, (ctx) => respond(ctx, understood));
+    const parts = await Promise.all(
+      partsOf(question).map((part) => understand(part, services.model)),
+    );
+    return withCtx(services, request, async (ctx) => {
+      const answers = [];
+      for (const part of parts) answers.push(await respond(ctx, part));
+      return together(answers);
+    });
   });
 };

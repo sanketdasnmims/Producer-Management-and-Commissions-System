@@ -78,7 +78,7 @@ const handToPerson = async (
   await ctx.tx.query("UPDATE dispute SET status = 'WITH_PERSON' WHERE id = $1", [dispute.id]);
   await openWorkItem(ctx, {
     type: 'DISPUTE',
-    title: `Pay question from ${dispute.partyName}`,
+    title: `Question from ${dispute.partyName}`,
     detail,
     subject: ['dispute', dispute.id],
     amount,
@@ -169,6 +169,30 @@ export const raiseDispute = async (
     action: 'DISPUTE_RAISED',
     subject: ['party', input.partyId],
     summary: `${formatMoney(replay.line.amount)}${about}: ${finding.toLowerCase().replace('_', ' ')}`,
+  });
+  return created.id;
+};
+
+/** FIX-51: a question the assistant could not answer goes to a person in the producer's own words. */
+export const askPerson = async (
+  ctx: Ctx,
+  input: { readonly partyId: string; readonly question: string },
+): Promise<string> => {
+  const [party] = await ctx.tx.query<{ name: string }>('SELECT name FROM party WHERE id = $1', [
+    input.partyId,
+  ]);
+  if (!party) throw notFound('That producer');
+  const [created] = await ctx.tx.query<{ id: string }>(
+    "INSERT INTO dispute (party_id, status, finding) VALUES ($1, 'ANSWERED', 'NEEDS_PERSON') RETURNING id",
+    [input.partyId],
+  );
+  if (!created) throw new Error('The question was not saved');
+  await say(ctx, created.id, 'PRODUCER', input.question);
+  await handToPerson(ctx, { id: created.id, partyName: party.name }, input.question, '0');
+  await audit(ctx, {
+    action: 'QUESTION_ASKED',
+    subject: ['party', input.partyId],
+    summary: 'Asked a person a question',
   });
   return created.id;
 };

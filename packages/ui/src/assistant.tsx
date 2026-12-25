@@ -10,7 +10,38 @@ interface Answer {
   readonly steps: TraceStep[];
   readonly source: { readonly label: string; readonly path: string } | null;
   readonly suggestions: string[];
+  /** The term or rate the answer rests on, word for word. */
+  readonly quote: string | null;
+  readonly offerPerson: boolean;
 }
+
+/** Sends the question on in the same words, so nobody types it twice. */
+const AskPerson = ({ question }: { readonly question: string }) => {
+  const send = useMutation({
+    mutationFn: () => post<{ id: string }>('/me/questions', { question }),
+  });
+  if (send.data)
+    return (
+      <p className="note accent">
+        Sent to a person. <Link to={`/questions/${send.data.id}`}>Follow it in Questions</Link>
+      </p>
+    );
+  return (
+    <div className="stack tight">
+      <div>
+        <button
+          type="button"
+          className="button"
+          disabled={send.isPending}
+          onClick={() => send.mutate()}
+        >
+          Send it to a person
+        </button>
+      </div>
+      <Problem error={send.error} />
+    </div>
+  );
+};
 
 export const Questions = ({
   intro,
@@ -35,7 +66,9 @@ export const Questions = ({
         {talk.map(({ question, answer }, index) => (
           <div key={index} className="stack">
             <p className="said">{question}</p>
-            <p>{answer.text}</p>
+            <p style={{ whiteSpace: 'pre-line' }}>{answer.text}</p>
+            {answer.quote ? <blockquote className="term-used">{answer.quote}</blockquote> : null}
+            {answer.offerPerson ? <AskPerson question={question} /> : null}
             {answer.steps.length > 0 ? <Trace steps={answer.steps} /> : null}
             {answer.source ? (
               <p className="small">

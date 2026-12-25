@@ -1975,3 +1975,12 @@ table.plain .number {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The exact contract term an answer rests on */
+.term-used {
+  margin: 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--accent);
+  white-space: pre-line;
+  font-size: 0.93em;
+}

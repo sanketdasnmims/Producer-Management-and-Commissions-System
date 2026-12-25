@@ -11,7 +11,13 @@ import { progressFor, setGoal } from '../../modules/scorecard.js';
 import { sendFile } from '../files.js';
 import { getLine, listAdvances, listLines } from '../../modules/commissions.js';
 import type { Ctx } from '../../modules/context.js';
-import { getDispute, listDisputes, raiseDispute, replyAsProducer } from '../../modules/disputes.js';
+import {
+  askPerson,
+  getDispute,
+  listDisputes,
+  raiseDispute,
+  replyAsProducer,
+} from '../../modules/disputes.js';
 import { openStandings } from '../../modules/incentives.js';
 import { invite, listTeamInvitations } from '../../modules/onboarding.js';
 import { getProducer } from '../../modules/producers.js';
@@ -217,16 +223,16 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
         `SELECT p.id, p.name, u.name AS upline,
                 (SELECT level FROM contract c WHERE c.party_id = p.id AND c.effective_from <= $2
                    AND (c.effective_to IS NULL OR c.effective_to >= $2) LIMIT 1) AS level,
-                (SELECT count(*)::int FROM policy_seller s JOIN policy y ON y.id = s.policy_id
-                 WHERE s.party_id = p.id AND y.sale_date >= date_trunc('year', $2::date)) AS "policiesThisYear",
-                (SELECT coalesce(sum(y.annual_premium * s.credit_pct / 100), 0)::numeric(14,2)::text
-                 FROM policy_seller s JOIN policy y ON y.id = s.policy_id
-                 WHERE s.party_id = p.id AND y.sale_date >= date_trunc('year', $2::date)) AS "premiumThisYear"
+                sold.policies AS "policiesThisYear", sold.premium::text AS "premiumThisYear"
          FROM party p LEFT JOIN LATERAL (
+           SELECT count(*)::int AS policies, coalesce(sum(y.annual_premium * s.credit_pct / 100), 0)::numeric(14,2) AS premium
+           FROM policy_seller s JOIN policy y ON y.id = s.policy_id
+           WHERE s.party_id = p.id AND y.sale_date >= date_trunc('year', $2::date)) sold ON true
+         LEFT JOIN LATERAL (
            SELECT x.name FROM hierarchy_link h JOIN party x ON x.id = h.upper_id
            WHERE h.lower_id = p.id AND h.kind = 'COMPENSATION' AND h.effective_from <= $2
              AND (h.effective_to IS NULL OR h.effective_to >= $2) LIMIT 1) u ON true
-         WHERE p.id = ANY($1) ORDER BY "premiumThisYear" DESC, p.name`,
+         WHERE p.id = ANY($1) ORDER BY sold.premium DESC, p.name`,
         [team, ctx.today],
       );
     },
@@ -246,6 +252,13 @@ export const meRoutes = (app: FastifyInstance, services: Services): void => {
       const id = await raiseDispute(ctx, { partyId, ...body });
       return getDispute(ctx, id);
     },
+  });
+  route('POST', '/api/me/questions', {
+    for: 'PRODUCER',
+    body: z.object({ question: z.string().trim().min(5, 'Write your question.').max(1000) }),
+    handle: async (ctx, { body }) => ({
+      id: await askPerson(ctx, { partyId: selfOf(ctx), question: body.question }),
+    }),
   });
   route('POST', '/api/me/disputes/:id/reply', {
     for: 'PRODUCER',

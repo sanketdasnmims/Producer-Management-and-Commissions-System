@@ -28,7 +28,7 @@ const inWords = (row: ContractRow): string[] => [
         row.advanceCap
           ? `At most ${formatMoney(row.advanceCap)} is paid early in any ${row.advanceCapMonths} months.`
           : 'Your contract sets no dollar limit on what is paid early.',
-        `If a policy ends before that is earned, you owe the rest. At most ${Number(row.recoveryPct)}% of a payment goes towards it.`,
+        `If a policy ends before the part paid early is earned, you owe the rest of it. At most ${Number(row.recoveryPct)}% of a payment goes towards it.`,
       ]
     : []),
   row.vesting && row.vesting.length > 0
@@ -36,8 +36,29 @@ const inWords = (row: ContractRow): string[] => [
         .sort((a, b) => a.years - b.years)
         .map((step) => `${step.pct}% from year ${step.years}`)
         .join(', ')}.${row.vestingLostForCause ? ' You keep none if it ends for cause.' : ''}`
-    : 'If your contract ends, renewals follow what is agreed then.',
+    : 'Your contract has no vesting schedule. If it ends, renewals follow what is agreed then.',
 ];
+
+const limitsOf = (rate: {
+  readonly ageFrom?: number | null;
+  readonly ageTo?: number | null;
+  readonly amountFrom?: string | null;
+  readonly amountTo?: string | null;
+}): string => {
+  const span = (from: string, to: string): string =>
+    from && to ? `${from} to ${to}` : from ? `${from} and over` : `up to ${to}`;
+  const money = (value?: string | null): string => (value ? formatMoney(value) : '');
+  return [
+    rate.ageFrom || rate.ageTo
+      ? `insured aged ${span(String(rate.ageFrom ?? ''), String(rate.ageTo ?? ''))}`
+      : '',
+    rate.amountFrom || rate.amountTo
+      ? `face amount ${span(money(rate.amountFrom), money(rate.amountTo))}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+};
 
 /** FIX-41: a producer's own terms and rates today, what changes next, and what they signed. */
 export const ownContract = async (ctx: Ctx, partyId: string) => {
@@ -115,7 +136,9 @@ export const ownContract = async (ctx: Ctx, partyId: string) => {
           excessRatePct: plan?.excessRatePct ?? null,
           rates: own
             .filter((rate) => rate.planCode === row.code && isActiveOn(rate, today))
-            .map(({ productCode, state, yearFrom, yearTo, value }) => ({
+            .map(({ productCode, state, yearFrom, yearTo, value, ...rate }) => ({
+              /** Set when the rate also depends on the insured's age or the face amount. */
+              limits: limitsOf(rate),
               productCode,
               state,
               yearFrom,

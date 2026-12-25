@@ -35,12 +35,21 @@ describe('the assistant (CHT)', () => {
 
   it('keeps a producer to their own records, whoever they ask about', async () => {
     const answer = await ask(people.john, 'What does Priya Natarajan owe on her advance?');
-    expect(answer.text).toMatch(/^You/);
+    expect(answer.text).toMatch(/only look up your own records/);
     expect(answer.text).not.toMatch(/Priya/);
   });
 
   it('says so when it cannot help', async () => {
     const answer = await ask(people.john, 'Tell me a joke');
-    expect(answer.text).toMatch(/^I can answer about/);
+    expect(answer.text).toMatch(/^I am not sure about that/);
+  });
+
+  it('sends a question it cannot answer to a person, in the words it was asked', async () => {
+    const john = await world.as(people.john);
+    const question = 'Can my assistant see my pay?';
+    await john.post('/api/me/questions', { question });
+    const staff = await world.as(people.operations);
+    const tasks = await staff.get<{ title: string; why: string }[]>('/api/work-items');
+    expect(tasks.some((task) => task.title === 'Question from John Carter')).toBe(true);
   });
 });

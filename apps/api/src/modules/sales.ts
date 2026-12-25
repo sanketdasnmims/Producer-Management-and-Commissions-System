@@ -387,6 +387,7 @@ export interface PolicySummary {
   readonly customer: string;
   readonly status: string;
   readonly endReason: string | null;
+  readonly endedOn: IsoDate | null;
   readonly saleDate: IsoDate;
   readonly annualPremium: string;
   readonly sellers: { name: string; pct: string; plan: string }[];
@@ -403,7 +404,7 @@ export const listPolicies = (
 ): Promise<PolicySummary[]> =>
   ctx.tx.query<PolicySummary>(
     `SELECT y.id, y.number, d.name AS product, d.product_line AS "productLine", y.state, y.customer,
-            y.status, y.end_reason AS "endReason", y.sale_date AS "saleDate",
+            y.status, y.end_reason AS "endReason", y.ended_on AS "endedOn", y.sale_date AS "saleDate",
             y.annual_premium::text AS "annualPremium",
             (SELECT jsonb_agg(jsonb_build_object('name', p.name, 'pct', s.premium_pct::float,
                                                  'plan', s.plan_code) ORDER BY s.premium_pct DESC)
