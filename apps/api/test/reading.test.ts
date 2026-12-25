@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { type Client, type World, applicant, base64, createWorld, people } from './helpers.js';
@@ -26,6 +27,12 @@ const file = (text: string, name = 'file.txt') => ({
   name,
   mediaType: 'text/plain',
   base64: base64(text),
+});
+/** Papers made for these tests, photographed at an angle or scanned. Every name on them is invented. */
+const paper = (name: string) => ({
+  name,
+  mediaType: name.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg',
+  base64: readFileSync(new URL(`files/${name}`, import.meta.url)).toString('base64'),
 });
 const pdf = async (lines: string[]) => {
   const made = await PDFDocument.create();
@@ -180,6 +187,87 @@ describe('reading every document type (FIX-36)', () => {
   });
 });
 
+describe('reading photos and scans without an AI model (FIX-36)', () => {
+  const values = (reading: Reading) =>
+    Object.fromEntries(Object.entries(reading.result).map(([name, { value }]) => [name, value]));
+  const add = async (name: string, kind: string) =>
+    grace.post<{ id: string; reading: Reading }>(`/api/producers/${samId}/documents`, {
+      ...paper(name),
+      kind,
+    });
+
+  it.each(['w9-photo.jpg', 'w9-scan.pdf'])(
+    'reads a W-9 from %s and hides the tax ID',
+    async (name) => {
+      const { reading } = await add(name, 'W9');
+      expect(values(reading)).toMatchObject({
+        name: 'Sam Rivera',
+        businessName: null,
+        taxClass: 'Individual/sole proprietor',
+        taxId: 'ending 4821',
+        address: '118 Sample Street, Austin, TX 78701',
+        signedOn: '2026-12-01',
+      });
+      expect(JSON.stringify(reading).replace(/[ -]/g, '')).not.toContain('000124821');
+    },
+    60_000,
+  );
+
+  it.each(['certificate-photo.jpg', 'certificate-scan.pdf'])(
+    'reads an E&O certificate from %s',
+    async (name) => {
+      const { reading } = await add(name, 'INSURANCE');
+      expect(values(reading)).toEqual({
+        carrier: 'Sample Casualty Company',
+        limit: '1000000',
+        expiresOn: '2028-01-15',
+      });
+      expect(reading.doubts).toEqual([]);
+    },
+    60_000,
+  );
+
+  it('reads a voided check into the bank form', async () => {
+    const reading = await sam.post<Reading>('/api/me/read-check', paper('check-photo.jpg'));
+    expect(values(reading)).toEqual({
+      holder: 'Sam Rivera',
+      bankName: 'First Sample Bank',
+      routing: '021000021',
+      account: '000123456789',
+    });
+  }, 60_000);
+
+  it('reads a training certificate, and flags one that belongs to someone else', async () => {
+    const mine = await add('training-photo.jpg', 'TRAINING');
+    expect(values(mine.reading)).toEqual({
+      course: 'Annuity Best Interest',
+      provider: 'Sample Academy',
+      completedOn: '2026-12-01',
+      hours: '4',
+      npn: '10020054',
+    });
+    const john = (await (await world.as(people.john)).get<{ id: string }>('/api/me/profile')).id;
+    const other = await grace.post<{ reading: Reading }>(`/api/producers/${john}/documents`, {
+      ...paper('training-photo.jpg'),
+      kind: 'TRAINING',
+    });
+    expect(other.reading.doubts.join()).toMatch(/It is for NPN 10020054/);
+  }, 60_000);
+
+  it('does not open a picture that unpacks into a huge one', async () => {
+    const huge = Buffer.from(paper('w9-photo.jpg').base64, 'base64');
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), huge]);
+    png.writeUInt32BE(60_000, 16);
+    png.writeUInt32BE(60_000, 20);
+    const reading = await sam.post<Reading>('/api/me/read-check', {
+      name: 'big.png',
+      mediaType: 'image/png',
+      base64: png.toString('base64'),
+    });
+    expect(reading.read).toBe(false);
+  });
+});
+
 describe('reading a rate schedule', () => {
   it('reads a table in a PDF and lists rows it cannot line up', async () => {
     const made = await PDFDocument.create();
@@ -241,6 +329,52 @@ describe('reading who sold it from the contract (FIX-32)', () => {
       },
       { pct: '40' },
     ]);
+  });
+
+  it.each(['application.pdf', 'application-photo.jpg', 'application-scan.pdf'])(
+    'reads two sellers with their shares and plans from %s',
+    async (name) => {
+      const sale = await grace.post<Sale>('/api/policies/read-contract', paper(name));
+      expect(sale.fields).toMatchObject({
+        number: { value: 'LX-88002' },
+        customer: { value: 'Ada Moss' },
+        productCode: { value: 'WL10' },
+        state: { value: 'TX' },
+        saleDate: { value: '2026-12-10' },
+        premium: { value: '2400.00' },
+      });
+      expect(sale.sellers).toMatchObject([
+        {
+          partyId: samId,
+          pct: '60',
+          planCode: 'LIFE_HEAPED',
+          quote: 'Sam Rivera 10020054 60% Life heaped',
+        },
+        { pct: '40', planCode: 'LIFE_LEVEL', quote: 'John Carter 10020043 40% Life level' },
+      ]);
+      expect(sale.problems).toEqual([]);
+    },
+    60_000,
+  );
+
+  it('reads shares written as a sentence, and leaves open words to a person', async () => {
+    const said = await read(
+      `${head}60% of the commission goes to Sam Rivera under the Life heaped plan\nand 40% to John Carter under the Life level plan.`,
+    );
+    expect(said.sellers).toMatchObject([
+      { partyId: samId, pct: '60', planCode: 'LIFE_HEAPED' },
+      { pct: '40', planCode: 'LIFE_LEVEL' },
+    ]);
+    expect(said.problems).toEqual([]);
+    const rest = await read(
+      `${head}Sam Rivera shall receive 70% of commission. The remainder of the commission goes to John Carter.`,
+    );
+    expect(rest.sellers).toMatchObject([{ pct: '70' }]);
+    expect(rest.problems.join(' ')).toMatch(/says "The remainder".*add up to 70%/);
+    const equal = await read(`${head}Sam Rivera and John Carter split the commission equally.`);
+    expect(equal.problems.join(' ')).toMatch(/equally/);
+    const most = await read(`${head}Agent: Sam Rivera 60%\nAgent: John Carter up to 40%`);
+    expect(most.problems.join(' ')).toMatch(/up to 40%/);
   });
 
   it('never guesses a share, a seller or a plan', async () => {

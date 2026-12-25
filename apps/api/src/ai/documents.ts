@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { invalid } from '../http/errors.js';
 import type { Change } from '../modules/changes.js';
 import type { LanguageModel } from './language-model.js';
-import { textInPdf } from './pdf-text.js';
+import { textInFile } from './text-in-file.js';
 import { warningsFor } from './read-document.js';
 
 export interface UploadedDocument {
@@ -69,10 +69,12 @@ const tableIn = async (
 ): Promise<{ readonly text: string; readonly unsure: string[] }> => {
   if (document.mediaType.startsWith('text/'))
     return { text: Buffer.from(document.base64, 'base64').toString('utf8'), unsure: [] };
-  const words =
+  const found =
     document.mediaType === 'application/pdf'
-      ? await textInPdf(Buffer.from(document.base64, 'base64'))
+      ? await textInFile(document.mediaType, Buffer.from(document.base64, 'base64'))
       : null;
+  // Rates read from a photo without the model could be one digit off, so only typed text counts.
+  const words = found?.again === null ? found.text : null;
   if (!model) {
     const lines = words?.split('\n').map((line) => line.trim().split(/\s{2,}/));
     const start = lines?.findIndex(

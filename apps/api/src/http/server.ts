@@ -1,3 +1,4 @@
+import { stopReading } from '../ai/text-in-file.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +87,7 @@ export const createServer = async (
   await app.register(cookie, { secret: config.COOKIE_SECRET ?? randomBytes(32).toString('hex') });
 
   app.decorateRequest('signedIn', null);
+  app.addHook('onClose', stopReading);
   app.addHook('onRequest', async (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       const { origin, host } = request.headers;

@@ -109,6 +109,8 @@ sequenceDiagram
 
 Rates and settings change only through a **change set**: draft, tested, live, undone. Testing recalculates past business with the new terms and shows the difference in dollars and people.
 
+**Documents** are read inside the API, photos included, and a person confirms every value ([ADR-008](adr/008-read-documents-inside.md)).
+
 The **configuration agent** uses the same change sets and the same permission checks as a person ([ADR-005](adr/005-agent-uses-the-same-doors.md)):
 
 1. The planner turns a request into typed steps. It is Claude when a key is set, and a small rule-based parser otherwise.

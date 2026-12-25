@@ -99,4 +99,4 @@ NIPR, state filings, background screening, email and bank payments are **sample 
 
 ## AI
 
-With `ANTHROPIC_API_KEY` set, a language model plans agent steps, understands questions and reads certificates. Without it, built-in rules cover the common requests. Either way, the AI never works out an amount or decides eligibility, and it acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history. A change it makes to pay always waits for a second person.
+With `ANTHROPIC_API_KEY` set, a language model plans agent steps, understands questions and reads documents. Without it, built-in rules cover the common requests, and photos, scans and PDFs are read inside the server, so no file leaves it. Either way, the AI never works out an amount or decides eligibility, and it acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history. A change it makes to pay always waits for a second person.
