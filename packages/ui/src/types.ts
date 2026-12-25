@@ -82,6 +82,7 @@ export interface Run {
   readonly periodEnd: string;
   readonly status: 'PREPARED' | 'APPROVED' | 'PAID';
   readonly preparedBy: string;
+  readonly preparedById: string;
   readonly approvedBy: string | null;
   readonly people: number;
   readonly paid: string;

@@ -108,6 +108,7 @@ interface RunDetail {
 export const RunPage = () => {
   const { id = '' } = useParams();
   const [open, setOpen] = useState<string | null>(null);
+  const { id: me } = useSession();
   const toast = useToast();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -144,7 +145,10 @@ export const RunPage = () => {
                   Discard run
                 </button>
               ) : null}
-              {run.status === 'PREPARED' ? (
+              {run.status === 'PREPARED' && run.preparedById === me ? (
+                <span className="quiet small">A colleague approves the run you prepared.</span>
+              ) : null}
+              {run.status === 'PREPARED' && run.preparedById !== me ? (
                 <button
                   className="button main"
                   onClick={() =>
