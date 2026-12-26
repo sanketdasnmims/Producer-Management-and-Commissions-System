@@ -1519,6 +1519,15 @@ dialog.centered {
   padding: 0.6rem 1rem;
   border-bottom: 1px solid var(--line);
 }
+.panel .panel-modes {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+/* The words that go out, and what the button does, belong together. */
+.panel .talk form {
+  padding: 0;
+  border-top: 0;
+}
 /* A sample request is a sentence, so it wraps. */
 .panel .talk .button.text {
   justify-content: flex-start;

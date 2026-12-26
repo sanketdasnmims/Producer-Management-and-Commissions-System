@@ -12,6 +12,7 @@ import {
   configureApi,
   get,
   useSession,
+  Pills,
 } from '@pmc/ui';
 import '@pmc/ui/styles.css';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -19,6 +20,9 @@ import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { Agent } from './agent.js';
+import { HelperProvider, type HelperMode } from './helper.js';
+import { TaskHelper } from './task-helper.js';
+import { PrioritiesPage } from './preview/priorities.js';
 import { CoursesPage } from './configuration/courses.js';
 import { InactivePage } from './preview/inactive.js';
 import { WorkflowPage, WorkflowsPage } from './configuration/workflows.js';
@@ -110,6 +114,7 @@ const production = (tasks: number): readonly NavGroup[] => [
     links: [
       { to: '/production/home', label: 'Home', icon: 'home' },
       { to: '/production/tasks', label: 'Tasks', icon: 'tasks', count: tasks },
+      { to: '/production/priorities', label: 'Priorities', icon: 'scale' },
     ],
   },
   {
@@ -188,139 +193,171 @@ const Operations = () => {
   const session = useSession();
   const configuring = useLocation().pathname.startsWith('/configuration');
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [mode, setMode] = useState<HelperMode>('ASK');
+  // The task being worked on, and a count so picking the same one again starts it afresh.
+  const [task, setTask] = useState<{ key: string; round: number } | null>(null);
+  const workOn = (key: string): void => {
+    setTask((before) => ({ key, round: (before?.round ?? 0) + 1 }));
+    setMode('WORK');
+    setOpen(true);
+  };
   const tasks = useQuery({
     queryKey: ['/work-items'],
     queryFn: () => get<WorkItem[]>('/work-items'),
   }).data;
   return (
     <DraftProvider>
-      {session.tenant.usesSampleData ? (
-        <p className="sample">Demo with fictional carriers and people. Nothing is sent or paid.</p>
-      ) : null}
-      <Frame
-        name={session.tenant.name}
-        logo={session.tenant.logo}
-        place="Operations"
-        search={
-          <SearchBox
-            pages={PAGES}
-            actions={DO}
-            toPath={(found) => FOUND[found.kind]?.(found.id) ?? '/production/home'}
-          />
-        }
-        groups={configuring ? CONFIGURATION : production(tasks?.length ?? 0)}
-        way={
-          configuring
-            ? { to: '/production/home', label: 'Back to daily work', icon: 'back', first: true }
-            : { to: '/configuration', label: 'Setup', icon: 'gear', first: false }
-        }
-        tools={
-          <>
-            <button
-              type="button"
-              className="button text"
-              aria-expanded={open}
-              onClick={() => setOpen(!open)}
-            >
-              <Icon name="spark" />
-              Ask AI
-            </button>
-            <a className="button text" href="/portal/">
-              <Icon name="people" />
-              Producer portal
-            </a>
-          </>
-        }
-        panel={
-          open ? (
-            <Panel
-              title={asking ? 'Assistant' : 'Agent'}
-              close={() => setOpen(false)}
-              actions={
-                <button type="button" className="button text" onClick={() => setAsking(!asking)}>
-                  {asking ? 'Change settings' : 'Ask a question'}
-                </button>
-              }
-            >
-              {session.aiModel ? null : (
-                <p className="quiet small panel-note">
-                  Using built-in rules. <Link to="/configuration/ai">Connect Claude</Link>
-                </p>
-              )}
-              {asking ? (
-                <Questions
-                  intro="Ask about your work, or name a producer in full and ask about their pay, advances or where they can sell."
-                  ideas={['What should I do first?']}
-                />
-              ) : (
-                <Agent />
-              )}
-            </Panel>
-          ) : null
-        }
-      >
-        <Routes>
-          <Route path="configuration">
-            <Route index element={<Navigate to="plans" replace />} />
-            <Route path="plans" element={<PlansPage />} />
-            <Route path="plans/:code/:tab?" element={<PlanPage />} />
-            <Route path="programs" element={<ProgramsPage />} />
-            <Route path="products" element={<ProductsPage />} />
-            <Route path="levels" element={<LevelsPage />} />
-            <Route path="rules" element={<RulesPage />} />
-            <Route path="limits" element={<LimitsPage />} />
-            <Route path="courses" element={<CoursesPage />} />
-            <Route path="workflows" element={<WorkflowsPage />} />
-            <Route path="workflows/:id" element={<WorkflowPage />} />
-            <Route path="holds" element={<HoldsPage />} />
-            <Route path="changes" element={<ChangesPage />} />
-            <Route path="changes/:id" element={<ChangePage />} />
-            <Route path="history" element={<HistoryPage />} />
-            <Route path="access" element={<AccessPage />} />
-            <Route path="sign-in" element={<SignInSettingsPage />} />
-            <Route path="ai" element={<AiPage />} />
-            <Route path="connections" element={<ConnectionsPage />} />
-          </Route>
-          <Route path="production">
-            <Route index element={<Navigate to="home" replace />} />
-            <Route path="home" element={<HomePage />} />
-            <Route path="tasks" element={<TasksPage />} />
-            <Route path="inactive" element={<InactivePage />} />
-            <Route path="producers" element={<ProducersPage />} />
-            <Route path="producers/:id/:tab?/:sub?" element={<ProducerPage />} />
-            <Route path="onboarding" element={<OnboardingPage />} />
-            <Route path="onboarding/:id" element={<ApplicationPage />} />
-            <Route path="hierarchy" element={<HierarchyPage />} />
-            <Route path="filings" element={<FilingsPage />} />
-            <Route path="expiring" element={<ExpiringPage />} />
-            <Route path="education" element={<EducationPage />} />
-            <Route path="documents" element={<DocumentsPage />} />
-            <Route path="policies" element={<PoliciesPage />} />
-            <Route path="policies/:id/:tab?" element={<PolicyPage />} />
-            <Route path="runs" element={<RunsPage />} />
-            <Route path="runs/:id" element={<RunPage />} />
-            <Route path="held" element={<HeldPage />} />
-            <Route path="debt" element={<DebtPage />} />
-            <Route path="payees" element={<PayeesPage />} />
-            <Route path="ledger" element={<LedgerPage />} />
-            <Route path="questions" element={<DisputesPage />} />
-            <Route path="questions/:id" element={<DisputePage />} />
-            <Route path="insights" element={<InsightsPage />} />
-            <Route path="reports" element={<ReportsPage />} />
-            <Route path="reports/build" element={<ReportBuilderPage />} />
-            <Route path="dashboards" element={<DashboardsPage />} />
-            <Route path="dashboards/:id" element={<DashboardPage />} />
-            <Route path="reports/:name" element={<ReportPage />} />
-            <Route path="scenarios" element={<ScenariosPage />} />
-            <Route path="scenarios/:id" element={<ScenarioPage />} />
-            <Route path="import" element={<ImportPage />} />
-            <Route path="unmatched" element={<UnmatchedPage />} />
-            <Route path="daily" element={<DailyPage />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/production/home" replace />} />
-        </Routes>
-      </Frame>
+      <HelperProvider value={workOn}>
+        {session.tenant.usesSampleData ? (
+          <p className="sample">
+            Demo with fictional carriers and people. Nothing is sent or paid.
+          </p>
+        ) : null}
+        <Frame
+          name={session.tenant.name}
+          logo={session.tenant.logo}
+          place="Operations"
+          search={
+            <SearchBox
+              pages={PAGES}
+              actions={DO}
+              toPath={(found) => FOUND[found.kind]?.(found.id) ?? '/production/home'}
+            />
+          }
+          groups={configuring ? CONFIGURATION : production(tasks?.length ?? 0)}
+          way={
+            configuring
+              ? { to: '/production/home', label: 'Back to daily work', icon: 'back', first: true }
+              : { to: '/configuration', label: 'Setup', icon: 'gear', first: false }
+          }
+          tools={
+            <>
+              <button
+                type="button"
+                className="button text"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+              >
+                <Icon name="spark" />
+                Ask AI
+              </button>
+              <a className="button text" href="/portal/">
+                <Icon name="people" />
+                Producer portal
+              </a>
+            </>
+          }
+          panel={
+            open ? (
+              <Panel title="Ask AI" close={() => setOpen(false)}>
+                <div className="panel-modes">
+                  <Pills
+                    label="What to do"
+                    value={mode}
+                    choose={setMode}
+                    options={[
+                      { key: 'ASK', label: 'Ask' },
+                      { key: 'WORK', label: 'Do a task' },
+                      { key: 'SET', label: 'Settings' },
+                    ]}
+                  />
+                </div>
+                {session.aiModel ? null : (
+                  <p className="quiet small panel-note">
+                    Using built-in rules. <Link to="/configuration/ai">Connect Claude</Link>
+                  </p>
+                )}
+                {mode === 'ASK' ? (
+                  <Questions
+                    intro={
+                      session.aiModel
+                        ? 'Ask anything about producers, policies, pay or the work that waits.'
+                        : 'Ask about your work, or name a producer in full and ask about their pay, advances or where they can sell.'
+                    }
+                    ideas={[
+                      'What should I do first?',
+                      'What is the hardest task?',
+                      ...(session.aiModel
+                        ? [
+                            'Which producers sold more this year than last year?',
+                            'Why is commission held, and what would release it?',
+                          ]
+                        : []),
+                    ]}
+                    work={workOn}
+                  />
+                ) : mode === 'WORK' ? (
+                  <TaskHelper key={task?.round ?? 0} task={task?.key ?? null} choose={workOn} />
+                ) : (
+                  <Agent />
+                )}
+              </Panel>
+            ) : null
+          }
+        >
+          <Routes>
+            <Route path="configuration">
+              <Route index element={<Navigate to="plans" replace />} />
+              <Route path="plans" element={<PlansPage />} />
+              <Route path="plans/:code/:tab?" element={<PlanPage />} />
+              <Route path="programs" element={<ProgramsPage />} />
+              <Route path="products" element={<ProductsPage />} />
+              <Route path="levels" element={<LevelsPage />} />
+              <Route path="rules" element={<RulesPage />} />
+              <Route path="limits" element={<LimitsPage />} />
+              <Route path="courses" element={<CoursesPage />} />
+              <Route path="workflows" element={<WorkflowsPage />} />
+              <Route path="workflows/:id" element={<WorkflowPage />} />
+              <Route path="holds" element={<HoldsPage />} />
+              <Route path="changes" element={<ChangesPage />} />
+              <Route path="changes/:id" element={<ChangePage />} />
+              <Route path="history" element={<HistoryPage />} />
+              <Route path="access" element={<AccessPage />} />
+              <Route path="sign-in" element={<SignInSettingsPage />} />
+              <Route path="ai" element={<AiPage />} />
+              <Route path="connections" element={<ConnectionsPage />} />
+            </Route>
+            <Route path="production">
+              <Route index element={<Navigate to="home" replace />} />
+              <Route path="home" element={<HomePage />} />
+              <Route path="tasks" element={<TasksPage />} />
+              <Route path="priorities" element={<PrioritiesPage />} />
+              <Route path="inactive" element={<InactivePage />} />
+              <Route path="producers" element={<ProducersPage />} />
+              <Route path="producers/:id/:tab?/:sub?" element={<ProducerPage />} />
+              <Route path="onboarding" element={<OnboardingPage />} />
+              <Route path="onboarding/:id" element={<ApplicationPage />} />
+              <Route path="hierarchy" element={<HierarchyPage />} />
+              <Route path="filings" element={<FilingsPage />} />
+              <Route path="expiring" element={<ExpiringPage />} />
+              <Route path="education" element={<EducationPage />} />
+              <Route path="documents" element={<DocumentsPage />} />
+              <Route path="policies" element={<PoliciesPage />} />
+              <Route path="policies/:id/:tab?" element={<PolicyPage />} />
+              <Route path="runs" element={<RunsPage />} />
+              <Route path="runs/:id" element={<RunPage />} />
+              <Route path="held" element={<HeldPage />} />
+              <Route path="debt" element={<DebtPage />} />
+              <Route path="payees" element={<PayeesPage />} />
+              <Route path="ledger" element={<LedgerPage />} />
+              <Route path="questions" element={<DisputesPage />} />
+              <Route path="questions/:id" element={<DisputePage />} />
+              <Route path="insights" element={<InsightsPage />} />
+              <Route path="reports" element={<ReportsPage />} />
+              <Route path="reports/build" element={<ReportBuilderPage />} />
+              <Route path="dashboards" element={<DashboardsPage />} />
+              <Route path="dashboards/:id" element={<DashboardPage />} />
+              <Route path="reports/:name" element={<ReportPage />} />
+              <Route path="scenarios" element={<ScenariosPage />} />
+              <Route path="scenarios/:id" element={<ScenarioPage />} />
+              <Route path="import" element={<ImportPage />} />
+              <Route path="unmatched" element={<UnmatchedPage />} />
+              <Route path="daily" element={<DailyPage />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/production/home" replace />} />
+          </Routes>
+        </Frame>
+      </HelperProvider>
     </DraftProvider>
   );
 };

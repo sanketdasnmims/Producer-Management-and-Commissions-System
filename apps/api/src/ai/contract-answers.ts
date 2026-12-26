@@ -280,15 +280,19 @@ export const answerFromContract = async (
   })();
   if (!part) return null;
   const next = contract.upcoming[0];
+  const source = {
+    label: subject.self ? 'My contract' : `${subject.name}’s record`,
+    path: subject.self ? '/contract' : `/production/producers/${subject.id}/overview`,
+  };
   return {
     ...part,
     text: `${part.text}${next && question.intent === 'RATE' ? ` This can change from ${formatDate(next.on)}: ${next.text}` : ''}`,
     steps: [],
-    source: {
-      label: subject.self ? 'My contract' : `${subject.name}’s record`,
-      path: subject.self ? '/contract' : `/production/producers/${subject.id}/compensation`,
-    },
+    source,
+    sources: [source],
     suggestions: [],
     offerPerson: false,
+    task: null,
+    by: 'RULES',
   };
 };

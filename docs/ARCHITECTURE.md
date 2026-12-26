@@ -118,7 +118,9 @@ The **configuration agent** uses the same change sets and the same permission ch
 3. The API validates the step, checks the user's rights and stores the change in the draft.
 4. The change is tested, the effect is shown, and it goes live according to the autonomy the user chose. A change to pay, and any move in the hierarchy, waits for a second person.
 
-AI never produces an amount or an eligibility result. Text from documents is passed as data, and the planner can only choose from a fixed list of tools. No tool releases payments, changes bank details, grants rights or alters the log.
+**Claude reads, a person acts** ([ADR-009](adr/009-claude-reads-a-person-acts.md)). Lookups run read-only as the person asking, each figure in an answer is checked against what they returned, and tasks are worked through steps the server prepares.
+
+AI never decides an eligibility result, and works out figures only with an exact calculator. Text from documents is passed as data, and the planner can only choose from a fixed list of tools. No tool releases payments, changes bank details, grants rights or alters the log.
 
 ## 7. Security
 

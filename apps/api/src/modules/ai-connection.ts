@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import type { LanguageModel } from '../ai/language-model.js';
+import { type LanguageModel, NoAnswer } from '../ai/language-model.js';
 import type { Database } from '../db/database.js';
 import { conflict, forbidden, invalid } from '../http/errors.js';
 import type { FileSealer } from '../ports/registry.js';
@@ -130,16 +130,20 @@ export const modelFor = async (
         [problem],
       ),
     );
+  const { research } = model;
+  /** Keeps the setup page honest about whether the key works. */
+  const watched = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      const result = await work;
+      if (row.problem) await note('');
+      return result;
+    } catch (failure) {
+      if (!(failure instanceof NoAnswer)) await note(explain(failure));
+      throw failure;
+    }
+  };
   return {
-    extract: async (request) => {
-      try {
-        const result = await model.extract(request);
-        if (row.problem) await note('');
-        return result;
-      } catch (failure) {
-        await note(explain(failure));
-        throw failure;
-      }
-    },
+    extract: (request) => watched(model.extract(request)),
+    ...(research ? { research: (request) => watched(research(request)) } : {}),
   };
 };

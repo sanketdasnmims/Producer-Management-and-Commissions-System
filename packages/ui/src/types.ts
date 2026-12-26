@@ -575,6 +575,45 @@ export interface WorkItem {
   readonly why: string;
 }
 
+/** One thing that needs someone, ranked, whether or not it is a task yet. */
+export interface Priority {
+  readonly key: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly reasons: string[];
+  readonly money: string;
+  readonly dueOn: string | null;
+  readonly urgency: 'LATE' | 'NOW' | 'SOON' | 'LATER';
+  readonly difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  readonly score: number;
+  readonly assignee: string | null;
+  readonly path: string;
+}
+
+/** One step the server prepared. Nothing happens until a person presses it. */
+export interface WorkStep {
+  readonly id: string;
+  readonly label: string;
+  readonly because: string;
+  readonly path: string;
+  readonly body: Record<string, unknown>;
+  readonly draft: { readonly field: string; readonly label: string; readonly text: string } | null;
+  readonly amount: string | null;
+}
+
+export interface Work {
+  readonly key: string;
+  readonly title: string;
+  readonly done: boolean;
+  readonly found: string[];
+  readonly facts: { readonly label: string; readonly value: string }[];
+  readonly steps: WorkStep[];
+  readonly advised: boolean;
+  readonly place: { readonly label: string; readonly path: string };
+  readonly yours: string | null;
+  readonly by: 'CLAUDE' | 'RULES';
+}
+
 /** The facts behind one task, already looked up. */
 export interface Evidence {
   readonly facts: { readonly label: string; readonly value: string }[];

@@ -8,11 +8,23 @@ import type { ScreeningFinding } from '../ports/registry.js';
 import { getCase } from './onboarding.js';
 import { loadParameters } from './parameters.js';
 
+/** One rule that is not met, for whom and where, so a fix can be prepared. */
+export interface Blocker {
+  readonly text: string;
+  readonly fix: string;
+  readonly to: string;
+  readonly code: string;
+  readonly partyId: string;
+  readonly partyName: string;
+  readonly state: string;
+  readonly lineOfAuthority: string;
+}
+
 export interface Evidence {
   /** What a person needs to decide, already looked up. */
   readonly facts: { readonly label: string; readonly value: string }[];
   /** What still blocks it, each with the page that fixes it. */
-  readonly blockers: { readonly text: string; readonly fix: string; readonly to: string }[];
+  readonly blockers: Blocker[];
   readonly documentId: string | null;
   readonly partyId: string | null;
   /** For a refusal: when the first notice went out, and the first day a refusal may follow. */
@@ -72,7 +84,7 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
         'SELECT p.id, p.name FROM policy_holder h JOIN party p ON p.id = h.party_id WHERE h.policy_id = $1',
         [id],
       );
-      const blockers = [];
+      const blockers: Blocker[] = [];
       for (const seller of sellers) {
         const { requirements } = await eligibilityFor(ctx, seller.id, {
           productLine: policy.line,
@@ -86,6 +98,11 @@ export const evidenceFor = async (ctx: Ctx, taskId: string): Promise<Evidence> =
             text: `${seller.name}: ${rule.reason}`,
             fix,
             to: `/production/producers/${seller.id}/${tab}`,
+            code: rule.code,
+            partyId: seller.id,
+            partyName: seller.name,
+            state: policy.state,
+            lineOfAuthority: policy.authority,
           });
         }
       }

@@ -4,6 +4,7 @@ import {
   Drawer,
   ExportLink,
   Field,
+  Icon,
   Load,
   Money,
   Page,
@@ -17,6 +18,7 @@ import {
 } from '@pmc/ui';
 import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { useWorkOn } from '../helper.js';
 import { SavedViews, useFilter } from '../lists.js';
 import { RepairForm } from './unmatched.js';
 
@@ -409,10 +411,26 @@ const WorkDrawer = ({
   readonly close: () => void;
 }) => {
   const assign = useAct();
+  const workOn = useWorkOn();
   const { seesSensitive } = useSession();
   return (
     <Drawer title={item.title} close={close}>
       <p>{item.detail}</p>
+      {item.restricted ? null : (
+        <div>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              workOn(`${item.type}:${item.subjectId}`);
+              close();
+            }}
+          >
+            <Icon name="spark" />
+            Work on it with AI
+          </button>
+        </div>
+      )}
       <Load<Evidence> path={`/work-items/${item.id}/evidence`}>
         {(evidence) => (
           <>

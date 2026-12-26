@@ -7,9 +7,11 @@ import { listExpiries } from '../modules/expiries.js';
 import { openStandings } from '../modules/incentives.js';
 import { loadParameters } from '../modules/parameters.js';
 import { educationFor } from '../modules/people.js';
+import { listPriorities } from '../modules/priorities.js';
 import { listPayments, nextPay } from '../modules/runs.js';
 import { listPolicies } from '../modules/sales.js';
 import { listWorkItems } from '../modules/work-items.js';
+import type { Place } from './lookups.js';
 import { answerFromContract } from './contract-answers.js';
 import { namesPeriod, periodIn } from './period.js';
 import type { Question } from './question.js';
@@ -22,10 +24,15 @@ export interface Answer {
   /** The term or rate the answer rests on, word for word. */
   readonly quote: string | null;
   /** Where the facts came from, as a place in the app. */
-  readonly source: { readonly label: string; readonly path: string } | null;
+  readonly source: Place | null;
+  /** Every place it drew on, when there is more than one. */
+  readonly sources: readonly Place[];
   readonly suggestions: readonly string[];
   /** True when this is not an answer, so the question can go to a person instead. */
   readonly offerPerson: boolean;
+  /** The piece of work this is about, so it can be started from here. */
+  readonly task: string | null;
+  readonly by: 'CLAUDE' | 'RULES';
 }
 
 const PRODUCER_IDEAS = [
@@ -33,13 +40,23 @@ const PRODUCER_IDEAS = [
   'Can I sell annuities in Ohio?',
   'What happens to my commission if a policy ends early?',
 ];
-const STAFF_IDEAS = ['What should I do first?'];
+const STAFF_IDEAS = ['What should I do first?', 'What is the hardest task?'];
 
 const answer = (
   text: string,
   source: Answer['source'] = null,
   steps: readonly TraceStep[] = [],
-): Answer => ({ text, source, steps, quote: null, suggestions: [], offerPerson: false });
+): Answer => ({
+  text,
+  source,
+  sources: source ? [source] : [],
+  steps,
+  quote: null,
+  suggestions: [],
+  offerPerson: false,
+  task: null,
+  by: 'RULES',
+});
 
 /** FIX-51: never an answer to something else. A person gets the question in the words it was asked. */
 const unsure = (staff: boolean, why?: string): Answer => ({
@@ -70,6 +87,9 @@ export const together = (answers: readonly Answer[]): Answer => {
     steps: answers.flatMap((item) => item.steps),
     quote: quotes.length > 0 ? [...new Set(quotes)].join('\n') : null,
     source: answers.find((item) => item.source)?.source ?? null,
+    sources: answers.flatMap((item) => item.sources),
+    task: answers.find((item) => item.task)?.task ?? null,
+    by: first.by,
     suggestions: [],
     offerPerson: answers.some((item) => item.offerPerson),
   };
@@ -131,7 +151,7 @@ const HOW_TO: readonly (readonly [RegExp, string, string, string])[] = [
 const pastPay = async (ctx: Ctx, subject: Subject, text: string): Promise<Answer> => {
   const source = {
     label: 'Pay',
-    path: subject.self ? '/pay' : `/production/producers/${subject.id}/compensation`,
+    path: subject.self ? '/pay' : `/production/producers/${subject.id}/pay`,
   };
   const payments = await listPayments(ctx, { partyId: subject.id });
   const [last] = payments;
@@ -364,8 +384,29 @@ const place = ({ state, productLine }: Question): { state: string; line: string 
     : '',
 });
 
+const HARDEST = /\b(hard(est)?|complex|complicated|difficult|toughest|tricky|trickiest)\b/i;
+
 export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => {
   const staff = isOperations(ctx);
+  if (question.intent === 'MY_WORK' && staff && HARDEST.test(question.text)) {
+    const [first, ...others] = await listPriorities(ctx, 'DIFFICULTY');
+    const page = { label: 'Priorities', path: '/production/priorities' };
+    if (!first) return answer('Nothing is waiting.', page);
+    return {
+      ...answer(
+        `The hardest is "${first.title}". ${first.reasons.join('. ')}.${
+          others.length > 0
+            ? ` After that: ${others
+                .slice(0, 2)
+                .map((item) => item.title)
+                .join(', then ')}.`
+            : ''
+        }`,
+        page,
+      ),
+      task: first.key,
+    };
+  }
   if (question.intent === 'MY_WORK' && staff) {
     const [first, ...others] = await listWorkItems(ctx);
     const tasks = { label: 'Tasks', path: '/production/tasks' };
@@ -393,7 +434,7 @@ export const respond = async (ctx: Ctx, question: Question): Promise<Answer> => 
   const have = subject.self ? 'have' : 'has';
   const pay = {
     label: 'Pay',
-    path: subject.self ? '/pay' : `/production/producers/${subject.id}/compensation`,
+    path: subject.self ? '/pay' : `/production/producers/${subject.id}/pay`,
   };
   switch (question.intent) {
     case 'NEXT_PAY': {

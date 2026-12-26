@@ -132,6 +132,11 @@ export const AiPage = () => {
             <Section title="What is sent to Anthropic" icon="shield">
               <ul className="stack tight">
                 <li>Questions typed to the assistants, in the portal and here.</li>
+                <li>
+                  The records needed to answer: names of producers, policies, premium, pay, licenses
+                  and tasks. A producer’s question only ever reads their own.
+                </li>
+                <li>For a task: its facts, and the steps that can be taken.</li>
                 <li>For a settings change: your plans, rates, products and producer names.</li>
                 <li>
                   Documents people add, such as W-9s, voided checks, certificates and applications.
@@ -139,8 +144,10 @@ export const AiPage = () => {
                 </li>
               </ul>
               <p className="quiet small">
-                Claude never writes amounts to a producer and never makes a change by itself. Those
-                come from your records and your colleagues.
+                Answers and tasks leave out customer names, addresses, emails, phone numbers, birth
+                dates, tax and bank numbers and background findings. Claude can only read. A figure
+                it writes must be in your records, or the answer is not shown. Every change waits
+                for a person.
               </p>
             </Section>
           </>

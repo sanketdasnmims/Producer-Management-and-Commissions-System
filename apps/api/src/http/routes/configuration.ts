@@ -10,6 +10,9 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { draftPlan, finishPlan, loadAgentSetup } from '../../ai/agent.js';
+import { investigate } from '../../ai/investigate.js';
+import { findWork, plainWork, thinkAbout } from '../../ai/work.js';
+import { SORTS, WEIGHTS, listPriorities } from '../../modules/priorities.js';
 import { partsOf, respond, together, understand } from '../../ai/assistant.js';
 import { readRateSchedule } from '../../ai/documents.js';
 import { changeSchema } from '../../modules/changes.js';
@@ -316,16 +319,57 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
   });
 
   app.post('/api/assistant', aiLimit, async (request) => {
-    const { question } = z
-      .object({ question: z.string().trim().min(2).max(1000) })
+    const { question, earlier } = z
+      .object({
+        question: z.string().trim().min(2).max(1000),
+        /** What was said before in this talk, so "and last year?" makes sense. */
+        earlier: z
+          .array(z.object({ question: z.string().max(1000), answer: z.string().max(6000) }))
+          .max(6)
+          .default([]),
+      })
       .parse(request.body);
+    const run: Run = (work) => withCtx(services, request, work);
     // Signed-out callers are refused before any text reaches a model.
-    const model = await modelOf(services, (work) => withCtx(services, request, work));
-    const parts = await Promise.all(partsOf(question).map((part) => understand(part, model)));
-    return withCtx(services, request, async (ctx) => {
-      const answers = [];
-      for (const part of parts) answers.push(await respond(ctx, part));
-      return together(answers);
+    const model = await modelOf(services, run);
+    return orByRules(model?.research ? model : null, async (chosen) => {
+      if (chosen) return investigate(chosen, run, question, earlier);
+      // A model that failed a moment ago is not asked again. One that only sorts questions is.
+      const sorter = model?.research ? null : model;
+      const parts = await Promise.all(partsOf(question).map((part) => understand(part, sorter)));
+      return run(async (ctx) => {
+        const answers = [];
+        for (const part of parts) answers.push(await respond(ctx, part));
+        return together(answers);
+      });
     });
+  });
+
+  route('GET', '/api/priorities', {
+    for: 'OPERATIONS',
+    query: z.object({ sort: z.enum(SORTS).default('IMPORTANCE') }),
+    handle: async (ctx, { query }) => ({
+      weights: WEIGHTS,
+      items: await listPriorities(ctx, query.sort),
+    }),
+  });
+
+  /** ADR-009: finds the cause and prepares the next step. It changes nothing. */
+  // Twice as many, because each step taken is followed by another look.
+  const workLimit = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
+  app.post('/api/agent/work', workLimit, async (request) => {
+    if (requireSignIn(request).actor.role !== 'OPERATIONS') throw forbidden();
+    const { key, tried } = z
+      .object({
+        key: z.string().min(3).max(120),
+        /** Steps already taken in this sitting, so the same one is not offered again. */
+        tried: z.array(z.string().max(200)).max(30).default([]),
+      })
+      .parse(request.body);
+    const run: Run = (work) => withCtx(services, request, work);
+    const work = await run((ctx) => findWork(ctx, key, tried));
+    return orByRules(await modelOf(services, run), (chosen) =>
+      chosen ? thinkAbout(chosen, run, work) : Promise.resolve(plainWork(work)),
+    );
   });
 };

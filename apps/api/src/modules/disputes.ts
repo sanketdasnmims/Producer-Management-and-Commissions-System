@@ -89,7 +89,8 @@ const handToPerson = async (
 // DSP-5: these always go to a person, whatever the numbers say.
 const WANTS_PERSON =
   /\b(person|human|someone|somebody|manager|representative|call me|speak|talk to)\b/i;
-const RESTRICTED = /\b(lawyer|attorney|legal|lawsuit|sue|fraud|terminat\w*|discriminat\w*)\b/i;
+export const RESTRICTED =
+  /\b(lawyer|attorney|legal|lawsuit|sue|fraud|terminat\w*|discriminat\w*)\b/i;
 
 /** DSP-1 to DSP-6: replays the line by fixed rules, then explains, corrects or hands over. */
 export const raiseDispute = async (

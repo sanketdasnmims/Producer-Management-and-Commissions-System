@@ -1,18 +1,22 @@
 import type { TraceStep } from '@pmc/domain';
 import { useMutation } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { post } from './api.js';
+import { useSession } from './session.js';
 import { Problem, Trace } from './ui.js';
 
 interface Answer {
   readonly text: string;
   readonly steps: TraceStep[];
-  readonly source: { readonly label: string; readonly path: string } | null;
+  readonly sources: { readonly label: string; readonly path: string }[];
   readonly suggestions: string[];
   /** The term or rate the answer rests on, word for word. */
   readonly quote: string | null;
   readonly offerPerson: boolean;
+  /** The piece of work this is about, for staff to start on. */
+  readonly task: string | null;
+  readonly by: 'CLAUDE' | 'RULES';
 }
 
 /** Sends the question on in the same words, so nobody types it twice. */
@@ -46,15 +50,24 @@ const AskPerson = ({ question }: { readonly question: string }) => {
 export const Questions = ({
   intro,
   ideas,
+  work,
 }: {
   readonly intro: string;
   readonly ideas: readonly string[];
+  /** Starts on a task an answer is about. Left out where nobody works tasks. */
+  readonly work?: (task: string) => void;
 }) => {
+  const { aiModel } = useSession();
   const [talk, setTalk] = useState<{ readonly question: string; readonly answer: Answer }[]>([]);
   const ask = useMutation({
     mutationFn: async (question: string) => ({
       question,
-      answer: await post<Answer>('/assistant', { question }),
+      answer: await post<Answer>('/assistant', {
+        question,
+        earlier: talk
+          .slice(-4)
+          .map((turn) => ({ question: turn.question, answer: turn.answer.text })),
+      }),
     }),
     onSuccess: (turn) => setTalk((before) => [...before, turn]),
   });
@@ -70,14 +83,41 @@ export const Questions = ({
             {answer.quote ? <blockquote className="term-used">{answer.quote}</blockquote> : null}
             {answer.offerPerson ? <AskPerson question={question} /> : null}
             {answer.steps.length > 0 ? <Trace steps={answer.steps} /> : null}
-            {answer.source ? (
+            {answer.sources.length > 0 ? (
               <p className="small">
-                From <Link to={answer.source.path}>{answer.source.label}</Link>
+                From{' '}
+                {answer.sources.map((place, at) => (
+                  <Fragment key={place.path}>
+                    {at > 0 ? ', ' : null}
+                    <Link to={place.path}>{place.label}</Link>
+                  </Fragment>
+                ))}
+                {answer.by === 'CLAUDE' ? <span className="quiet">. Written by Claude</span> : null}
               </p>
+            ) : null}
+            {answer.task && work ? (
+              <div>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => (answer.task ? work(answer.task) : undefined)}
+                >
+                  Work on this
+                </button>
+              </div>
             ) : null}
           </div>
         ))}
-        {ask.isPending ? <p className="quiet">Looking it up</p> : null}
+        {ask.isPending ? (
+          <>
+            <p className="said">{ask.variables}</p>
+            <p className="quiet">
+              {aiModel
+                ? 'Claude is looking through the records. This can take up to a minute.'
+                : 'Looking it up'}
+            </p>
+          </>
+        ) : null}
         <Problem error={ask.error} />
         {talk.length === 0 || suggestions?.length ? (
           <ul className="stack tight">

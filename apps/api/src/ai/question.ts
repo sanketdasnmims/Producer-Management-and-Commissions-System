@@ -97,7 +97,8 @@ const RULES: readonly (readonly [Intent, (text: string) => boolean])[] = [
   ],
   [
     'MY_WORK',
-    (text) => /\b(what|which)\b.*\b(do first|work on|tasks?|urgent)\b|\bmy tasks\b/i.test(text),
+    (text) =>
+      /\b(what|which)\b.*\b(do first|work on|tasks?|urgent|hardest)\b|\bmy tasks\b/i.test(text),
   ],
   [
     'CONTRACT_ENDS',
