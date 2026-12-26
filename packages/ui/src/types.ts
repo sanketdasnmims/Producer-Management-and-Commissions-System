@@ -32,6 +32,8 @@ export interface Session {
   };
   readonly today: string;
   readonly aiModel: boolean;
+  /** The connected AI service, such as Claude. */
+  readonly aiName: string;
 }
 
 export interface ClearanceCell extends EligibilityResult {
@@ -611,7 +613,7 @@ export interface Work {
   readonly advised: boolean;
   readonly place: { readonly label: string; readonly path: string };
   readonly yours: string | null;
-  readonly by: 'CLAUDE' | 'RULES';
+  readonly by: 'MODEL' | 'RULES';
 }
 
 /** The facts behind one task, already looked up. */

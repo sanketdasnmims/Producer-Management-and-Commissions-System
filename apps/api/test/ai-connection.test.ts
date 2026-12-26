@@ -4,6 +4,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { type LanguageModel, anthropicModel } from '../src/ai/language-model.js';
+import { type AiChoice, addressOf, aiInput, providerOf } from '../src/ai/providers.js';
+import { explain } from '../src/modules/ai-connection.js';
 import { type Client, type World, createWorld, people } from './helpers.js';
 
 const KEY = 'sk-ant-api03-made-up-for-tests-WXYZ';
@@ -185,5 +187,139 @@ describe('the call to Anthropic', () => {
     expect(bodies).toHaveLength(2);
     replies = [{ type: 'text', text: 'no' }, tool({ other: 1 })];
     await expect(ask()).rejects.toThrow();
+  });
+});
+
+describe('a choice of AI service (ADR-010)', () => {
+  const DEEPSEEK = 'sk-made-up-for-tests-DEEP';
+  const QWEN = 'sk-made-up-for-tests-QWEN';
+  const calls: { key: string; choice: AiChoice; name: string; file: boolean }[] = [];
+  let own: World;
+  let boss: Client;
+  let failure: Error | null = null;
+  beforeAll(async () => {
+    own = await createWorld(null, (key, choice) => ({
+      filesStayHere: !providerOf(choice.provider).readsFiles,
+      extract: ({ name, document, schema }) => {
+        calls.push({ key, choice, name, file: document !== undefined });
+        if (failure) return Promise.reject(failure);
+        const given = schema.safeParse({ word: 'ready' });
+        return given.success ? Promise.resolve(given.data) : Promise.reject(new Error('no'));
+      },
+      research: ({ answer }) =>
+        Promise.resolve(answer.schema.parse({ answer: 'Hello.', sources: [] })),
+    }));
+    boss = await own.as(people.operations);
+  });
+  afterAll(() => own.close());
+  const put = (body: object) => boss.send('PUT', '/api/ai-connection', body);
+
+  it('calls only the addresses the services document', () => {
+    const at = (choice: Partial<AiChoice>) =>
+      addressOf({ provider: 'CLAUDE', model: '', region: '', workspace: '', ...choice });
+    expect(at({})).toBeUndefined();
+    expect(at({ provider: 'DEEPSEEK' })).toBe('https://api.deepseek.com/anthropic');
+    expect(at({ provider: 'QWEN', region: 'us-east-1', workspace: 'ws-1a2b' })).toBe(
+      'https://ws-1a2b.us-east-1.maas.aliyuncs.com/apps/anthropic',
+    );
+  });
+
+  it.each(['evil.example/', 'a.b', 'x@evil.example', 'ws#', '-ws1', 'ws 1', ''])(
+    'refuses "%s" as a workspace, so a key cannot go elsewhere',
+    (workspace) => {
+      expect(
+        aiInput.safeParse({ provider: 'QWEN', region: 'us-east-1', workspace, key: QWEN }).success,
+      ).toBe(false);
+    },
+  );
+
+  it('refuses another service, model or region, and a key from the wrong service', async () => {
+    const before = calls.length;
+    for (const body of [
+      { provider: 'OTHER', key: DEEPSEEK },
+      { provider: 'DEEPSEEK', model: 'gpt', key: DEEPSEEK },
+      { provider: 'QWEN', region: 'moon', workspace: 'ws-1a2b', key: QWEN },
+      { provider: 'DEEPSEEK', key: KEY },
+      { provider: 'CLAUDE', key: DEEPSEEK },
+      { provider: 'DEEPSEEK' },
+    ])
+      expect((await put(body)).status, JSON.stringify(body)).toBe(422);
+    expect(calls).toHaveLength(before);
+  });
+
+  it('connects DeepSeek, answers through it and says so', async () => {
+    expect(
+      (await put({ provider: 'DEEPSEEK', model: 'deepseek-flash', key: DEEPSEEK })).status,
+    ).toBe(200);
+    expect(calls.at(-1)).toMatchObject({
+      key: DEEPSEEK,
+      name: 'connection_test',
+      choice: { provider: 'DEEPSEEK', model: 'deepseek-flash' },
+    });
+    expect(await boss.get('/api/ai-connection')).toMatchObject({
+      connection: { provider: 'DEEPSEEK', model: 'deepseek-flash', ending: 'DEEP' },
+    });
+    expect(await boss.get('/api/session')).toMatchObject({ aiModel: true, aiName: 'DeepSeek' });
+    expect(await boss.post('/api/assistant', { question: 'Hello there?' })).toMatchObject({
+      by: 'MODEL',
+      text: 'Hello.',
+    });
+  });
+
+  it('changes the model with the saved key, but never reuses it for another service', async () => {
+    expect((await put({ provider: 'DEEPSEEK', model: 'deepseek-v4-pro' })).status).toBe(200);
+    expect(calls.at(-1)).toMatchObject({ key: DEEPSEEK, choice: { model: 'deepseek-v4-pro' } });
+    const before = calls.length;
+    const other = await put({ provider: 'QWEN', region: 'us-east-1', workspace: 'ws-1a2b' });
+    expect(other.status).toBe(422);
+    expect(JSON.stringify(other.body)).toContain('Paste a key from Alibaba Cloud.');
+    expect(calls).toHaveLength(before);
+  });
+
+  it('keeps every file inside the server with DeepSeek and Qwen', async () => {
+    const before = calls.length;
+    const files = {
+      name: 'w9.txt',
+      mediaType: 'text/plain',
+      base64: Buffer.from('FORM W-9 (SAMPLE)').toString('base64'),
+    };
+    const [party] = await boss.get<{ id: string }[]>('/api/producers');
+    await boss.send('POST', `/api/producers/${party?.id ?? ''}/documents`, {
+      kind: 'W9',
+      ...files,
+    });
+    await boss.send('POST', '/api/policies/read-contract', files);
+    await boss.send('POST', '/api/configuration/read-schedule', files);
+    expect(calls).toHaveLength(before);
+  });
+
+  it.each([
+    [402, 'Insufficient Balance', /no credit left/],
+    [401, 'bad key', /did not accept this key.*Check the region and workspace/],
+    [400, 'model not found', /cannot reach the model/],
+    [500, 'oops', /answered, but not in a way/],
+  ])('explains error %i in plain words, with the right company', (status, message, expected) => {
+    const said = explain(
+      Anthropic.APIError.generate(status, { error: { message } }, message, new Headers()),
+      { provider: 'QWEN', model: '', region: 'us-east-1', workspace: 'ws-1a2b' },
+    );
+    expect(said).toMatch(expected);
+    expect(said).toContain('Alibaba Cloud');
+    expect(said).not.toContain('Anthropic');
+  });
+
+  it('keeps the one that works when a new one is refused', async () => {
+    failure = refused();
+    const said = await put({
+      provider: 'QWEN',
+      region: 'us-east-1',
+      workspace: 'ws-1a2b',
+      key: QWEN,
+    });
+    failure = null;
+    expect(said.status).toBe(422);
+    expect(await boss.get('/api/ai-connection')).toMatchObject({
+      connection: { provider: 'DEEPSEEK' },
+    });
   });
 });

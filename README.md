@@ -99,14 +99,14 @@ NIPR, state filings, background screening, email and bank payments are **sample 
 
 ## AI
 
-To connect Claude, open Operations, **Setup > Control > AI**, and paste an Anthropic API key. The key is tried first and kept sealed. `ANTHROPIC_API_KEY` on the server does the same for every carrier without a key of its own. Without a key, built-in rules cover the common requests, and photos, scans and PDFs are read inside the server, so no file leaves it.
+To connect an AI service, open Operations, **Setup > Control > AI**, choose Claude, DeepSeek or Qwen, and paste a key from that service. It is tried first and kept sealed. With DeepSeek or Qwen, no document leaves the server ([ADR-010](docs/adr/010-choice-of-ai-service.md)). `ANTHROPIC_API_KEY` on the server does the same for every carrier without a key of its own. Without a key, built-in rules cover the common requests, and photos, scans and PDFs are read inside the server, so no file leaves it.
 
 **Ask AI** has three parts:
 
-- **Ask.** With Claude, any question about producers, policies, pay or open work. It looks up the records with the rights of the person asking, and every figure it writes must be in them. Producers can only ask about their own.
-- **Do a task.** Finds why a piece of work is stuck, prepares each step and waits for a person to approve it. Works with or without Claude.
+- **Ask.** With an AI service, any question about producers, policies, pay or open work. It looks up the records with the rights of the person asking, and every figure it writes must be in them. Producers can only ask about their own.
+- **Do a task.** Finds why a piece of work is stuck, prepares each step and waits for a person to approve it. Works with or without an AI service.
 - **Settings.** Plans a settings change from plain words and works the screens while you watch.
 
 **Priorities** ranks everything that waits by urgency, money and difficulty, by fixed rules.
 
-The AI never decides eligibility and acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history. A change it makes to pay always waits for a second person. See [ADR-009](docs/adr/009-claude-reads-a-person-acts.md) for what is sent to Anthropic and what the checks do not catch.
+The AI never decides eligibility and acts only with the rights of the person using it. It can never release payments, change bank details, grant access or alter history. A change it makes to pay always waits for a second person. See [ADR-009](docs/adr/009-claude-reads-a-person-acts.md) for what is sent to the service and what the checks do not catch.

@@ -32,7 +32,7 @@ export interface Answer {
   readonly offerPerson: boolean;
   /** The piece of work this is about, so it can be started from here. */
   readonly task: string | null;
-  readonly by: 'CLAUDE' | 'RULES';
+  readonly by: 'MODEL' | 'RULES';
 }
 
 const PRODUCER_IDEAS = [

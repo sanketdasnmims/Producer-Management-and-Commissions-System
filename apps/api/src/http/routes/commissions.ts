@@ -42,7 +42,7 @@ import {
 import { loadPlans } from '../../modules/terms.js';
 import { previewTransfer, transferBook } from '../../modules/transfers.js';
 import { sendFile } from '../files.js';
-import { type Services, byId, routesFor, modelOf } from '../route.js';
+import { type Services, byId, routesFor, fileModelOf } from '../route.js';
 import {
   amount,
   date,
@@ -148,7 +148,7 @@ export const commissionRoutes = (app: FastifyInstance, services: Services): void
       ),
     }),
     after: async (known, body, run) =>
-      orByRules(await modelOf(services, run), (model) =>
+      orByRules(await fileModelOf(services, run), (model) =>
         readSale(body, { ...known, today: services.today() }, model),
       ),
   });

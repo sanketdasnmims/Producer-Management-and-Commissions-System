@@ -47,7 +47,7 @@ export interface Work {
   readonly place: Place;
   /** What a person has to do, when no step here can. */
   readonly yours: string | null;
-  readonly by: 'CLAUDE' | 'RULES';
+  readonly by: 'MODEL' | 'RULES';
 }
 
 type Draft = Omit<Work, 'key' | 'title' | 'done' | 'place' | 'by'>;
@@ -672,7 +672,7 @@ export const thinkAbout = async (
     steps: ready ? [ready, ...work.steps.filter((item) => item.id !== ready.id)] : work.steps,
     advised: ready !== undefined,
     yours: said.yours ?? (ready && !work.advised ? null : work.yours),
-    by: 'CLAUDE',
+    by: 'MODEL',
   };
 };
 

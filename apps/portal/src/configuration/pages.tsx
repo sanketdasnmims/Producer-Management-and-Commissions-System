@@ -603,12 +603,14 @@ export const StatementPage = () => {
 export const AssistantPage = () => {
   const { settings, change } = useEditor();
   const { assistant } = settings;
-  const { aiModel } = useSession();
+  const { aiModel, aiName } = useSession();
   return (
     <Editing title="Assistant" lead="The AI that answers producers about their own records.">
       <p className="note">
-        {aiModel ? 'Claude reads each question. ' : 'Built-in rules read each question. '}
-        <a href="/operations/configuration/ai">{aiModel ? 'AI settings' : 'Connect Claude'}</a>
+        {aiModel ? `${aiName} answers each question. ` : 'Built-in rules read each question. '}
+        <a href="/operations/configuration/ai">
+          {aiModel ? 'AI settings' : 'Connect an AI service'}
+        </a>
       </p>
       <label className="check">
         <input

@@ -1,3 +1,4 @@
+import { type ProviderKey, providerOf } from '../../ai/providers.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Config } from '../../config.js';
@@ -180,8 +181,9 @@ export const sessionRoutes = (
 
   app.get('/api/session', async (request) => {
     const { actor, tenant, email } = requireSignIn(request);
-    const { levels, party, logo, ownKey } = await services.db.tenant(tenant.id, async (tx) => ({
-      ownKey: (await tx.query('SELECT 1 FROM ai_connection')).length > 0,
+    const { levels, party, logo, ownAi } = await services.db.tenant(tenant.id, async (tx) => ({
+      ownAi: (await tx.query<{ provider: ProviderKey }>('SELECT provider FROM ai_connection'))[0]
+        ?.provider,
       levels: await levelNames({ tx, actor, today: services.today(), via: 'PERSON' }),
       logo: (await livePortal({ tx, actor, today: services.today(), via: 'PERSON' })).brand.logo,
       party: actor.partyId
@@ -212,7 +214,9 @@ export const sessionRoutes = (
         usesSampleData: tenant.usesSampleData,
       },
       today: services.today(),
-      aiModel: ownKey || services.model !== null,
+      aiModel: ownAi !== undefined || services.model !== null,
+      // Who writes the answers, so the screens can say so.
+      aiName: providerOf(ownAi ?? 'CLAUDE').name,
     };
   });
 

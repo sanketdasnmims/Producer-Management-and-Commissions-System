@@ -17,7 +17,7 @@ import {
 import { addProducerSignIn } from '../../modules/identity.js';
 import { livePortal } from '../../modules/portal.js';
 import { notFound } from '../errors.js';
-import { type Services, modelOf } from '../route.js';
+import { type Services, fileModelOf } from '../route.js';
 import { bank, contact, date, newPassword, productLine, state, upload } from '../schemas.js';
 
 const application = z
@@ -246,7 +246,7 @@ export const applicationRoutes = (
       { ...file, id, kind },
       {
         run: (work) => forCarrier(request, work),
-        model: await modelOf(services, (work) => forCarrier(request, work)),
+        model: await fileModelOf(services, (work) => forCarrier(request, work)),
         today: services.today(),
       },
     );

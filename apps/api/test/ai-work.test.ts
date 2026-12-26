@@ -195,6 +195,8 @@ describe('looking things up at Anthropic', () => {
     ];
     expect(await research()).toEqual({ answer: 'It was 4052.' });
     expect(bodies[0]?.tool_choice).toEqual({ type: 'auto' });
+    // Another address is another service, which gets the plain form.
+    expect(bodies[0]).toMatchObject({ system: 'Answer.' });
     expect(bodies[0]?.tools.map((item) => item.name)).toEqual(['pay', 'answer']);
     const [, assistant, results] = bodies[1]?.messages ?? [];
     expect((assistant?.content as object[])[0]).toEqual(thinking);
@@ -419,7 +421,7 @@ describe('open questions', () => {
     const said = await ask(sam, 'Did I sell more this year than last year?');
     const [now, before] = [await real(2026), await real(2025)];
     expect(said).toMatchObject({
-      by: 'CLAUDE',
+      by: 'MODEL',
       offerPerson: false,
       sources: [{ label: 'Business', path: '/business' }],
     });
@@ -446,7 +448,7 @@ describe('open questions', () => {
       return { answer: 'I cannot tell from your records.', sources: [], person: true };
     };
     expect(await ask(sam, 'Add my secret figure')).toMatchObject({
-      by: 'CLAUDE',
+      by: 'MODEL',
       offerPerson: true,
     });
   });
@@ -471,7 +473,7 @@ describe('open questions', () => {
 
   it('knows what was said before', async () => {
     script = (request) => {
-      expect(request.messages.map((item) => item.from)).toEqual(['PERSON', 'CLAUDE', 'PERSON']);
+      expect(request.messages.map((item) => item.from)).toEqual(['PERSON', 'MODEL', 'PERSON']);
       return Promise.resolve({ answer: 'I need to look again.', sources: [] });
     };
     await ask(sam, 'And last year?', [{ question: 'What did I sell this year?', answer: 'Some.' }]);
@@ -502,7 +504,7 @@ describe('open questions', () => {
       expect(found).toMatchObject({ problem: 'Policy NL-200140 was not found.' });
       return { answer: 'It is not in your records.', sources: [] };
     };
-    expect((await ask(ana, 'Tell me about NL-200140')).by).toBe('CLAUDE');
+    expect((await ask(ana, 'Tell me about NL-200140')).by).toBe('MODEL');
   });
 });
 
@@ -770,7 +772,7 @@ describe('working a task (ADR-009)', () => {
       };
       const found = await work(ending);
       expect(found).toMatchObject({
-        by: 'CLAUDE',
+        by: 'MODEL',
         advised: true,
         found: ['The Texas license ends Jan 17, 2027.'],
       });

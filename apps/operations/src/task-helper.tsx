@@ -69,7 +69,7 @@ const NextStep = ({
 /** ADR-009: finds the cause, prepares the next step, and waits for a person each time. */
 const OneTask = ({ task, leave }: { readonly task: string; readonly leave: () => void }) => {
   const client = useQueryClient();
-  const { aiModel } = useSession();
+  const { aiModel, aiName } = useSession();
   const [taken, setTaken] = useState<readonly Taken[]>([]);
   const look = useMutation({
     mutationFn: (tried: readonly Taken[]) =>
@@ -123,7 +123,7 @@ const OneTask = ({ task, leave }: { readonly task: string; readonly leave: () =>
           {act.isPending
             ? 'Doing it'
             : aiModel
-              ? 'Claude is looking into it. This can take up to a minute.'
+              ? `${aiName} is looking into it. This can take up to a minute.`
               : 'Looking into it'}
         </p>
       ) : work ? (
@@ -183,7 +183,7 @@ const OneTask = ({ task, leave }: { readonly task: string; readonly leave: () =>
             ) : null}
             <p className="small">
               <Link to={work.place.path}>{work.place.label}</Link>
-              {work.by === 'CLAUDE' ? <span className="quiet">. Written by Claude</span> : null}
+              {work.by === 'MODEL' ? <span className="quiet">. Written by {aiName}</span> : null}
             </p>
           </>
         )

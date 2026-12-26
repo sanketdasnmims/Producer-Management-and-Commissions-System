@@ -218,7 +218,7 @@ export const investigate = async (
     messages: [
       ...earlier.flatMap((turn) => [
         { from: 'PERSON' as const, text: turn.question },
-        { from: 'CLAUDE' as const, text: turn.answer },
+        { from: 'MODEL' as const, text: turn.answer },
       ]),
       { from: 'PERSON', text: `Today is ${who.today}.\n<question>${question}</question>` },
     ],
@@ -237,6 +237,6 @@ export const investigate = async (
     suggestions: said.next,
     offerPerson: said.person && !who.staff,
     task: (who.staff && said.task && desk.tasks.get(said.task)) || null,
-    by: 'CLAUDE',
+    by: 'MODEL',
   };
 };

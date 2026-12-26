@@ -1,12 +1,6 @@
+import { aiInput, aiServices } from '../../ai/providers.js';
 import { orByRules } from '../../ai/language-model.js';
-import {
-  aiKeyInput,
-  checkKey,
-  mayChangeAi,
-  readAi,
-  removeKey,
-  saveKey,
-} from '../../modules/ai-connection.js';
+import { checkKey, keyFor, readAi, removeKey, saveKey } from '../../modules/ai-connection.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { draftPlan, finishPlan, loadAgentSetup } from '../../ai/agent.js';
@@ -55,6 +49,7 @@ import {
   routesFor,
   withCtx,
   type Run,
+  fileModelOf,
   modelOf,
 } from '../route.js';
 import { percent, positiveAmount, state, upload } from '../schemas.js';
@@ -196,7 +191,7 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     body: upload,
     handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
     after: async (minimumConfidence, body, run) =>
-      orByRules(await modelOf(services, run), (model) =>
+      orByRules(await fileModelOf(services, run), (model) =>
         readRateSchedule(body, services.today(), { model, minimumConfidence }),
       ),
   });
@@ -279,14 +274,18 @@ export const configurationRoutes = (app: FastifyInstance, services: Services): v
     { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (request) => {
       if (requireSignIn(request).actor.role !== 'OPERATIONS') throw forbidden();
-      const { key } = aiKeyInput.parse(request.body);
+      const { key: typed, ...choice } = aiInput.parse(request.body);
       const run: Run = (work) => withCtx(services, request, work);
-      await run(async (ctx) => mayChangeAi(ctx));
-      await checkKey(services.connectModel, key);
-      await run((ctx) => saveKey(ctx, services.ports.files, key));
+      const key = await run((ctx) => keyFor(ctx, services.ports.files, typed, choice));
+      await checkKey(services.connectModel, key, choice);
+      await run((ctx) => saveKey(ctx, services.ports.files, key, choice));
       return { ok: true };
     },
   );
+  route('GET', '/api/ai-services', {
+    for: 'OPERATIONS',
+    handle: () => Promise.resolve(aiServices()),
+  });
   route('DELETE', '/api/ai-connection', { for: 'OPERATIONS', handle: removeKey });
   const aiLimit = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
 

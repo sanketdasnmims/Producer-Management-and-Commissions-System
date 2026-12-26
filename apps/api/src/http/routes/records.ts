@@ -94,7 +94,7 @@ import { loadParameters } from '../../modules/parameters.js';
 import { listWorkItems } from '../../modules/work-items.js';
 import { invalid } from '../errors.js';
 import { sendFile } from '../files.js';
-import { type Services, byId, routesFor, modelOf } from '../route.js';
+import { type Services, byId, routesFor, fileModelOf } from '../route.js';
 import {
   goal,
   arrival,
@@ -186,7 +186,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       (
         await readAdded(
           { ...file, id },
-          { run, model: await modelOf(services, run), today: services.today() },
+          { run, model: await fileModelOf(services, run), today: services.today() },
         )
       )?.kept ?? null,
   });
@@ -392,7 +392,7 @@ export const recordRoutes = (app: FastifyInstance, services: Services): void => 
       body: upload,
       handle: async (ctx) => (await loadParameters(ctx)).ai_confidence_min,
       after: async (minimumConfidence, body, run) =>
-        orByRules(await modelOf(services, run), (model) =>
+        orByRules(await fileModelOf(services, run), (model) =>
           readDocument('VOIDED_CHECK', body, {
             model,
             today: services.today(),

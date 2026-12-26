@@ -264,7 +264,7 @@ const Operations = () => {
                 </div>
                 {session.aiModel ? null : (
                   <p className="quiet small panel-note">
-                    Using built-in rules. <Link to="/configuration/ai">Connect Claude</Link>
+                    Using built-in rules. <Link to="/configuration/ai">Connect an AI service</Link>
                   </p>
                 )}
                 {mode === 'ASK' ? (

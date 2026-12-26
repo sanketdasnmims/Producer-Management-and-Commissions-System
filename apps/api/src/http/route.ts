@@ -54,6 +54,12 @@ export const modelOf = async (services: Services, run: Run): Promise<LanguageMod
     : null;
 };
 
+/** The same, for reading a file. Null when the carrier's service must not be sent files. */
+export const fileModelOf = async (services: Services, run: Run): Promise<LanguageModel | null> => {
+  const model = await modelOf(services, run);
+  return model?.filesStayHere ? null : model;
+};
+
 const VIEW_AS = 'x-view-as';
 
 /**

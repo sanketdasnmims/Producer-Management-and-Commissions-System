@@ -28,6 +28,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/migrations/undo/013_f
 - **018** removes goals, dashboards and reports people built, and the schedule and sharing of saved reports.
 - **019** removes the check on signatures in another name, and who may have a restricted task. Earlier contracts stay marked as replaced.
 - **020** removes the Claude keys carriers added on screen. The assistants go back to built-in rules.
+- **021** removes DeepSeek and Qwen keys and the choice of model. Claude keys stay.
 - **012** removes pay splits, bonus schedules, age and amount rates and insurance companies. It refuses once pay was divided, a bonus was paid by schedule or a rate depends on age or amount.
 - **011** removes single sign-on settings and sealed tax IDs.
 - **010** keeps pictures of signatures as other files and forgets initials.
@@ -99,6 +100,10 @@ erDiagram
     timestamptz added_at
     text problem
     timestamptz problem_at
+    text provider
+    text model
+    text region
+    text workspace
   }
   api_key {
     uuid id PK

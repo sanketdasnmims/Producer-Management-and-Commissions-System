@@ -21,6 +21,8 @@ export interface LanguageModel {
    * send an answer back with a reason. A model that can only fill in a form leaves this out.
    */
   research?<T>(request: Research<T>): Promise<T>;
+  /** True when files must be read inside the server and never sent to this service. */
+  readonly filesStayHere?: boolean;
 }
 
 export interface Lookup {
@@ -32,7 +34,7 @@ export interface Lookup {
 
 export interface Research<T> {
   readonly instructions: string;
-  readonly messages: readonly { readonly from: 'PERSON' | 'CLAUDE'; readonly text: string }[];
+  readonly messages: readonly { readonly from: 'PERSON' | 'MODEL'; readonly text: string }[];
   readonly lookups: readonly Lookup[];
   readonly answer: { readonly name: string; readonly schema: z.ZodType<T> };
   /** What is wrong with an answer, or null when it may be shown. */
@@ -77,6 +79,7 @@ const askResearch = async <T>(
   client: Anthropic,
   model: string,
   { instructions, messages, lookups, answer, check }: Research<T>,
+  plainSystem: boolean,
 ): Promise<T> => {
   const started = Date.now();
   const talk: Anthropic.MessageParam[] = messages.map(({ from, text }) => ({
@@ -93,7 +96,10 @@ const askResearch = async <T>(
       model,
       max_tokens: 16_000,
       // The same words and tools start every round, so they are read once and kept for a few minutes.
-      system: [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }],
+      // Only Anthropic documents both, so another service gets the plain form.
+      system: plainSystem
+        ? instructions
+        : [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }],
       tools,
       tool_choice: { type: 'auto' },
       messages: talk,
@@ -153,7 +159,13 @@ const askResearch = async <T>(
   throw new NoAnswer('No answer that could be checked.');
 };
 
-export const anthropicModel = (apiKey: string, model: string, baseURL?: string): LanguageModel => {
+/** One client for every service that takes Anthropic's kind of call. No address means Anthropic. */
+export const anthropicModel = (
+  apiKey: string,
+  model: string,
+  baseURL?: string,
+  filesStayHere = false,
+): LanguageModel => {
   const client = new Anthropic({
     apiKey,
     timeout: 60_000,
@@ -161,7 +173,8 @@ export const anthropicModel = (apiKey: string, model: string, baseURL?: string):
     ...(baseURL ? { baseURL } : {}),
   });
   return {
-    research: (request) => askResearch(client, model, request),
+    filesStayHere,
+    research: (request) => askResearch(client, model, request, baseURL !== undefined),
     extract: async ({ name, instructions, input, document, schema }) => {
       const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { io: 'input' });
       const ask = async (): Promise<unknown> => {

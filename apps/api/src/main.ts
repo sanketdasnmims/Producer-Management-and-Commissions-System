@@ -1,3 +1,4 @@
+import { addressOf, providerOf } from './ai/providers.js';
 import { anthropicModel } from './ai/language-model.js';
 import { clockFor, fileKeyFor, loadConfig } from './config.js';
 import { connectFrom } from './db/connect.js';
@@ -38,7 +39,13 @@ const app = await createServer(
     monitor,
     today,
     demo: config.DEMO_MODE,
-    connectModel: (key) => anthropicModel(key, config.ANTHROPIC_MODEL),
+    connectModel: (key, choice) =>
+      anthropicModel(
+        key,
+        choice.model || config.ANTHROPIC_MODEL,
+        addressOf(choice),
+        !providerOf(choice.provider).readsFiles,
+      ),
     model: config.ANTHROPIC_API_KEY
       ? anthropicModel(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL)
       : null,

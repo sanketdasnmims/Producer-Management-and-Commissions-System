@@ -16,7 +16,7 @@ interface Answer {
   readonly offerPerson: boolean;
   /** The piece of work this is about, for staff to start on. */
   readonly task: string | null;
-  readonly by: 'CLAUDE' | 'RULES';
+  readonly by: 'MODEL' | 'RULES';
 }
 
 /** Sends the question on in the same words, so nobody types it twice. */
@@ -57,7 +57,7 @@ export const Questions = ({
   /** Starts on a task an answer is about. Left out where nobody works tasks. */
   readonly work?: (task: string) => void;
 }) => {
-  const { aiModel } = useSession();
+  const { aiModel, aiName } = useSession();
   const [talk, setTalk] = useState<{ readonly question: string; readonly answer: Answer }[]>([]);
   const ask = useMutation({
     mutationFn: async (question: string) => ({
@@ -92,7 +92,9 @@ export const Questions = ({
                     <Link to={place.path}>{place.label}</Link>
                   </Fragment>
                 ))}
-                {answer.by === 'CLAUDE' ? <span className="quiet">. Written by Claude</span> : null}
+                {answer.by === 'MODEL' ? (
+                  <span className="quiet">. Written by {aiName}</span>
+                ) : null}
               </p>
             ) : null}
             {answer.task && work ? (
@@ -113,7 +115,7 @@ export const Questions = ({
             <p className="said">{ask.variables}</p>
             <p className="quiet">
               {aiModel
-                ? 'Claude is looking through the records. This can take up to a minute.'
+                ? `${aiName} is looking through the records. This can take up to a minute.`
                 : 'Looking it up'}
             </p>
           </>
